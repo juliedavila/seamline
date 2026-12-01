@@ -2,7 +2,7 @@
 
 Seamline is a small harness for running dynamic security tests at release time. A release triggers a job; the harness runs containerized attack plugins against the new build; every plugin emits the same finding objects. Scanners and AI agents are interchangeable plugins. Identity, scope and evidence belong to the harness, not to any plugin.
 
-> **Status: early scaffold (spec 0.1).** The scope proxy (including HTTPS interception and persona injection), the identity broker, the orchestrator and `seamline` CLI, the spec, the demo API and three plugins work and are tested. The release gate and the CI workflow are not built yet, so a run reports findings but does not decide a release. See [Roadmap](#roadmap).
+> **Status: early scaffold (spec 0.1).** The scope proxy (including HTTPS interception and persona injection), the identity broker, the orchestrator and `seamline` CLI, the spec, the demo API and three plugins work and are tested. A run ends in a release decision from the gate. The CI workflow that calls it at release time is not built yet. See [Roadmap](#roadmap).
 
 > **This is an attack tool.** Use it only against systems you own or are authorized to test, and only in pre-production. Read [docs/responsible-use.md](docs/responsible-use.md).
 
@@ -13,6 +13,7 @@ Seamline is a small harness for running dynamic security tests at release time. 
 | Scope proxy | The only route from a plugin to a target. Per-job credentials, host allowlist, method and path rules, request budget, and a hard block on link-local and cloud metadata addresses. Applies the same rules to HTTPS by intercepting TLS with a name-constrained, in-memory CA | `cmd/seamline-proxy`, `internal/proxy` |
 | Persona injection | A plugin names a persona in a header; the proxy attaches that persona's session and counts how the app answered. The plugin never holds a token | `internal/proxy` |
 | Orchestrator and CLI | `seamline run` turns a release into a run: a fresh job and a signed, short-lived ticket per plugin, a sign-in check before anything else, each plugin started in a container on the sandbox network, findings checked against the spec, and one run record | `cmd/seamline`, `internal/orchestrator`, `internal/ticket` |
+| Release gate | Turns a run into pass, review, fail or error, from the harness's policy: blocking severity, suppressions with an approver and an expiry, approval for widened access, and floor rules | `internal/gate`, `internal/intent` |
 | Identity broker | Signs test identities in through the identity provider's real login flow and hands the sessions to the proxy only. Signs in only against an allowlist of non-production issuers, asks OPA which personas a job may have, and ships a negative test that fails unless a production stand-in refuses those sessions | `cmd/seamline-broker`, `internal/broker`, `internal/oidc` |
 | Persona-swap plugin | The first plugin. Replays one persona's request as another to find authorization flaws, and reports them as spec-valid findings with evidence | `cmd/plugin-persona-swap`, `internal/plugins/personaswap` |
 | Schemathesis plugin | Adapter for the Schemathesis API fuzzer. Runs the upstream tool through the proxy, confirms each failure by replay and reports it as a finding | `cmd/plugin-schemathesis`, `internal/plugins/schemathesis`, `plugins/schemathesis` |
@@ -58,13 +59,14 @@ Those commands start one plugin at a time against a fixed demo job. To scan a re
 
 ```sh
 docker compose -f deploy/local/compose.yaml --profile plugins build
-go run ./cmd/seamline run \
+go build -o bin/seamline ./cmd/seamline
+bin/seamline run \
   -registry deploy/local/registry.json -key deploy/local/keys/ticket.key \
   -app orders-api -version 0.1.0 -commit 0000000 -env local \
   -openapi internal/demoapi/openapi.json
 ```
 
-It checks that every persona can sign in, runs the three plugins in turn, and prints a run record with four findings. Output goes to `seamline-runs/<run id>/`. The command exits 0 when the scan completed, 2 when it was partial and 1 when it failed. Findings do not change the exit code yet: that is the release gate's job.
+It checks that every persona can sign in, runs the three plugins in turn, and prints a run record with four findings and the gate's decision. Output goes to `seamline-runs/<run id>/`. Against the demo API the decision is `fail` and the command exits 3, because the demo's flaws are real.
 
 Between them the three plugins find all four flaws seeded in the demo API (`demo/FLAWS.md`), and none of them holds a credential.
 
@@ -157,6 +159,46 @@ The proxy keeps no list of jobs. For each job the orchestrator signs a ticket th
 
 Before any plugin runs, the orchestrator runs a sign-in check as every persona. If one cannot sign in, the run is an error and no plugin is started: an unauthenticated scan that finds nothing is not a pass. A plugin's findings are accepted only if each one matches the spec and names the job that plugin was given.
 
+## Release gate
+
+An app's gate policy lives in the registry, so the scanned repository cannot set the mode, suppress a finding, approve its own change or relax a rule.
+
+```json
+"gate": {
+  "mode": "enforce",
+  "block_severity": 4,
+  "floor": [
+    { "path_prefix": "/admin", "only": ["admin"] },
+    { "path_prefix": "/", "require_declared": true }
+  ],
+  "suppressions": [
+    { "fingerprint": "<finding uid>", "reason": "fix ships in 2.4", "approved_by": "security-lead", "expires": "2027-01-31" }
+  ],
+  "intent_approvals": [
+    { "document_sha256": "<sha256 of the OpenAPI document>", "approved_by": "security-lead", "reason": "support console" }
+  ]
+}
+```
+
+| Decision | Meaning | Exit code (enforce) |
+| --- | --- | --- |
+| `pass` | Nothing stands in the way | 0 |
+| `error` | The scan cannot be trusted: it failed, stopped early, or a persona could not sign in | 1 |
+| `fail` | A confirmed flaw at or above `block_severity`, or a broken floor rule | 3 |
+| `review` | The release widens who may reach something, and security has not approved it | 4 |
+
+In `warn` mode the same decision is reported and nothing is blocked.
+
+**Findings.** One flaw reported by several plugins counts once. Flaws below the threshold, and unconfirmed ones, are warnings.
+
+**Suppressions** need a reason, an approver and an expiry date, apply to one fingerprint, and stop applying after the date. One that runs more than 180 days is ignored.
+
+**Widened access.** The harness keeps the last accepted OpenAPI document for each app and environment and compares each release with it. Adding a persona to an allowed list, opening an operation to `*`, removing a declaration, removing sign-in, or adding a privileged persona makes the decision `review`. Security approves by adding the new document's hash to `intent_approvals`, then `seamline gate -run <dir>` judges the same run again without rescanning. Narrowing needs nobody. This is what stops a team from silencing an authorization finding by editing the declaration the finding was measured against.
+
+**Floor rules** are the harness's own: an operation under `/admin` may only ever allow `admin`, whatever the app declares. An approval does not cover a floor violation.
+
+Current limits: the first document seen for an app is accepted as the baseline with nothing to compare it with; a new operation is reported but not flagged, so sensitive paths need a floor rule; and the state directory and registry must be writable only by the harness.
+
 ## Identity broker configuration
 
 ```json
@@ -200,6 +242,8 @@ spec/            schemas and examples
 cmd/             seamline (CLI), seamline-proxy, seamline-broker, demo-api, plugins
 internal/orchestrator  runs, registry, runners
 internal/ticket  signed job tickets
+internal/gate    release decision
+internal/intent  declared authorization intent and how it changed
 internal/proxy   scope proxy
 internal/broker  identity broker
 internal/oidc    token verification, and a test identity provider
@@ -220,7 +264,7 @@ docs/            design, threat model, responsible use
 1. ~~TLS interception and persona injection in the proxy.~~ Done.
 2. ~~Identity broker on Keycloak and OPA, with a demo realm and a negative test proving a second realm rejects its tokens.~~ Done.
 3. ~~Orchestrator with a local runner, and the `seamline` CLI.~~ Done, with signed job tickets.
-3a. Release gate: findings policy, flagging widened authorization intent, harness floor rules.
+3a. ~~Release gate: findings policy, flagging widened authorization intent, harness floor rules.~~ Done.
 4. ~~Plugins: persona-swap, Schemathesis and Nuclei.~~ Done.
 5. ~~Proof that each seeded flaw is found and reported as a valid finding.~~ Done: all four, checked in CI with the real tools.
 6. GitHub Actions workflow for release-time scans.
