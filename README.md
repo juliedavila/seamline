@@ -2,7 +2,7 @@
 
 Seamline is a small harness for running dynamic security tests at release time. A release triggers a job; the harness runs containerized attack plugins against the new build; every plugin emits the same finding objects. Scanners and AI agents are interchangeable plugins. Identity, scope and evidence belong to the harness, not to any plugin.
 
-> **Status: early scaffold (spec 0.1).** The scope proxy (including HTTPS interception and persona injection), the spec, the demo API and three plugins work and are tested. The orchestrator, CLI and identity broker are not built yet, so plugins are started by hand and sessions are static. See [Roadmap](#roadmap).
+> **Status: early scaffold (spec 0.1).** The scope proxy (including HTTPS interception and persona injection), the identity broker, the spec, the demo API and three plugins work and are tested. The orchestrator and CLI are not built yet, so plugins are started by hand. See [Roadmap](#roadmap).
 
 > **This is an attack tool.** Use it only against systems you own or are authorized to test, and only in pre-production. Read [docs/responsible-use.md](docs/responsible-use.md).
 
@@ -12,6 +12,7 @@ Seamline is a small harness for running dynamic security tests at release time. 
 | --- | --- | --- |
 | Scope proxy | The only route from a plugin to a target. Per-job credentials, host allowlist, method and path rules, request budget, and a hard block on link-local and cloud metadata addresses. Applies the same rules to HTTPS by intercepting TLS with a name-constrained, in-memory CA | `cmd/seamline-proxy`, `internal/proxy` |
 | Persona injection | A plugin names a persona in a header; the proxy attaches that persona's session and counts how the app answered. The plugin never holds a token | `internal/proxy` |
+| Identity broker | Signs test identities in through the identity provider's real login flow and hands the sessions to the proxy only. Signs in only against an allowlist of non-production issuers, asks OPA which personas a job may have, and ships a negative test that fails unless a production stand-in refuses those sessions | `cmd/seamline-broker`, `internal/broker`, `internal/oidc` |
 | Persona-swap plugin | The first plugin. Replays one persona's request as another to find authorization flaws, and reports them as spec-valid findings with evidence | `cmd/plugin-persona-swap`, `internal/plugins/personaswap` |
 | Schemathesis plugin | Adapter for the Schemathesis API fuzzer. Runs the upstream tool through the proxy, confirms each failure by replay and reports it as a finding | `cmd/plugin-schemathesis`, `internal/plugins/schemathesis`, `plugins/schemathesis` |
 | Nuclei plugin | Adapter for the Nuclei template scanner. Runs HTTP templates from a curated directory through the proxy, unauthenticated and as a persona, and replays each match before filing it | `cmd/plugin-nuclei`, `internal/plugins/nuclei`, `plugins/nuclei` |
@@ -32,13 +33,18 @@ Run the local stack (requires Docker):
 
 ```sh
 docker compose -f deploy/local/compose.yaml up --build -d
+docker compose -f deploy/local/compose.yaml run --rm negative-test
 docker compose -f deploy/local/compose.yaml run --rm smoke
 docker compose -f deploy/local/compose.yaml run --rm persona-swap
 docker compose -f deploy/local/compose.yaml run --rm schemathesis
 docker compose -f deploy/local/compose.yaml run --rm nuclei
 ```
 
-The smoke container stands in for a plugin. It sits on a network whose only neighbour is the proxy, and checks that in-scope requests pass, that out-of-scope hosts, denied paths, disallowed methods and metadata addresses are blocked, that personas are attached and swapped by the proxy, and that it has no direct route to the target.
+The stack includes Keycloak, so the first commands wait up to a few minutes while it starts.
+
+The negative test signs each test identity in to the demo realm, presents the session to a stand-in for a production API that trusts a different realm, and fails unless every session is refused.
+
+The smoke container stands in for a plugin. It sits on a network whose only neighbour is the proxy, and checks that in-scope requests pass, that out-of-scope hosts, denied paths, disallowed methods and metadata addresses are blocked, that personas are attached and swapped by the proxy, and that it has no direct route to the target, the identity broker or the identity provider.
 
 The persona-swap run prints a summary. Against the demo API it reports two findings: an order readable by a user who does not own it, and an admin operation reachable by a customer. The summary also says how many authenticated operations declare who may call them, and lists the ones that do not.
 
@@ -67,9 +73,13 @@ More in [docs/design.md](docs/design.md) and [docs/threat-model.md](docs/threat-
 {
   "listen": ":8080",
   "upstream_ca_file": "/etc/seamline/preprod-ca.pem",
+  "broker": { "url": "http://broker:8090", "token_env": "SEAMLINE_BROKER_TOKEN" },
+  "allowed_issuers": ["https://id.example.test/realms/nonprod"],
   "jobs": [
     {
       "job_id": "demo-job",
+      "app": "orders-api",
+      "env": "staging",
       "token_sha256": "<sha256 of the job token, lowercase hex>",
       "allowed_hosts": ["orders.example.test:443"],
       "methods": ["GET", "HEAD", "OPTIONS", "POST"],
@@ -80,7 +90,7 @@ More in [docs/design.md](docs/design.md) and [docs/threat-model.md](docs/threat-
         "customer_basic": {
           "header": "Authorization",
           "prefix": "Bearer ",
-          "value_env": "SEAMLINE_SESSION_CUSTOMER_BASIC"
+          "broker": true
         }
       }
     }
@@ -94,29 +104,66 @@ More in [docs/design.md](docs/design.md) and [docs/threat-model.md](docs/threat-
 
 Without `intercept_tls`, `CONNECT` is refused unless a job sets `allow_tunnel`, and a tunnel is not inspected.
 
-**Personas.** A plugin adds `X-Seamline-Persona: customer_basic` to a request. The proxy removes that header, attaches the persona's session, and strips any `Set-Cookie` from the response. Session values come from the proxy's environment (`value_env`), never from the configuration file, and the proxy refuses to start if one is missing. A credential the plugin supplies itself for a harness-managed header is dropped. A persona can be bound to specific hosts with `hosts`.
+**Personas.** A plugin adds `X-Seamline-Persona: customer_basic` to a request. The proxy removes that header, attaches the persona's session, and strips any `Set-Cookie` from the response. With `"broker": true` the proxy fetches the persona's session from the identity broker on first use, keeps it in memory and renews it before it expires. It attaches a session only if the token names an issuer in `allowed_issuers`; if no valid session is available the request is not sent at all. A persona can instead take a fixed value from the proxy's environment with `value_env`, for apps that have no login to drive. A credential the plugin supplies itself for a harness-managed header is dropped. A persona can be bound to specific hosts with `hosts`.
 
 **Authentication coverage.** `GET http://proxy:8080/.seamline/stats`, sent with the job's proxy credentials, returns per-persona counts of authenticated and rejected responses. A scan whose personas show no authenticated responses never got past the login.
 
 Current limits, each on the roadmap:
 
-- **Sessions are static.** They are read from the environment at startup. The identity broker will mint and rotate them.
 - **Response bodies are not scrubbed.** If an app echoes a token in a response body, the plugin can read it. Keep token and login endpoints on the deny list.
 - **Jobs come from a static file.** The orchestrator will issue them per run.
+
+## Identity broker configuration
+
+```json
+{
+  "listen": ":8090",
+  "caller_token_env": "SEAMLINE_BROKER_CALLER_TOKEN",
+  "allowed_issuers": ["https://id.example.test/realms/nonprod"],
+  "opa_url": "http://opa:8181/v1/data/seamline/broker/allow",
+  "apps": {
+    "orders-api": {
+      "issuer": "https://id.example.test/realms/nonprod",
+      "client_id": "orders-web",
+      "redirect_uri": "https://orders.example.test/callback",
+      "personas": {
+        "customer_basic": { "username": "alice", "password_env": "SEAMLINE_IDENTITY_ALICE" }
+      }
+    }
+  },
+  "negative_tests": [
+    { "app": "orders-api", "env": "staging", "persona": "customer_basic", "url": "https://orders.example.com/whoami" }
+  ]
+}
+```
+
+**Non-production only.** `allowed_issuers` is required. The broker refuses to start if any app names an issuer outside it, refuses any request for a production environment, and discards a token whose issuer is not the one it asked for. These checks are in code and do not depend on the policy. The proxy repeats the issuer check with its own list.
+
+**Real login path.** The broker loads the identity provider's login page, submits the form and exchanges the code with PKCE, as a browser would. It does not use the password grant. An identity that needs an extra step (a password change, a second factor) fails to sign in; the broker does not work around it.
+
+**Policy.** Before each sign-in the broker asks OPA whether this app, environment, persona and issuer are allowed (`deploy/local/opa/broker.rego`). No answer means no session.
+
+**Callers.** Only a caller with the broker token gets a session. In the reference stack that is the proxy, and plugins have no network route to the broker.
+
+**Negative test.** `seamline-broker -negative-test` signs each listed identity in and presents its session to a URL that must refuse it. It fails if any session is accepted, and also if a check could not be made. Run it on a schedule against production.
+
+Current limits: test identity passwords come from the environment (use a secret store), the login driver handles a username-and-password form only, and the broker authenticates its caller with a shared token rather than a workload identity.
 
 ## Repository layout
 
 ```
 spec/            schemas and examples
-cmd/             seamline-proxy, demo-api
+cmd/             seamline-proxy, seamline-broker, demo-api, plugins
 internal/proxy   scope proxy
+internal/broker  identity broker
+internal/oidc    token verification, and a test identity provider
 internal/spec    schema validator
 internal/demoapi vulnerable demo API
 internal/pluginkit  shared plugin runtime
 internal/plugins    plugin implementations
 plugins/         plugin manifests
 internal/proof   proof tests
-deploy/local/    Docker Compose stack and smoke test
+deploy/local/    Docker Compose stack: proxy, broker, Keycloak, OPA, demo API
 demo/            seeded-flaw catalogue
 adapt/           tailoring kit for coding agents
 docs/            design, threat model, responsible use
@@ -125,7 +172,7 @@ docs/            design, threat model, responsible use
 ## Roadmap
 
 1. ~~TLS interception and persona injection in the proxy.~~ Done.
-2. Identity broker on Keycloak and OPA, with a demo realm and a negative test proving a second realm rejects its tokens.
+2. ~~Identity broker on Keycloak and OPA, with a demo realm and a negative test proving a second realm rejects its tokens.~~ Done.
 3. Orchestrator with a local runner, and the `seamline` CLI.
 4. ~~Plugins: persona-swap, Schemathesis and Nuclei.~~ Done.
 5. ~~Proof that each seeded flaw is found and reported as a valid finding.~~ Done: all four, checked in CI with the real tools.

@@ -14,10 +14,10 @@ release pipeline -> orchestrator -> plugin runners -> scope proxy -> app under t
 
 | Component | Responsibility | State |
 | --- | --- | --- |
-| Scope proxy | Only egress for plugins. Enforces scope; will hold and attach sessions | Allowlist mode built |
-| Identity broker | Mints short-lived sessions through the real login path, against non-production issuers only | Planned |
+| Scope proxy | Only egress for plugins. Enforces scope; holds and attaches sessions | Built |
+| Identity broker | Mints short-lived sessions through the real login path, against non-production issuers only | Built (Keycloak and OPA reference) |
 | Orchestrator | Turns a release into a job, runs plugins, records results | Planned |
-| Plugins | One attack mechanic each, behind the contract | Planned |
+| Plugins | One attack mechanic each, behind the contract | Three built |
 | Consumers | Release gate, vulnerability management sync | Planned |
 
 ## Plugin contract
@@ -78,6 +78,8 @@ Finding text originates from the app under test and, for agents, from a model th
 2. The broker checks which personas that app may use, then drives the real login for each test identity.
 3. Sessions live only in the scope proxy, bound to the job and to the hosts they were minted for.
 4. Before plugins run, the harness calls a who-am-I canary per persona. During the run the proxy counts authenticated responses. A scan that never got past the login page is a coverage failure, not a pass.
+
+In the reference stack steps 2 and 3 are built: the proxy asks the broker for a persona's session on first use, and the broker asks OPA, signs in through Keycloak's login form with PKCE, and returns the token to the proxy alone. Step 1 is still a shared token between proxy and broker, and the canary in step 4 is the orchestrator's job.
 
 Test identities exist only in a non-production realm. The broker mints only against an allowlist of non-production issuers, the proxy rejects any other issuer, and a recurring negative test presents a test token to production and expects a rejection. The cost of a separate realm is drift: its flows and policies must be generated from the same source as production's and compared on a schedule, or authenticated scans stop proving the production path.
 
