@@ -1,19 +1,27 @@
 package proxy
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -23,12 +31,48 @@ type blockError struct{ reason string }
 
 func (e *blockError) Error() string { return "blocked: " + e.reason }
 
+// Options tunes a Proxy beyond its configuration file.
+type Options struct {
+	// UpstreamRoots are the certificate authorities trusted when connecting
+	// to targets. Nil means the system roots.
+	UpstreamRoots *x509.CertPool
+	// LookupEnv resolves session values. Nil means os.LookupEnv.
+	LookupEnv func(string) (string, bool)
+}
+
+// session is one persona's credential, held only inside the proxy.
+type session struct {
+	header string
+	value  string
+	hosts  map[string]bool // empty means every host in scope
+}
+
+// PersonaStats counts how a persona's requests were answered. A scan whose
+// personas show no authenticated responses never got past the login.
+type PersonaStats struct {
+	Authenticated int64 `json:"authenticated"` // 2xx and 3xx
+	Rejected      int64 `json:"rejected"`      // 401 and 403
+	Other         int64 `json:"other"`
+}
+
+// Stats is a job's running totals.
+type Stats struct {
+	JobID    string                  `json:"job_id"`
+	Requests int64                   `json:"requests"`
+	Personas map[string]PersonaStats `json:"personas"`
+}
+
 type job struct {
-	policy    Policy
-	hosts     map[string]bool
-	methods   map[string]bool
-	used      atomic.Int64
-	transport *http.Transport
+	policy         Policy
+	hosts          map[string]bool
+	methods        map[string]bool
+	sessions       map[string]session
+	sessionHeaders map[string]bool
+	used           atomic.Int64
+	transport      *http.Transport
+
+	mu    sync.Mutex
+	stats map[string]*PersonaStats
 }
 
 // Proxy is an HTTP forward proxy that enforces one Policy per job.
@@ -36,25 +80,44 @@ type Proxy struct {
 	jobs     map[string]*job // keyed by token SHA-256
 	log      *slog.Logger
 	resolver *net.Resolver
+	ca       *CA
 }
 
 // New builds a Proxy from a validated configuration.
 func New(cfg Config, log *slog.Logger) (*Proxy, error) {
+	return NewWithOptions(cfg, log, Options{})
+}
+
+// NewWithOptions builds a Proxy with explicit options.
+func NewWithOptions(cfg Config, log *slog.Logger, opts Options) (*Proxy, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
+	lookup := opts.LookupEnv
+	if lookup == nil {
+		lookup = os.LookupEnv
+	}
 	p := &Proxy{jobs: map[string]*job{}, log: log, resolver: net.DefaultResolver}
+
+	var intercepted []string
 	for _, pol := range cfg.Jobs {
-		j := &job{policy: pol, hosts: map[string]bool{}, methods: map[string]bool{}}
+		j := &job{
+			policy: pol, hosts: map[string]bool{}, methods: map[string]bool{},
+			sessions: map[string]session{}, sessionHeaders: map[string]bool{},
+			stats: map[string]*PersonaStats{},
+		}
 		for _, h := range pol.AllowedHosts {
 			n, err := normalizeHostPort(h, "")
 			if err != nil {
 				return nil, err
 			}
 			j.hosts[n] = true
+			if pol.InterceptTLS {
+				intercepted = append(intercepted, n)
+			}
 		}
 		methods := pol.Methods
 		if len(methods) == 0 {
@@ -63,32 +126,151 @@ func New(cfg Config, log *slog.Logger) (*Proxy, error) {
 		for _, m := range methods {
 			j.methods[strings.ToUpper(m)] = true
 		}
+		for name, per := range pol.Personas {
+			value, ok := lookup(per.ValueEnv)
+			if !ok || value == "" {
+				return nil, fmt.Errorf("job %q: persona %q: environment variable %s is not set", pol.JobID, name, per.ValueEnv)
+			}
+			s := session{header: http.CanonicalHeaderKey(per.Header), value: per.Prefix + value, hosts: map[string]bool{}}
+			for _, h := range per.Hosts {
+				n, err := normalizeHostPort(h, "")
+				if err != nil {
+					return nil, err
+				}
+				if !j.hosts[n] {
+					return nil, fmt.Errorf("job %q: persona %q: host %s is outside the job's scope", pol.JobID, name, n)
+				}
+				s.hosts[n] = true
+			}
+			j.sessions[name] = s
+			j.sessionHeaders[s.header] = true
+			j.stats[name] = &PersonaStats{}
+		}
 		j.transport = &http.Transport{
 			Proxy:                 nil, // never chain to another proxy
 			DialContext:           p.safeDial(j),
+			TLSClientConfig:       &tls.Config{RootCAs: opts.UpstreamRoots, MinVersion: tls.VersionTLS12},
 			MaxIdleConns:          16,
 			IdleConnTimeout:       30 * time.Second,
 			ResponseHeaderTimeout: 60 * time.Second,
 		}
 		p.jobs[pol.TokenSHA256] = j
 	}
+	if len(intercepted) > 0 {
+		ca, err := newCA(intercepted)
+		if err != nil {
+			return nil, err
+		}
+		p.ca = ca
+	}
 	return p, nil
+}
+
+// CACertPEM returns the interception CA certificate, or nil when no job
+// intercepts TLS.
+func (p *Proxy) CACertPEM() []byte {
+	if p.ca == nil {
+		return nil
+	}
+	return p.ca.CertPEM()
 }
 
 // ServeHTTP authenticates the job, then handles a proxied request or tunnel.
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodConnect && !r.URL.IsAbs() {
+		p.serveLocal(w, r)
+		return
+	}
 	j := p.authenticate(r)
 	if j == nil {
-		w.Header().Set("Proxy-Authenticate", `Basic realm="seamline"`)
-		http.Error(w, "proxy authentication required", http.StatusProxyAuthRequired)
-		p.log.Warn("request", "decision", "deny", "reason", "unauthenticated", "host", r.Host)
+		p.requireAuth(w, r)
 		return
 	}
 	if r.Method == http.MethodConnect {
 		p.handleConnect(w, r, j)
 		return
 	}
-	p.handleHTTP(w, r, j)
+	if r.URL.Scheme != "http" {
+		http.Error(w, "use CONNECT for https targets", http.StatusBadRequest)
+		return
+	}
+	hostport, err := normalizeHostPort(r.URL.Host, "80")
+	if err != nil {
+		http.Error(w, "bad target host", http.StatusBadRequest)
+		return
+	}
+	if !j.hosts[hostport] {
+		p.block(w, r, j, http.StatusForbidden, ReasonHostNotInScope)
+		return
+	}
+	p.forward(w, r, j, hostport)
+}
+
+func (p *Proxy) requireAuth(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Proxy-Authenticate", `Basic realm="seamline"`)
+	http.Error(w, "proxy authentication required", http.StatusProxyAuthRequired)
+	p.log.Warn("request", "decision", "deny", "reason", "unauthenticated", "host", r.Host)
+}
+
+// serveLocal answers requests addressed to the proxy itself.
+func (p *Proxy) serveLocal(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/.seamline/ca.pem":
+		// The CA certificate is public. Only plugin containers should trust it.
+		if p.ca == nil {
+			http.Error(w, "no job intercepts TLS", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-pem-file")
+		_, _ = w.Write(p.ca.CertPEM())
+	case "/.seamline/stats":
+		j := p.authenticate(r)
+		if j == nil {
+			p.requireAuth(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(j.snapshot())
+	default:
+		http.Error(w, "this is a forward proxy; send an absolute http:// URL or use CONNECT", http.StatusBadRequest)
+	}
+}
+
+// Stats returns a job's totals by job ID.
+func (p *Proxy) Stats(jobID string) (Stats, bool) {
+	for _, j := range p.jobs {
+		if j.policy.JobID == jobID {
+			return j.snapshot(), true
+		}
+	}
+	return Stats{}, false
+}
+
+func (j *job) snapshot() Stats {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	out := Stats{JobID: j.policy.JobID, Requests: j.used.Load(), Personas: map[string]PersonaStats{}}
+	for name, s := range j.stats {
+		out.Personas[name] = *s
+	}
+	return out
+}
+
+func (j *job) record(persona string, status int) {
+	if persona == "" {
+		return
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	s := j.stats[persona]
+	switch {
+	case status >= 200 && status < 400:
+		s.Authenticated++
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		s.Rejected++
+	default:
+		s.Other++
+	}
 }
 
 // authenticate maps the Proxy-Authorization header to a job. The username is
@@ -115,27 +297,35 @@ func (p *Proxy) authenticate(r *http.Request) *job {
 	return j
 }
 
-func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request, j *job) {
-	if !r.URL.IsAbs() || r.URL.Scheme != "http" {
-		http.Error(w, "this is a forward proxy; send an absolute http:// URL or use CONNECT", http.StatusBadRequest)
-		return
-	}
-	hostport, err := normalizeHostPort(r.URL.Host, "80")
-	if err != nil {
-		http.Error(w, "bad target host", http.StatusBadRequest)
-		return
-	}
+// forward applies the job's request rules, attaches a persona's session and
+// relays the request. r.URL must be absolute and its host already in scope.
+func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, j *job, hostport string) {
 	switch {
-	case !j.hosts[hostport]:
-		p.block(w, r, j, http.StatusForbidden, ReasonHostNotInScope)
-		return
 	case !j.methods[r.Method]:
 		p.block(w, r, j, http.StatusForbidden, ReasonMethodNotAllowed)
 		return
 	case pathDenied(j.policy.DenyPaths, r.URL.Path):
 		p.block(w, r, j, http.StatusForbidden, ReasonPathDenied)
 		return
-	case !j.spend():
+	}
+
+	persona := r.Header.Get(PersonaHeader)
+	if persona == "" {
+		persona = j.policy.DefaultPersona
+	}
+	var sess session
+	if persona != "" {
+		var ok bool
+		if sess, ok = j.sessions[persona]; !ok {
+			p.block(w, r, j, http.StatusForbidden, ReasonPersonaUnknown)
+			return
+		}
+		if len(sess.hosts) > 0 && !sess.hosts[hostport] {
+			p.block(w, r, j, http.StatusForbidden, ReasonPersonaWrongHost)
+			return
+		}
+	}
+	if !j.spend() {
 		p.block(w, r, j, http.StatusTooManyRequests, ReasonBudgetExhausted)
 		return
 	}
@@ -144,6 +334,14 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request, j *job) {
 	out.RequestURI = ""
 	stripHopHeaders(out.Header)
 	stripReserved(out.Header)
+	// A plugin never supplies credentials of its own for a header the
+	// harness manages.
+	for h := range j.sessionHeaders {
+		out.Header.Del(h)
+	}
+	if persona != "" {
+		out.Header.Set(sess.header, sess.value)
+	}
 
 	resp, err := j.transport.RoundTrip(out)
 	if err != nil {
@@ -157,8 +355,14 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request, j *job) {
 		return
 	}
 	defer resp.Body.Close()
+	j.record(persona, resp.StatusCode)
 
 	stripHopHeaders(resp.Header)
+	if persona != "" {
+		// Sessions stay in the proxy: a cookie the app sets for a persona is
+		// not handed to the plugin.
+		resp.Header.Del("Set-Cookie")
+	}
 	for k, vv := range resp.Header {
 		for _, v := range vv {
 			w.Header().Add(k, v)
@@ -167,7 +371,7 @@ func (p *Proxy) handleHTTP(w http.ResponseWriter, r *http.Request, j *job) {
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
 	p.log.Info("request", "decision", "allow", "job", j.policy.JobID, "method", r.Method,
-		"host", hostport, "path", r.URL.Path, "status", resp.StatusCode)
+		"scheme", r.URL.Scheme, "host", hostport, "path", r.URL.Path, "persona", persona, "status", resp.StatusCode)
 }
 
 func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request, j *job) {
@@ -177,17 +381,70 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request, j *job) {
 		return
 	}
 	switch {
-	case !j.policy.AllowTunnel:
+	case !j.policy.InterceptTLS && !j.policy.AllowTunnel:
 		p.block(w, r, j, http.StatusForbidden, ReasonTunnelNotAllowed)
-		return
 	case !j.hosts[hostport]:
 		p.block(w, r, j, http.StatusForbidden, ReasonHostNotInScope)
+	case j.policy.InterceptTLS:
+		p.intercept(w, r, j, hostport)
+	default:
+		p.tunnel(w, r, j, hostport)
+	}
+}
+
+// intercept terminates the client's TLS with a certificate from the proxy's
+// CA, then treats each request inside like any other proxied request.
+func (p *Proxy) intercept(w http.ResponseWriter, r *http.Request, j *job, hostport string) {
+	host, port, _ := net.SplitHostPort(hostport)
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		http.Error(w, "interception not supported", http.StatusInternalServerError)
 		return
-	case !j.spend():
+	}
+	client, buf, err := hj.Hijack()
+	if err != nil {
+		return
+	}
+	_, _ = client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
+
+	conn := tls.Server(&bufferedConn{Conn: client, r: buf.Reader}, &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		NextProtos: []string{"http/1.1"},
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			return p.ca.leafFor(host)
+		},
+	})
+	ln := newOneConnListener(conn)
+	srv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, inner *http.Request) {
+			// The request inside the tunnel must be for the host the tunnel
+			// was opened to.
+			if got, err := normalizeHostPort(inner.Host, port); err != nil || got != hostport {
+				p.block(w, inner, j, http.StatusForbidden, ReasonHostNotInScope)
+				return
+			}
+			inner.URL.Scheme = "https"
+			inner.URL.Host = hostport
+			p.forward(w, inner, j, hostport)
+		}),
+		ReadHeaderTimeout: 30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		ErrorLog:          log.New(io.Discard, "", 0),
+		ConnState: func(_ net.Conn, s http.ConnState) {
+			if s == http.StateClosed || s == http.StateHijacked {
+				ln.Close()
+			}
+		},
+	}
+	_ = srv.Serve(ln)
+}
+
+// tunnel relays an encrypted connection without inspecting it.
+func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, j *job, hostport string) {
+	if !j.spend() {
 		p.block(w, r, j, http.StatusTooManyRequests, ReasonBudgetExhausted)
 		return
 	}
-
 	upstream, err := p.safeDial(j)(r.Context(), "tcp", hostport)
 	if err != nil {
 		var be *blockError
@@ -210,7 +467,7 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request, j *job) {
 		return
 	}
 	p.log.Info("tunnel", "decision", "allow", "job", j.policy.JobID, "host", hostport,
-		"note", "encrypted tunnel: methods and paths are not inspected")
+		"note", "encrypted tunnel: methods, paths and personas are not applied")
 	_, _ = client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
 
 	done := make(chan struct{}, 2)
@@ -291,3 +548,38 @@ func stripReserved(h http.Header) {
 		}
 	}
 }
+
+// bufferedConn reads through the buffer left over from hijacking.
+type bufferedConn struct {
+	net.Conn
+	r *bufio.Reader
+}
+
+func (c *bufferedConn) Read(b []byte) (int, error) { return c.r.Read(b) }
+
+// oneConnListener hands a single connection to an http.Server.
+type oneConnListener struct {
+	conn net.Conn
+	once sync.Once
+	gave atomic.Bool
+	done chan struct{}
+}
+
+func newOneConnListener(c net.Conn) *oneConnListener {
+	return &oneConnListener{conn: c, done: make(chan struct{})}
+}
+
+func (l *oneConnListener) Accept() (net.Conn, error) {
+	if l.gave.CompareAndSwap(false, true) {
+		return l.conn, nil
+	}
+	<-l.done
+	return nil, net.ErrClosed
+}
+
+func (l *oneConnListener) Close() error {
+	l.once.Do(func() { close(l.done) })
+	return nil
+}
+
+func (l *oneConnListener) Addr() net.Addr { return l.conn.LocalAddr() }

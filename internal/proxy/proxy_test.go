@@ -183,9 +183,9 @@ func TestHarnessHeadersNeverReachTarget(t *testing.T) {
 	px := startProxy(t, Policy{JobID: "j1", TokenSHA256: hashToken("t1"),
 		AllowedHosts: []string{hostOf(t, up.URL)}, AllowLoopback: true})
 	resp, _ := do(t, clientFor(t, px, "j1", "t1"), "GET", up.URL+"/", map[string]string{
-		"X-Seamline-Persona": "customer_basic", "X-Kept": "yes"})
+		"X-Seamline-Internal": "anything", "X-Kept": "yes"})
 	names := strings.ToLower(strings.Join(resp.Header.Values("X-Echo-Header-Names"), ","))
-	for _, banned := range []string{"proxy-authorization", "x-seamline-persona"} {
+	for _, banned := range []string{"proxy-authorization", "x-seamline-internal"} {
 		if strings.Contains(names, banned) {
 			t.Errorf("target received %s", banned)
 		}

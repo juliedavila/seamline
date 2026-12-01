@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"path"
+	"regexp"
 	"strings"
 )
 
@@ -28,7 +30,28 @@ const (
 	ReasonBudgetExhausted  = "budget_exhausted"
 	ReasonTunnelNotAllowed = "tunnel_not_allowed"
 	ReasonAddressBlocked   = "address_blocked"
+	ReasonPersonaUnknown   = "persona_unknown"
+	ReasonPersonaWrongHost = "persona_not_valid_for_host"
 )
+
+// PersonaHeader selects which persona's session the proxy attaches.
+const PersonaHeader = "X-Seamline-Persona"
+
+// Persona says how the proxy attaches one persona's session to a request.
+// The session value is read from the proxy's environment at startup, so it
+// never appears in configuration and never reaches a plugin.
+type Persona struct {
+	// Header is the request header that carries the session, usually
+	// Authorization or Cookie.
+	Header string `json:"header"`
+	// Prefix is put before the session value, for example "Bearer ".
+	Prefix string `json:"prefix,omitempty"`
+	// ValueEnv names the environment variable that holds the session value.
+	ValueEnv string `json:"value_env"`
+	// Hosts limits the session to these host:port entries. Empty means every
+	// host in the job's scope.
+	Hosts []string `json:"hosts,omitempty"`
+}
 
 // Policy is the scope of one job. It is set by the harness, never by the
 // plugin and never by the repository being scanned.
@@ -49,14 +72,26 @@ type Policy struct {
 	// AllowTunnel permits CONNECT tunnels. Tunnelled traffic is encrypted,
 	// so methods and paths inside it are not inspected. Off by default.
 	AllowTunnel bool `json:"allow_tunnel,omitempty"`
+	// InterceptTLS makes the proxy terminate TLS for CONNECT requests so the
+	// same method, path and persona rules apply to HTTPS. Plugins must trust
+	// the proxy's CA. It takes precedence over AllowTunnel.
+	InterceptTLS bool `json:"intercept_tls,omitempty"`
+	// Personas maps a persona handle to the session the proxy attaches.
+	Personas map[string]Persona `json:"personas,omitempty"`
+	// DefaultPersona is used when a request names no persona. Empty means
+	// such requests go out unauthenticated.
+	DefaultPersona string `json:"default_persona,omitempty"`
 	// AllowLoopback permits loopback targets. For local testing only.
 	AllowLoopback bool `json:"allow_loopback,omitempty"`
 }
 
 // Config is the proxy's configuration file.
 type Config struct {
-	Listen string   `json:"listen"`
-	Jobs   []Policy `json:"jobs"`
+	Listen string `json:"listen"`
+	// UpstreamCAFile is a PEM file of extra certificate authorities to trust
+	// when connecting to targets, for environments with a private CA.
+	UpstreamCAFile string   `json:"upstream_ca_file,omitempty"`
+	Jobs           []Policy `json:"jobs"`
 }
 
 // LoadConfig reads and validates a configuration file.
@@ -112,8 +147,38 @@ func (c Config) Validate() error {
 		if j.MaxRequests < 0 {
 			return fmt.Errorf("config: job %q: max_requests cannot be negative", j.JobID)
 		}
+		for name, p := range j.Personas {
+			if !personaName.MatchString(name) {
+				return fmt.Errorf("config: job %q: persona %q must be a lowercase handle", j.JobID, name)
+			}
+			if p.ValueEnv == "" {
+				return fmt.Errorf("config: job %q: persona %q needs value_env", j.JobID, name)
+			}
+			if h := http.CanonicalHeaderKey(p.Header); h == "" || forbiddenSessionHeader[h] ||
+				strings.HasPrefix(strings.ToLower(h), strings.ToLower(ReservedHeaderPrefix)) {
+				return fmt.Errorf("config: job %q: persona %q cannot use header %q", j.JobID, name, p.Header)
+			}
+			for _, h := range p.Hosts {
+				if _, _, err := net.SplitHostPort(h); err != nil {
+					return fmt.Errorf("config: job %q: persona %q host %q must be host:port", j.JobID, name, h)
+				}
+			}
+		}
+		if j.DefaultPersona != "" {
+			if _, ok := j.Personas[j.DefaultPersona]; !ok {
+				return fmt.Errorf("config: job %q: default_persona %q is not defined", j.JobID, j.DefaultPersona)
+			}
+		}
 	}
 	return nil
+}
+
+var personaName = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+
+// forbiddenSessionHeader lists headers a persona may not set.
+var forbiddenSessionHeader = map[string]bool{
+	"Host": true, "Content-Length": true, "Connection": true, "Transfer-Encoding": true,
+	"Proxy-Authorization": true, "Upgrade": true,
 }
 
 // normalizeHostPort lower-cases the host, drops a trailing dot and adds

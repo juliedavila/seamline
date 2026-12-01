@@ -27,6 +27,12 @@ services:
       dockerfile: deploy/local/Dockerfile
       args: { CMD: seamline-proxy }
     command: ["-config", "/etc/seamline/proxy.json"]
+    environment:
+      # Demo placeholders standing in for sessions an identity broker would
+      # mint. Real sessions are never written into a Compose file.
+      SEAMLINE_SESSION_CUSTOMER_BASIC: demo-alice
+      SEAMLINE_SESSION_CUSTOMER_OTHER: demo-bob
+      SEAMLINE_SESSION_ADMIN: demo-admin
     volumes:
       - ./proxy.json:/etc/seamline/proxy.json:ro
     networks: [sandbox, targets]
