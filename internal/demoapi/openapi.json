@@ -5,55 +5,124 @@
     "version": "0.1.0",
     "description": "Deliberately vulnerable API for proving the Seamline harness. Never deploy it anywhere real."
   },
-  "servers": [{ "url": "http://demo-api:9000" }],
+  "x-seamline-privileged-personas": [
+    "admin"
+  ],
+  "servers": [
+    {
+      "url": "http://demo-api:9000"
+    }
+  ],
   "components": {
     "securitySchemes": {
-      "bearer": { "type": "http", "scheme": "bearer" }
+      "bearer": {
+        "type": "http",
+        "scheme": "bearer"
+      }
     },
     "schemas": {
       "Order": {
         "type": "object",
-        "required": ["id", "owner", "item", "quantity", "total_cents", "unit_cents"],
+        "required": [
+          "id",
+          "owner",
+          "item",
+          "quantity",
+          "total_cents",
+          "unit_cents"
+        ],
         "properties": {
-          "id": { "type": "integer" },
-          "owner": { "type": "string" },
-          "item": { "type": "string" },
-          "quantity": { "type": "integer" },
-          "total_cents": { "type": "integer" },
-          "unit_cents": { "type": "integer" }
+          "id": {
+            "type": "integer"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "item": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "integer"
+          },
+          "total_cents": {
+            "type": "integer"
+          },
+          "unit_cents": {
+            "type": "integer"
+          }
         }
       },
       "NewOrder": {
         "type": "object",
-        "required": ["item", "quantity", "total_cents"],
+        "required": [
+          "item",
+          "quantity",
+          "total_cents"
+        ],
         "properties": {
-          "item": { "type": "string", "minLength": 1 },
-          "quantity": { "type": "integer" },
-          "total_cents": { "type": "integer" }
+          "item": {
+            "type": "string",
+            "minLength": 1
+          },
+          "quantity": {
+            "type": "integer"
+          },
+          "total_cents": {
+            "type": "integer"
+          }
         }
       },
       "User": {
         "type": "object",
-        "required": ["name", "role"],
+        "required": [
+          "name",
+          "role"
+        ],
         "properties": {
-          "name": { "type": "string" },
-          "role": { "type": "string", "enum": ["customer", "admin"] }
+          "name": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "customer",
+              "admin"
+            ]
+          }
         }
       },
       "Error": {
         "type": "object",
-        "required": ["error"],
-        "properties": { "error": { "type": "string" } }
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "string"
+          }
+        }
       }
     },
     "responses": {
       "Unauthorized": {
         "description": "Missing or invalid bearer token",
-        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
       },
       "BadRequest": {
         "description": "Invalid input",
-        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
       }
     }
   },
@@ -61,78 +130,154 @@
     "/healthz": {
       "get": {
         "operationId": "health",
-        "responses": { "200": { "description": "Service is up" } }
+        "responses": {
+          "200": {
+            "description": "Service is up"
+          }
+        }
       }
     },
     "/whoami": {
       "get": {
         "operationId": "whoami",
-        "security": [{ "bearer": [] }],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "The signed-in user",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/User" } } }
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
           },
-          "401": { "$ref": "#/components/responses/Unauthorized" }
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
         }
       }
     },
     "/orders": {
       "get": {
         "operationId": "listOrders",
-        "security": [{ "bearer": [] }],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "The caller's orders",
             "content": {
               "application/json": {
-                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Order" } }
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Order"
+                  }
+                }
               }
             }
           },
-          "401": { "$ref": "#/components/responses/Unauthorized" }
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
         }
       },
       "post": {
         "operationId": "createOrder",
-        "security": [{ "bearer": [] }],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "requestBody": {
           "required": true,
-          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NewOrder" } } }
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewOrder"
+              }
+            }
+          }
         },
         "responses": {
           "201": {
             "description": "The created order",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Order" } } },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            },
             "links": {
               "getCreatedOrder": {
                 "operationId": "getOrder",
-                "parameters": { "id": "$response.body#/id" }
+                "parameters": {
+                  "id": "$response.body#/id"
+                }
               }
             }
           },
-          "400": { "$ref": "#/components/responses/BadRequest" },
-          "401": { "$ref": "#/components/responses/Unauthorized" }
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
         }
       }
     },
     "/orders/{id}": {
       "get": {
         "operationId": "getOrder",
-        "security": [{ "bearer": [] }],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "parameters": [
-          { "name": "id", "in": "path", "required": true, "schema": { "type": "integer" } }
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
         ],
         "responses": {
           "200": {
             "description": "One order",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Order" } } }
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Order"
+                }
+              }
+            }
           },
-          "400": { "$ref": "#/components/responses/BadRequest" },
-          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
           "404": {
             "description": "No such order",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -140,18 +285,32 @@
     "/admin/users": {
       "get": {
         "operationId": "listUsers",
-        "security": [{ "bearer": [] }],
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "All users (admins only)",
             "content": {
               "application/json": {
-                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/User" } }
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/User"
+                  }
+                }
               }
             }
           },
-          "401": { "$ref": "#/components/responses/Unauthorized" }
-        }
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        },
+        "x-seamline-allowed-personas": [
+          "admin"
+        ]
       }
     }
   }

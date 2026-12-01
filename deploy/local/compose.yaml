@@ -7,6 +7,7 @@
 #
 #   docker compose -f deploy/local/compose.yaml up --build -d
 #   docker compose -f deploy/local/compose.yaml run --rm smoke
+#   docker compose -f deploy/local/compose.yaml run --rm persona-swap
 name: seamline
 
 services:
@@ -52,6 +53,25 @@ services:
     environment:
       PROXY: "http://demo-job:demo-job-token@proxy:8080"
       TARGET: "http://demo-api:9000"
+
+  # The persona-swap plugin. Like every plugin it sits in the sandbox, holds
+  # no credentials, and reaches the target only through the proxy.
+  persona-swap:
+    profiles: [plugins]
+    build:
+      context: ../..
+      dockerfile: deploy/local/Dockerfile
+      args: { CMD: plugin-persona-swap }
+    depends_on: [proxy, demo-api]
+    networks: [sandbox]
+    environment:
+      SEAMLINE_PROXY: "http://demo-job:demo-job-token@proxy:8080"
+      SEAMLINE_JOB: /etc/seamline/job.json
+      SEAMLINE_WORK: /tmp/seamline
+    volumes:
+      - ./job.json:/etc/seamline/job.json:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
 
 networks:
   sandbox:

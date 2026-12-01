@@ -2,7 +2,7 @@
 
 Seamline is a small harness for running dynamic security tests at release time. A release triggers a job; the harness runs containerized attack plugins against the new build; every plugin emits the same finding objects. Scanners and AI agents are interchangeable plugins. Identity, scope and evidence belong to the harness, not to any plugin.
 
-> **Status: early scaffold (spec 0.1).** The scope proxy (including HTTPS interception and persona injection), the spec and the demo API work and are tested. The orchestrator, CLI, identity broker and plugins are not built yet. See [Roadmap](#roadmap).
+> **Status: early scaffold (spec 0.1).** The scope proxy (including HTTPS interception and persona injection), the spec, the demo API and one plugin work and are tested. The orchestrator, CLI, identity broker and the scanner adapters are not built yet. See [Roadmap](#roadmap).
 
 > **This is an attack tool.** Use it only against systems you own or are authorized to test, and only in pre-production. Read [docs/responsible-use.md](docs/responsible-use.md).
 
@@ -12,6 +12,7 @@ Seamline is a small harness for running dynamic security tests at release time. 
 | --- | --- | --- |
 | Scope proxy | The only route from a plugin to a target. Per-job credentials, host allowlist, method and path rules, request budget, and a hard block on link-local and cloud metadata addresses. Applies the same rules to HTTPS by intercepting TLS with a name-constrained, in-memory CA | `cmd/seamline-proxy`, `internal/proxy` |
 | Persona injection | A plugin names a persona in a header; the proxy attaches that persona's session and counts how the app answered. The plugin never holds a token | `internal/proxy` |
+| Persona-swap plugin | The first plugin. Replays one persona's request as another to find authorization flaws, and reports them as spec-valid findings with evidence | `cmd/plugin-persona-swap`, `internal/plugins/personaswap` |
 | Spec 0.1 | JSON Schemas for the job, plugin manifest, finding and environment profile, with a dependency-free validator | `spec/`, `internal/spec` |
 | Demo API | A deliberately vulnerable orders API with four seeded, documented flaws | `cmd/demo-api`, `internal/demoapi`, `demo/FLAWS.md` |
 | Proof tests | End-to-end tests that back Seamline's claims by running the real proxy in front of the demo API | `internal/proof` |
@@ -30,9 +31,12 @@ Run the local stack (requires Docker):
 ```sh
 docker compose -f deploy/local/compose.yaml up --build -d
 docker compose -f deploy/local/compose.yaml run --rm smoke
+docker compose -f deploy/local/compose.yaml run --rm persona-swap
 ```
 
 The smoke container stands in for a plugin. It sits on a network whose only neighbour is the proxy, and checks that in-scope requests pass, that out-of-scope hosts, denied paths, disallowed methods and metadata addresses are blocked, that personas are attached and swapped by the proxy, and that it has no direct route to the target.
+
+The persona-swap run prints a summary. Against the demo API it reports two findings: an order readable by a user who does not own it, and an admin operation reachable by a customer.
 
 ## Design rules
 
@@ -98,6 +102,9 @@ cmd/             seamline-proxy, demo-api
 internal/proxy   scope proxy
 internal/spec    schema validator
 internal/demoapi vulnerable demo API
+internal/pluginkit  shared plugin runtime
+internal/plugins    plugin implementations
+plugins/         plugin manifests
 internal/proof   proof tests
 deploy/local/    Docker Compose stack and smoke test
 demo/            seeded-flaw catalogue
@@ -110,8 +117,8 @@ docs/            design, threat model, responsible use
 1. ~~TLS interception and persona injection in the proxy.~~ Done.
 2. Identity broker on Keycloak and OPA, with a demo realm and a negative test proving a second realm rejects its tokens.
 3. Orchestrator with a local runner, and the `seamline` CLI.
-4. Plugins: Nuclei and Schemathesis adapters, and a persona-swap plugin.
-5. Proof tests that each seeded flaw is found and reported as a valid finding.
+4. Plugins: ~~persona-swap~~ (done), then Nuclei and Schemathesis adapters.
+5. Proof tests that each seeded flaw is found and reported as a valid finding. Two of four done (SEAM-DEMO-1 and SEAM-DEMO-3).
 6. GitHub Actions workflow for release-time scans.
 7. AWS as a second deployment target.
 8. Agent plugin, behind the same contract.

@@ -22,17 +22,37 @@ release pipeline -> orchestrator -> plugin runners -> scope proxy -> app under t
 
 ## Plugin contract
 
-A plugin is a container image plus a manifest (`spec/plugin.schema.json`). At run time it:
+A plugin is a container image plus a manifest (`spec/plugin.schema.json`). The harness gives it four environment variables:
 
-1. Reads `job.json` (`spec/job.schema.json`) from `$SEAMLINE_WORK`.
-2. Sends all traffic through the proxy given in `HTTPS_PROXY` / `HTTP_PROXY`, authenticating with its job ID and job token.
+| Variable | Meaning |
+| --- | --- |
+| `SEAMLINE_PROXY` | Scope proxy URL, including the job ID and job token. Required. There is no direct-connection fallback |
+| `SEAMLINE_JOB` | Path to `job.json`. Defaults to `$SEAMLINE_WORK/job.json` |
+| `SEAMLINE_WORK` | Writable work directory. Defaults to `/work` |
+| `SEAMLINE_CA_FILE` | The proxy's interception CA certificate, when HTTPS is intercepted |
+
+At run time a plugin:
+
+1. Reads the job (`spec/job.schema.json`). It carries persona names, never credentials.
+2. Sends all traffic through the scope proxy.
 3. Selects a persona per request with the `X-Seamline-Persona` header. The proxy removes the header and attaches that persona's session. The plugin never sees a token.
-4. Writes findings, one JSON object per line, to `$SEAMLINE_WORK/out/findings.jsonl` (`spec/finding.schema.json`), and evidence files to `$SEAMLINE_WORK/out/evidence/`.
-5. Exits `0` when complete, `2` when it stopped on its budget with partial results, `1` on failure.
+4. Writes findings, one JSON object per line, to `$SEAMLINE_WORK/out/findings.jsonl` (`spec/finding.schema.json`), evidence files to `$SEAMLINE_WORK/out/evidence/<fingerprint>/`, and a run summary to `$SEAMLINE_WORK/out/summary.json`.
+5. Exits `0` when complete, `2` when it stopped on its budget with partial results, `1` on failure. A run in which no persona authenticated is a failure, not a clean result.
 
-A plugin never talks to storage, the event bus or the identity provider.
+A plugin never talks to storage, the event bus or the identity provider. Go plugins get all of this from `internal/pluginkit`.
 
 Agent plugins use the same contract with three additions in the manifest: a step and cost budget, a tool allowlist, and a requirement to record reproduction steps. An agent's finding stays `confirmed: false` until a deterministic replay reproduces it.
+
+### Declaring authorization intent
+
+A plugin cannot know who is meant to reach what unless something says so. The persona-swap plugin infers ownership from what each persona's own collection returns, and reads role intent from two OpenAPI extensions:
+
+| Extension | Where | Meaning |
+| --- | --- | --- |
+| `x-seamline-allowed-personas` | On an operation | Only these personas may call it. Anyone else succeeding is a finding |
+| `x-seamline-privileged-personas` | Document root | These personas may read other owners' resources, so they are not used as the "other user" in cross-owner checks |
+
+Whether this intent belongs in the app's OpenAPI document or in a harness-owned access matrix is an open question before spec 1.0.
 
 ## Findings
 
