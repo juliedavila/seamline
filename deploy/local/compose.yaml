@@ -1,11 +1,21 @@
 # Local reference stack.
 #
-# Two internal networks model the trust boundary:
+# Internal networks model the trust boundaries:
 #   sandbox  - where plugins run. Its only neighbour is the scope proxy.
 #   targets  - where apps under test live. Only the proxy can reach it.
-# Neither network has a route out, so nothing here can reach the internet.
+#   control  - the proxy asks the identity broker for sessions here.
+#   identity - the broker signs in to Keycloak here; the demo API fetches
+#              Keycloak's signing keys here.
+#   policy   - the broker asks OPA for decisions here.
+#   prodlike - a stand-in production API, reachable only by the negative test.
+# A plugin sits on sandbox alone, so it cannot reach the broker, Keycloak or
+# OPA. No network has a route out, so nothing here can reach the internet.
+#
+# Every password and token in this file is a demo value for a throwaway
+# realm. Real ones come from a secret store, never from a Compose file.
 #
 #   docker compose -f deploy/local/compose.yaml up --build -d
+#   docker compose -f deploy/local/compose.yaml run --rm negative-test
 #   docker compose -f deploy/local/compose.yaml run --rm smoke
 #   docker compose -f deploy/local/compose.yaml run --rm persona-swap
 #   docker compose -f deploy/local/compose.yaml run --rm schemathesis
@@ -18,8 +28,9 @@ services:
       context: ../..
       dockerfile: deploy/local/Dockerfile
       args: { CMD: demo-api }
-    command: ["-listen", ":9000"]
-    networks: [targets]
+    # The app accepts sessions from the non-production demo realm only.
+    command: ["-listen", ":9000", "-issuer", "http://keycloak:8080/realms/seamline-demo", "-client-id", "orders-web"]
+    networks: [targets, identity]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -31,23 +42,86 @@ services:
       args: { CMD: seamline-proxy }
     command: ["-config", "/etc/seamline/proxy.json"]
     environment:
-      # Demo placeholders standing in for sessions an identity broker would
-      # mint. Real sessions are never written into a Compose file.
-      SEAMLINE_SESSION_CUSTOMER_BASIC: demo-alice
-      SEAMLINE_SESSION_CUSTOMER_OTHER: demo-bob
-      SEAMLINE_SESSION_ADMIN: demo-admin
+      # The proxy's own token for the identity broker. Sessions themselves
+      # are fetched at run time and held in memory.
+      SEAMLINE_BROKER_TOKEN: demo-broker-caller-token
     volumes:
       - ./proxy.json:/etc/seamline/proxy.json:ro
-    networks: [sandbox, targets]
+    networks: [sandbox, targets, control]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+
+  # The identity provider, with two realms: seamline-demo holds the test
+  # identities; seamline-prodlike stands in for production and holds none.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0 # pin to a digest before relying on this
+    command: ["start-dev", "--import-realm"]
+    volumes:
+      - ./keycloak:/opt/keycloak/data/import:ro
+    networks: [identity]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # The policy engine: which job may have which persona.
+  opa:
+    image: openpolicyagent/opa:1.0.0 # pin to a digest before relying on this
+    command: ["run", "--server", "--addr=:8181", "/policy"]
+    volumes:
+      - ./opa:/policy:ro
+    networks: [policy]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # The identity broker: signs test identities in through Keycloak's login
+  # flow and hands the sessions to the proxy, and to nothing else.
+  broker: &broker
+    build:
+      context: ../..
+      dockerfile: deploy/local/Dockerfile
+      args: { CMD: seamline-broker }
+    command: ["-config", "/etc/seamline/broker.json"]
+    environment:
+      SEAMLINE_BROKER_CALLER_TOKEN: demo-broker-caller-token
+      SEAMLINE_IDENTITY_ALICE: seamline-demo-alice
+      SEAMLINE_IDENTITY_BOB: seamline-demo-bob
+      SEAMLINE_IDENTITY_ADMIN: seamline-demo-admin
+    volumes:
+      - ./broker.json:/etc/seamline/broker.json:ro
+    depends_on: [keycloak, opa]
+    networks: [control, identity, policy]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # A stand-in for a production API: the same app, tied to the other realm.
+  prodlike-api:
+    build:
+      context: ../..
+      dockerfile: deploy/local/Dockerfile
+      args: { CMD: demo-api }
+    command: ["-listen", ":9000", "-issuer", "http://keycloak:8080/realms/seamline-prodlike", "-client-id", "orders-web"]
+    networks: [prodlike, identity]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # The negative test: sign each test identity in, present the session to
+  # the production stand-in, and fail unless it is refused. It waits for
+  # Keycloak to finish starting.
+  negative-test:
+    <<: *broker
+    profiles: [checks]
+    command: ["-config", "/etc/seamline/broker.json", "-negative-test", "-wait", "4m"]
+    depends_on: [keycloak, opa, prodlike-api]
+    networks: [identity, policy, prodlike]
 
   # Stands in for a plugin: it sits in the sandbox and can only use the proxy.
   smoke:
     profiles: [smoke]
     image: curlimages/curl:latest # pin to a digest before relying on this
-    depends_on: [proxy, demo-api]
+    depends_on: [proxy, demo-api, broker]
     networks: [sandbox]
     volumes:
       - ./smoke.sh:/smoke.sh:ro
@@ -55,6 +129,8 @@ services:
     environment:
       PROXY: "http://demo-job:demo-job-token@proxy:8080"
       TARGET: "http://demo-api:9000"
+      BROKER: "http://broker:8090"
+      IDENTITY: "http://keycloak:8080"
 
   # The persona-swap plugin. Like every plugin it sits in the sandbox, holds
   # no credentials, and reaches the target only through the proxy.
@@ -118,4 +194,12 @@ networks:
   sandbox:
     internal: true
   targets:
+    internal: true
+  control:
+    internal: true
+  identity:
+    internal: true
+  policy:
+    internal: true
+  prodlike:
     internal: true

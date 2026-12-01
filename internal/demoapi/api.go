@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/juliedavila/seamline/internal/oidc"
 )
 
 //go:embed openapi.json
@@ -35,8 +37,8 @@ type user struct {
 	Role string `json:"role"`
 }
 
-// Demo bearer tokens. A later release replaces these with sessions issued by
-// the demo identity realm.
+// Demo bearer tokens, used when the API is built with New. An API built with
+// NewWithIssuer ignores them and accepts only tokens from its identity realm.
 var demoTokens = map[string]user{
 	"demo-alice": {Name: "alice", Role: "customer"},
 	"demo-bob":   {Name: "bob", Role: "customer"},
@@ -45,9 +47,19 @@ var demoTokens = map[string]user{
 
 // API is the in-memory demo service.
 type API struct {
-	mu     sync.Mutex
-	orders map[int]Order
-	next   int
+	mu       sync.Mutex
+	orders   map[int]Order
+	next     int
+	verifier *oidc.Verifier // nil means the static demo tokens
+}
+
+// NewWithIssuer returns an API that accepts only access tokens signed by
+// one identity realm and issued to one client, the way a real service is
+// tied to its own realm. A token from any other realm is refused.
+func NewWithIssuer(issuer, clientID string) *API {
+	a := New()
+	a.verifier = &oidc.Verifier{Issuer: issuer, ClientID: clientID}
+	return a
 }
 
 // New returns an API seeded with one order each for alice and bob.
@@ -161,11 +173,21 @@ func (a *API) debugConfig(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
-// auth resolves the bearer token to a demo user.
+// auth resolves the bearer token to a user: a static demo token, or in
+// issuer mode a verified access token from the API's realm.
 func (a *API) auth(next func(http.ResponseWriter, *http.Request, user)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		u, known := demoTokens[token]
+		if a.verifier != nil {
+			known = false
+			if claims, err := a.verifier.Verify(token); ok && err == nil && claims.Username != "" {
+				u, known = user{Name: claims.Username, Role: "customer"}, true
+				if claims.HasRole("admin") {
+					u.Role = "admin"
+				}
+			}
+		}
 		if !ok || !known {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			writeError(w, http.StatusUnauthorized, "a valid bearer token is required")

@@ -1,0 +1,20 @@
+{
+  "seamline_config": {
+    "nonproduction_issuers": [
+      "http://keycloak:8080/realms/seamline-demo"
+    ],
+    "apps": {
+      "orders-api": {
+        "issuer": "http://keycloak:8080/realms/seamline-demo",
+        "environments": [
+          "local"
+        ],
+        "personas": [
+          "customer_basic",
+          "customer_other",
+          "admin"
+        ]
+      }
+    }
+  }
+}

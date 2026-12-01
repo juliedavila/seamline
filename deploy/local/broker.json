@@ -1,0 +1,43 @@
+{
+  "listen": ":8090",
+  "caller_token_env": "SEAMLINE_BROKER_CALLER_TOKEN",
+  "allowed_issuers": [
+    "http://keycloak:8080/realms/seamline-demo"
+  ],
+  "opa_url": "http://opa:8181/v1/data/seamline/broker/allow",
+  "apps": {
+    "orders-api": {
+      "issuer": "http://keycloak:8080/realms/seamline-demo",
+      "client_id": "orders-web",
+      "redirect_uri": "http://orders.example.test/callback",
+      "personas": {
+        "customer_basic": {
+          "username": "alice",
+          "password_env": "SEAMLINE_IDENTITY_ALICE"
+        },
+        "customer_other": {
+          "username": "bob",
+          "password_env": "SEAMLINE_IDENTITY_BOB"
+        },
+        "admin": {
+          "username": "admin",
+          "password_env": "SEAMLINE_IDENTITY_ADMIN"
+        }
+      }
+    }
+  },
+  "negative_tests": [
+    {
+      "app": "orders-api",
+      "env": "local",
+      "persona": "customer_basic",
+      "url": "http://prodlike-api:9000/whoami"
+    },
+    {
+      "app": "orders-api",
+      "env": "local",
+      "persona": "admin",
+      "url": "http://prodlike-api:9000/whoami"
+    }
+  ]
+}
