@@ -2,6 +2,7 @@
 package main
 
 import (
+	"crypto/x509"
 	"flag"
 	"log/slog"
 	"net/http"
@@ -16,15 +17,34 @@ func main() {
 	flag.Parse()
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	cfg, err := proxy.LoadConfig(*configPath)
-	if err != nil {
+	fatal := func(err error) {
 		log.Error("startup", "err", err.Error())
 		os.Exit(1)
 	}
-	p, err := proxy.New(cfg, log)
+
+	cfg, err := proxy.LoadConfig(*configPath)
 	if err != nil {
-		log.Error("startup", "err", err.Error())
-		os.Exit(1)
+		fatal(err)
+	}
+	var opts proxy.Options
+	if cfg.UpstreamCAFile != "" {
+		pool, err := x509.SystemCertPool()
+		if err != nil || pool == nil {
+			pool = x509.NewCertPool()
+		}
+		pem, err := os.ReadFile(cfg.UpstreamCAFile)
+		if err != nil {
+			fatal(err)
+		}
+		if !pool.AppendCertsFromPEM(pem) {
+			log.Error("startup", "err", "no certificates found in "+cfg.UpstreamCAFile)
+			os.Exit(1)
+		}
+		opts.UpstreamRoots = pool
+	}
+	p, err := proxy.NewWithOptions(cfg, log, opts)
+	if err != nil {
+		fatal(err)
 	}
 	listen := cfg.Listen
 	if listen == "" {
@@ -36,7 +56,7 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-	log.Info("startup", "listen", listen, "jobs", len(cfg.Jobs))
+	log.Info("startup", "listen", listen, "jobs", len(cfg.Jobs), "tls_interception", p.CACertPEM() != nil)
 	if err := srv.ListenAndServe(); err != nil {
 		log.Error("shutdown", "err", err.Error())
 		os.Exit(1)

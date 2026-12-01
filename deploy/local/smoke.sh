@@ -19,7 +19,15 @@ check "out-of-scope host is blocked"       403 "$(status -x "$PROXY" "http://out
 check "disallowed method is blocked"       403 "$(status -x "$PROXY" -X DELETE "$TARGET/orders/1")"
 check "metadata address is blocked"        403 "$(status -x "$PROXY" "http://169.254.169.254/latest/meta-data/")"
 check "missing proxy credentials refused"  407 "$(status -x "${PROXY_NOAUTH:-http://proxy:8080}" "$TARGET/healthz")"
-check "authenticated app call works"       200 "$(status -x "$PROXY" -H 'Authorization: Bearer demo-alice' "$TARGET/whoami")"
+check "persona gets an authenticated call" 200 "$(status -x "$PROXY" -H 'X-Seamline-Persona: customer_basic' "$TARGET/whoami")"
+check "unknown persona is blocked"         403 "$(status -x "$PROXY" -H 'X-Seamline-Persona: nobody' "$TARGET/whoami")"
+check "plugin's own credential is dropped" 401 "$(status -x "$PROXY" -H 'Authorization: Bearer demo-admin' "$TARGET/whoami")"
+
+who="$(curl -s --max-time 10 -x "$PROXY" -H 'X-Seamline-Persona: customer_other' "$TARGET/whoami")"
+case "$who" in
+  *'"name":"bob"'*) echo "PASS  persona swap reaches the app as the other user" ;;
+  *) echo "FAIL  persona swap: got $who"; fail=1 ;;
+esac
 
 if [ "${DIRECT_MUST_FAIL:-1}" = "1" ]; then
   # 000 means curl could not connect at all, which is what we want.

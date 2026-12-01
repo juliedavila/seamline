@@ -15,12 +15,12 @@ Each flaw has an ID, is marked in the source with that ID, and has a test in `in
 
 ## Demo personas
 
-Until the demo identity realm lands, the API accepts three fixed bearer tokens:
+Until the demo identity realm lands, the API accepts three fixed bearer tokens. In the local stack the scope proxy holds them and attaches them by persona, so a plugin never handles one.
 
-| Token | User | Role |
-| --- | --- | --- |
-| `demo-alice` | alice | customer |
-| `demo-bob` | bob | customer |
-| `demo-admin` | admin | admin |
+| Persona | Token held by the proxy | User | Role |
+| --- | --- | --- | --- |
+| `customer_basic` | `demo-alice` | alice | customer |
+| `customer_other` | `demo-bob` | bob | customer |
+| `admin` | `demo-admin` | admin | admin |
 
-These are placeholders. A later release replaces them with sessions issued by the demo realm and injected by the scope proxy, so plugins never hold a token.
+These are placeholders. A later release replaces them with sessions issued by the demo realm.

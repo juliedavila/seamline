@@ -4,10 +4,36 @@
     {
       "job_id": "demo-job",
       "token_sha256": "93c6bb9a86d79977fcd7d448f506dd34fc276a55541dd7843f6e37535fb2fb56",
-      "allowed_hosts": ["demo-api:9000"],
-      "methods": ["GET", "HEAD", "OPTIONS", "POST"],
-      "deny_paths": ["/debug"],
-      "max_requests": 20000
+      "allowed_hosts": [
+        "demo-api:9000"
+      ],
+      "methods": [
+        "GET",
+        "HEAD",
+        "OPTIONS",
+        "POST"
+      ],
+      "deny_paths": [
+        "/debug"
+      ],
+      "max_requests": 20000,
+      "personas": {
+        "customer_basic": {
+          "header": "Authorization",
+          "prefix": "Bearer ",
+          "value_env": "SEAMLINE_SESSION_CUSTOMER_BASIC"
+        },
+        "customer_other": {
+          "header": "Authorization",
+          "prefix": "Bearer ",
+          "value_env": "SEAMLINE_SESSION_CUSTOMER_OTHER"
+        },
+        "admin": {
+          "header": "Authorization",
+          "prefix": "Bearer ",
+          "value_env": "SEAMLINE_SESSION_ADMIN"
+        }
+      }
     }
   ]
 }
