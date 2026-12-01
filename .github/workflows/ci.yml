@@ -23,3 +23,23 @@ jobs:
         run: go vet ./...
       - name: Test
         run: go test -race ./...
+
+  # Runs the local reference stack for real: builds the images, starts the
+  # proxy and the demo API on isolated networks, and runs the smoke test from
+  # a container that can only reach the proxy.
+  compose-smoke:
+    runs-on: ubuntu-latest
+    env:
+      COMPOSE_FILE: deploy/local/compose.yaml
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start the stack
+        run: docker compose up --build -d
+      - name: Smoke test from inside the sandbox network
+        run: docker compose run --rm smoke
+      - name: Logs
+        if: always()
+        run: docker compose logs proxy demo-api
+      - name: Stop
+        if: always()
+        run: docker compose down -v

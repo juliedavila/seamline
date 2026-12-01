@@ -12,6 +12,12 @@ check() { # name expected_status actual_status
 }
 status() { curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$@"; }
 
+# Wait up to 30 seconds for the proxy and the target to come up.
+i=0
+until [ "$(status -x "$PROXY" "$TARGET/healthz")" = "200" ] || [ "$i" -ge 30 ]; do
+  i=$((i + 1)); sleep 1
+done
+
 check "in-scope request is allowed"        200 "$(status -x "$PROXY" "$TARGET/healthz")"
 check "denied path is blocked"             403 "$(status -x "$PROXY" "$TARGET/debug/config")"
 check "path traversal to a denied path"    403 "$(status -x "$PROXY" --path-as-is "$TARGET/x/../debug/config")"
