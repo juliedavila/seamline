@@ -43,6 +43,13 @@ jobs:
           # Two seeded authorization flaws, found by a plugin with no credentials.
           grep -q '"findings":2' summary.json
           grep -q '"partial":false' summary.json
+      - name: Run the Schemathesis plugin against the demo API
+        run: |
+          docker compose run --rm schemathesis | tee summary.json
+          # The seeded server error, found by the real fuzzer and confirmed by replay.
+          grep -q '"findings":1' summary.json
+          grep -q '"findings_unconfirmed":0' summary.json
+          grep -q '"partial":false' summary.json
       - name: Logs
         if: always()
         run: docker compose logs proxy demo-api

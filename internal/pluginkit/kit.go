@@ -4,10 +4,12 @@
 package pluginkit
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -95,6 +97,8 @@ type Kit struct {
 	Plugin Plugin
 
 	client   *http.Client
+	cfg      Config
+	proxy    *url.URL
 	outDir   string
 	requests atomic.Int64
 
@@ -118,7 +122,7 @@ func New(plugin Plugin, cfg Config) (*Kit, error) {
 	} else if len(problems) > 0 {
 		return nil, fmt.Errorf("job does not match the spec: %s", strings.Join(problems, "; "))
 	}
-	k := &Kit{Plugin: plugin, outDir: filepath.Join(cfg.WorkDir, "out")}
+	k := &Kit{Plugin: plugin, cfg: cfg, outDir: filepath.Join(cfg.WorkDir, "out")}
 	if err := json.Unmarshal(raw, &k.Job); err != nil {
 		return nil, err
 	}
@@ -132,6 +136,7 @@ func New(plugin Plugin, cfg Config) (*Kit, error) {
 	if err != nil || proxyURL.Host == "" {
 		return nil, errors.New("SEAMLINE_PROXY is not a valid URL")
 	}
+	k.proxy = proxyURL
 	tr := &http.Transport{Proxy: http.ProxyURL(proxyURL), TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 	if cfg.CAFile != "" {
 		pem, err := os.ReadFile(cfg.CAFile)
@@ -176,27 +181,83 @@ func (r *Response) OK() bool { return r.Status >= 200 && r.Status < 300 && r.Blo
 // Get requests path (relative to the job's base URL) as persona. An empty
 // persona sends the request unauthenticated.
 func (k *Kit) Get(ctx context.Context, persona, path string) (*Response, error) {
-	return k.do(ctx, http.MethodGet, strings.TrimRight(k.Job.Target.BaseURL, "/")+path, persona)
+	return k.do(ctx, http.MethodGet, strings.TrimRight(k.Job.Target.BaseURL, "/")+path, persona, "", nil)
 }
 
-func (k *Kit) do(ctx context.Context, method, target, persona string) (*Response, error) {
+// Send makes a request with a body. Adapters use it to replay a request an
+// upstream tool reported, so a finding is confirmed before it is filed.
+func (k *Kit) Send(ctx context.Context, method, path, persona, contentType string, body []byte) (*Response, error) {
+	return k.do(ctx, method, strings.TrimRight(k.Job.Target.BaseURL, "/")+path, persona, contentType, body)
+}
+
+// ProxyURL is the scope proxy URL, for adapters that run an upstream tool.
+func (k *Kit) ProxyURL() string { return k.cfg.ProxyURL }
+
+// CAFile is the proxy's interception CA certificate file, if any.
+func (k *Kit) CAFile() string { return k.cfg.CAFile }
+
+// WorkDir is the plugin's writable work directory.
+func (k *Kit) WorkDir() string { return k.cfg.WorkDir }
+
+// ProxyStats is the scope proxy's own count for this job. Adapters use it
+// because an upstream tool's requests do not pass through the Kit.
+type ProxyStats struct {
+	Requests int64 `json:"requests"`
+	Personas map[string]struct {
+		Authenticated int64 `json:"authenticated"`
+		Rejected      int64 `json:"rejected"`
+		Other         int64 `json:"other"`
+	} `json:"personas"`
+}
+
+// ProxyStats asks the scope proxy how many requests this job has made and
+// how each persona's requests were answered.
+func (k *Kit) ProxyStats(ctx context.Context) (ProxyStats, error) {
+	var st ProxyStats
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+k.proxy.Host+"/.seamline/stats", nil)
+	if err != nil {
+		return st, err
+	}
+	pass, _ := k.proxy.User.Password()
+	req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(k.proxy.User.Username()+":"+pass)))
+	// This request is addressed to the proxy itself, so it is sent directly.
+	direct := &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: 10 * time.Second}
+	resp, err := direct.Do(req)
+	if err != nil {
+		return st, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return st, fmt.Errorf("proxy stats: status %d", resp.StatusCode)
+	}
+	return st, json.NewDecoder(resp.Body).Decode(&st)
+}
+
+func (k *Kit) do(ctx context.Context, method, target, persona, contentType string, body []byte) (*Response, error) {
 	if n := k.requests.Add(1); k.Job.Budget.MaxRequests > 0 && n > k.Job.Budget.MaxRequests {
 		k.requests.Add(-1)
 		return nil, ErrBudget
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target, nil)
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, target, reader)
 	if err != nil {
 		return nil, err
 	}
 	if persona != "" {
 		req.Header.Set(PersonaHeader, persona)
 	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
 	resp, err := k.client.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
 	if err != nil {
 		return nil, err
 	}
@@ -204,7 +265,7 @@ func (k *Kit) do(ctx context.Context, method, target, persona string) (*Response
 	if reason == "budget_exhausted" {
 		return nil, ErrBudget
 	}
-	return &Response{Status: resp.StatusCode, Header: resp.Header, Body: body, BlockReason: reason}, nil
+	return &Response{Status: resp.StatusCode, Header: resp.Header, Body: respBody, BlockReason: reason}, nil
 }
 
 // Requests is how many requests the plugin has made.
@@ -225,7 +286,7 @@ type Finding struct {
 	Description   string
 	Severity      int // OCSF: 1 informational to 5 critical
 	Weakness      string
-	CWE           string // "CWE-639"
+	CWE           string // "CWE-639"; may be empty when a tool gives none
 	Method        string
 	Path          string // path template, e.g. /orders/{id}
 	Parameter     string
@@ -253,11 +314,20 @@ func (k *Kit) Report(f Finding, evidence map[string][]byte) error {
 		}
 		names = append(names, uid+"/"+name)
 	}
+	// The correlation key leads with the weakness class so consumers can
+	// merge one flaw reported by several plugins. Without a CWE the check
+	// name stands in.
+	class, vuln := f.CWE, map[string]any{"title": f.Weakness}
+	if class == "" {
+		class = f.Check
+	} else {
+		vuln["cwe"] = map[string]any{"uid": f.CWE}
+	}
 	seamline := map[string]any{
 		"job_id":          k.Job.JobID,
 		"plugin":          map[string]any{"name": k.Plugin.Name, "version": k.Plugin.Version},
 		"profile":         k.Job.Profile,
-		"correlation_key": f.CWE + "|" + f.Method + " " + f.Path + "|" + f.Parameter,
+		"correlation_key": class + "|" + f.Method + " " + f.Path + "|" + f.Parameter,
 		"endpoint":        map[string]any{"method": f.Method, "path": f.Path, "parameter": f.Parameter},
 		"auth_proof":      map[string]any{"authenticated": f.Authenticated, "persona": f.Persona},
 		"confirmed":       f.Confirmed,
@@ -271,7 +341,7 @@ func (k *Kit) Report(f Finding, evidence map[string][]byte) error {
 		"severity_id":     float64(f.Severity),
 		"time":            float64(time.Now().UnixMilli()),
 		"finding_info":    map[string]any{"uid": uid, "title": f.Title, "desc": f.Description},
-		"vulnerabilities": []any{map[string]any{"title": f.Weakness, "cwe": map[string]any{"uid": f.CWE}}},
+		"vulnerabilities": []any{vuln},
 		"resources":       []any{map[string]any{"name": k.Job.Release.App, "type": "application"}},
 		"unmapped":        map[string]any{"seamline": seamline},
 	}

@@ -8,6 +8,7 @@
 #   docker compose -f deploy/local/compose.yaml up --build -d
 #   docker compose -f deploy/local/compose.yaml run --rm smoke
 #   docker compose -f deploy/local/compose.yaml run --rm persona-swap
+#   docker compose -f deploy/local/compose.yaml run --rm schemathesis
 name: seamline
 
 services:
@@ -72,6 +73,24 @@ services:
       - ./job.json:/etc/seamline/job.json:ro
       # The OpenAPI document comes from the repository, not from the running
       # app. A real harness mounts it from the released commit.
+      - ../../internal/demoapi/openapi.json:/etc/seamline/openapi.json:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # The Schemathesis plugin: the upstream fuzzer behind the same contract.
+  schemathesis:
+    profiles: [plugins]
+    build:
+      context: ../..
+      dockerfile: plugins/schemathesis/Dockerfile
+    depends_on: [proxy, demo-api]
+    networks: [sandbox]
+    environment:
+      SEAMLINE_PROXY: "http://demo-job:demo-job-token@proxy:8080"
+      SEAMLINE_JOB: /etc/seamline/job.json
+      SEAMLINE_WORK: /tmp/seamline
+    volumes:
+      - ./job.json:/etc/seamline/job.json:ro
       - ../../internal/demoapi/openapi.json:/etc/seamline/openapi.json:ro
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

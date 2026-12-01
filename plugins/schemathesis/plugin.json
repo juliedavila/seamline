@@ -1,0 +1,10 @@
+{
+  "spec_version": "0.1",
+  "name": "schemathesis",
+  "version": "0.1.0",
+  "kind": "fuzzer",
+  "needs": ["base_url", "openapi", "personas"],
+  "runtime": { "max_duration_seconds": 600, "memory_mb": 512 },
+  "side_effects": "writes",
+  "egress": ["scope_proxy"]
+}

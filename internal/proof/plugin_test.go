@@ -315,17 +315,23 @@ func TestUndeclaredOperationsAreReported(t *testing.T) {
 	}
 }
 
-// Claim: the plugin's manifest is a valid Seamline plugin manifest.
-func TestPersonaSwapManifestIsValid(t *testing.T) {
-	raw, err := os.ReadFile("../../plugins/persona-swap/plugin.json")
-	if err != nil {
-		t.Fatal(err)
+// Claim: every plugin's manifest is a valid Seamline plugin manifest.
+func TestPluginManifestsAreValid(t *testing.T) {
+	files, err := filepath.Glob("../../plugins/*/plugin.json")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no plugin manifests found: %v", err)
 	}
-	var doc any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		t.Fatal(err)
-	}
-	if problems, err := spec.ValidateNamed("plugin", doc); err != nil || len(problems) > 0 {
-		t.Fatalf("manifest invalid: %v %v", err, problems)
+	for _, file := range files {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc any
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		if problems, err := spec.ValidateNamed("plugin", doc); err != nil || len(problems) > 0 {
+			t.Errorf("%s invalid: %v %v", file, err, problems)
+		}
 	}
 }
