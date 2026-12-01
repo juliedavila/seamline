@@ -31,7 +31,14 @@ type pluginRun struct {
 }
 
 // runPersonaSwap runs the real plugin, through the real proxy, against app.
+// The OpenAPI document is handed over as a file, as a harness would mount it
+// from the repository.
 func runPersonaSwap(t *testing.T, app http.Handler, jobPersonas []string, maxRequests int) pluginRun {
+	t.Helper()
+	return runPersonaSwapWithDoc(t, app, jobPersonas, maxRequests, demoapi.OpenAPI())
+}
+
+func runPersonaSwapWithDoc(t *testing.T, app http.Handler, jobPersonas []string, maxRequests int, openAPI []byte) pluginRun {
 	t.Helper()
 	appSrv := httptest.NewServer(app)
 	t.Cleanup(appSrv.Close)
@@ -51,10 +58,14 @@ func runPersonaSwap(t *testing.T, app http.Handler, jobPersonas []string, maxReq
 	pxURL.User = url.UserPassword(jobID, jobToken)
 
 	work := t.TempDir()
+	docFile := filepath.Join(work, "openapi.json")
+	if err := os.WriteFile(docFile, openAPI, 0o644); err != nil {
+		t.Fatal(err)
+	}
 	job := map[string]any{
 		"spec_version": "0.1", "job_id": "01JDPROOF",
 		"release":  map[string]any{"app": "orders-api", "version": "1.0.0", "commit": "abcdef1", "env": "qa"},
-		"target":   map[string]any{"base_url": appSrv.URL, "openapi": appSrv.URL + "/openapi.json"},
+		"target":   map[string]any{"base_url": appSrv.URL, "openapi": docFile},
 		"personas": jobPersonas, "profile": "release-fast",
 		"budget": map[string]any{"max_requests": maxRequests, "max_minutes": 1},
 	}
@@ -200,11 +211,7 @@ func TestPersonaSwapIsQuietOnAFixedApp(t *testing.T) {
 
 // Claim: a scan that cannot authenticate fails; it is never a clean pass.
 func TestPersonaSwapFailsWhenNothingAuthenticates(t *testing.T) {
-	lockedOut := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/openapi.json" {
-			demoapi.New().Handler().ServeHTTP(w, r)
-			return
-		}
+	lockedOut := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
 	})
 	run := runPersonaSwap(t, lockedOut, allPersonas, 500)
@@ -228,6 +235,83 @@ func TestPersonaSwapReportsAPartialRun(t *testing.T) {
 	}
 	if run.summary.Requests > 4 {
 		t.Fatalf("made %d requests on a budget of 4", run.summary.Requests)
+	}
+}
+
+// Claim: authorization intent comes from the repository, never from the
+// running app. A job that points at a URL is refused before any request.
+func TestIntentIsNeverFetchedFromTheRunningApp(t *testing.T) {
+	work := t.TempDir()
+	job := map[string]any{
+		"spec_version": "0.1", "job_id": "01JDPROOF",
+		"release":  map[string]any{"app": "orders-api", "version": "1.0.0", "commit": "abcdef1", "env": "qa"},
+		"target":   map[string]any{"base_url": "http://app.example.test", "openapi": "http://app.example.test/openapi.json"},
+		"personas": allPersonas, "profile": "release-fast",
+		"budget": map[string]any{"max_requests": 10, "max_minutes": 1},
+	}
+	raw, _ := json.Marshal(job)
+	jobFile := filepath.Join(work, "job.json")
+	if err := os.WriteFile(jobFile, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := pluginkit.New(personaswap.Info, pluginkit.Config{JobFile: jobFile, WorkDir: work, ProxyURL: "http://j:t@proxy.example.test:8080"})
+	if err == nil || !strings.Contains(err.Error(), "openapi") {
+		t.Fatalf("a job whose OpenAPI document is a URL must be refused, got: %v", err)
+	}
+}
+
+// Claim: missing intent is visible. The demo document declares who may call
+// every authenticated operation; a document with the declarations removed
+// is reported as uncovered, and the check that depends on them does not
+// silently pass.
+func TestUndeclaredOperationsAreReported(t *testing.T) {
+	declared := runPersonaSwap(t, demoapi.New().Handler(), allPersonas, 500)
+	s := declared.summary
+	if s.IntentDeclared != 4 || s.IntentTotal != 4 || len(s.Undeclared) != 0 {
+		t.Fatalf("demo document: declared %d of %d, undeclared %v", s.IntentDeclared, s.IntentTotal, s.Undeclared)
+	}
+	if len(s.IntentDocumentSHA256) != 64 {
+		t.Fatalf("summary should record the intent document's hash, got %q", s.IntentDocumentSHA256)
+	}
+	sawPost := false
+	for _, sk := range s.Skipped {
+		if sk.Operation == "POST /orders" {
+			sawPost = true
+		}
+	}
+	if !sawPost {
+		t.Errorf("operations the plugin does not test should be listed: %v", s.Skipped)
+	}
+
+	// Strip every declaration from the document.
+	var doc map[string]any
+	if err := json.Unmarshal(demoapi.OpenAPI(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	delete(doc, "x-seamline-privileged-personas")
+	for _, item := range doc["paths"].(map[string]any) {
+		if get, ok := item.(map[string]any)["get"].(map[string]any); ok {
+			delete(get, "x-seamline-allowed-personas")
+		}
+	}
+	stripped, _ := json.Marshal(doc)
+
+	bare := runPersonaSwapWithDoc(t, demoapi.New().Handler(), allPersonas, 500, stripped)
+	if bare.err != nil {
+		t.Fatalf("plugin failed: %v", bare.err)
+	}
+	b := bare.summary
+	want := []string{"GET /admin/users", "GET /orders", "GET /orders/{id}", "GET /whoami"}
+	if b.IntentDeclared != 0 || b.IntentTotal != 4 || strings.Join(b.Undeclared, ",") != strings.Join(want, ",") {
+		t.Fatalf("stripped document: declared %d of %d, undeclared %v", b.IntentDeclared, b.IntentTotal, b.Undeclared)
+	}
+	if b.IntentDocumentSHA256 == s.IntentDocumentSHA256 {
+		t.Error("a changed intent document must have a different hash")
+	}
+	// Ownership is still inferred, so the cross-owner flaw is still found;
+	// the admin-only flaw cannot be judged without a declaration.
+	if len(bare.findings) != 1 || seamlineOf(bare.findings[0])["correlation_key"] != "CWE-639|GET /orders/{id}|id" {
+		t.Fatalf("stripped document: findings %v", bare.findings)
 	}
 }
 

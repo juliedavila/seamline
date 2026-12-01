@@ -9,9 +9,16 @@
   },
   "target": {
     "base_url": "http://demo-api:9000",
-    "openapi": "http://demo-api:9000/openapi.json"
+    "openapi": "/etc/seamline/openapi.json"
   },
-  "personas": ["customer_basic", "customer_other", "admin"],
+  "personas": [
+    "customer_basic",
+    "customer_other",
+    "admin"
+  ],
   "profile": "release-fast",
-  "budget": { "max_requests": 20000, "max_minutes": 12 }
+  "budget": {
+    "max_requests": 20000,
+    "max_minutes": 12
+  }
 }

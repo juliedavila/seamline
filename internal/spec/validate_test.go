@@ -73,6 +73,7 @@ func TestInvariantsAndRulesAreEnforced(t *testing.T) {
 		{"job: production environment refused", "job", func(d any) any { return set(d, "production", "release", "env") }},
 		{"job: missing budget", "job", func(d any) any { return set(d, removeMarker{}, "budget") }},
 		{"job: unknown field such as an inline token", "job", func(d any) any { return set(d, "abc", "session_token") }},
+		{"job: OpenAPI document must be a file, not a URL on the app", "job", func(d any) any { return set(d, "https://app.example.test/openapi.json", "target", "openapi") }},
 		{"job: persona must be a handle", "job", func(d any) any { return set(d, []any{"Bearer abc.def"}, "personas") }},
 		{"plugin: unknown kind", "plugin", func(d any) any { return set(d, "exploit", "kind") }},
 		{"plugin: egress cannot be empty", "plugin", func(d any) any { return set(d, []any{}, "egress") }},
