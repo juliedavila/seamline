@@ -2,7 +2,7 @@
 
 Seamline is a small harness for running dynamic security tests at release time. A release triggers a job; the harness runs containerized attack plugins against the new build; every plugin emits the same finding objects. Scanners and AI agents are interchangeable plugins. Identity, scope and evidence belong to the harness, not to any plugin.
 
-> **Status: early scaffold (spec 0.1).** The scope proxy (including HTTPS interception and persona injection), the spec, the demo API and two plugins work and are tested. The orchestrator, CLI, identity broker and the Nuclei adapter are not built yet. See [Roadmap](#roadmap).
+> **Status: early scaffold (spec 0.1).** The scope proxy (including HTTPS interception and persona injection), the spec, the demo API and three plugins work and are tested. The orchestrator, CLI and identity broker are not built yet, so plugins are started by hand and sessions are static. See [Roadmap](#roadmap).
 
 > **This is an attack tool.** Use it only against systems you own or are authorized to test, and only in pre-production. Read [docs/responsible-use.md](docs/responsible-use.md).
 
@@ -14,6 +14,7 @@ Seamline is a small harness for running dynamic security tests at release time. 
 | Persona injection | A plugin names a persona in a header; the proxy attaches that persona's session and counts how the app answered. The plugin never holds a token | `internal/proxy` |
 | Persona-swap plugin | The first plugin. Replays one persona's request as another to find authorization flaws, and reports them as spec-valid findings with evidence | `cmd/plugin-persona-swap`, `internal/plugins/personaswap` |
 | Schemathesis plugin | Adapter for the Schemathesis API fuzzer. Runs the upstream tool through the proxy, confirms each failure by replay and reports it as a finding | `cmd/plugin-schemathesis`, `internal/plugins/schemathesis`, `plugins/schemathesis` |
+| Nuclei plugin | Adapter for the Nuclei template scanner. Runs HTTP templates from a curated directory through the proxy, unauthenticated and as a persona, and replays each match before filing it | `cmd/plugin-nuclei`, `internal/plugins/nuclei`, `plugins/nuclei` |
 | Spec 0.1 | JSON Schemas for the job, plugin manifest, finding and environment profile, with a dependency-free validator | `spec/`, `internal/spec` |
 | Demo API | A deliberately vulnerable orders API with four seeded, documented flaws | `cmd/demo-api`, `internal/demoapi`, `demo/FLAWS.md` |
 | Proof tests | End-to-end tests that back Seamline's claims by running the real proxy in front of the demo API | `internal/proof` |
@@ -34,6 +35,7 @@ docker compose -f deploy/local/compose.yaml up --build -d
 docker compose -f deploy/local/compose.yaml run --rm smoke
 docker compose -f deploy/local/compose.yaml run --rm persona-swap
 docker compose -f deploy/local/compose.yaml run --rm schemathesis
+docker compose -f deploy/local/compose.yaml run --rm nuclei
 ```
 
 The smoke container stands in for a plugin. It sits on a network whose only neighbour is the proxy, and checks that in-scope requests pass, that out-of-scope hosts, denied paths, disallowed methods and metadata addresses are blocked, that personas are attached and swapped by the proxy, and that it has no direct route to the target.
@@ -41,6 +43,10 @@ The smoke container stands in for a plugin. It sits on a network whose only neig
 The persona-swap run prints a summary. Against the demo API it reports two findings: an order readable by a user who does not own it, and an admin operation reachable by a customer. The summary also says how many authenticated operations declare who may call them, and lists the ones that do not.
 
 The Schemathesis run reports one finding: a server error on generated input to `POST /orders`.
+
+The Nuclei run reports one finding: a debug endpoint that exposes configuration without sign-in.
+
+Between them the three plugins find all four flaws seeded in the demo API (`demo/FLAWS.md`), and none of them holds a credential.
 
 ## Design rules
 
@@ -121,8 +127,8 @@ docs/            design, threat model, responsible use
 1. ~~TLS interception and persona injection in the proxy.~~ Done.
 2. Identity broker on Keycloak and OPA, with a demo realm and a negative test proving a second realm rejects its tokens.
 3. Orchestrator with a local runner, and the `seamline` CLI.
-4. Plugins: ~~persona-swap~~ and ~~Schemathesis~~ (done), then the Nuclei adapter.
-5. Proof tests that each seeded flaw is found and reported as a valid finding. Three of four done; SEAM-DEMO-4 waits for the Nuclei adapter.
+4. ~~Plugins: persona-swap, Schemathesis and Nuclei.~~ Done.
+5. ~~Proof that each seeded flaw is found and reported as a valid finding.~~ Done: all four, checked in CI with the real tools.
 6. GitHub Actions workflow for release-time scans.
 7. AWS as a second deployment target.
 8. Agent plugin, behind the same contract.
