@@ -41,6 +41,8 @@ At run time a plugin:
 
 A plugin never talks to storage, the event bus or the identity provider. Go plugins get all of this from `internal/pluginkit`.
 
+**Adapters.** A plugin that wraps an upstream tool runs it as a subprocess pointed at the scope proxy, strips any proxy settings inherited from the environment, parses the tool's own report, and replays each reported failure once through the plugin runtime before filing it. A failure that does not reproduce is filed with `confirmed: false`. Because the tool's requests bypass the runtime, the adapter takes its request and authentication counts from the proxy.
+
 Agent plugins use the same contract with three additions in the manifest: a step and cost budget, a tool allowlist, and a requirement to record reproduction steps. An agent's finding stays `confirmed: false` until a deterministic replay reproduces it.
 
 ### Declaring authorization intent
