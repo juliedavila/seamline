@@ -50,6 +50,13 @@ jobs:
           grep -q '"findings":1' summary.json
           grep -q '"findings_unconfirmed":0' summary.json
           grep -q '"partial":false' summary.json
+      - name: Run the Nuclei plugin against the demo API
+        run: |
+          docker compose run --rm nuclei | tee summary.json
+          # The seeded exposed endpoint, found by the real scanner and confirmed by replay.
+          grep -q '"findings":1' summary.json
+          grep -q '"findings_unconfirmed":0' summary.json
+          grep -q '"partial":false' summary.json
       - name: Logs
         if: always()
         run: docker compose logs proxy demo-api

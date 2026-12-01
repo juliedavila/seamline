@@ -1,0 +1,10 @@
+{
+  "spec_version": "0.1",
+  "name": "nuclei",
+  "version": "0.1.0",
+  "kind": "template",
+  "needs": ["base_url"],
+  "runtime": { "max_duration_seconds": 600, "memory_mb": 1024 },
+  "side_effects": "read_only",
+  "egress": ["scope_proxy"]
+}

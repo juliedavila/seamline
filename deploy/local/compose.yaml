@@ -9,6 +9,7 @@
 #   docker compose -f deploy/local/compose.yaml run --rm smoke
 #   docker compose -f deploy/local/compose.yaml run --rm persona-swap
 #   docker compose -f deploy/local/compose.yaml run --rm schemathesis
+#   docker compose -f deploy/local/compose.yaml run --rm nuclei
 name: seamline
 
 services:
@@ -83,6 +84,24 @@ services:
     build:
       context: ../..
       dockerfile: plugins/schemathesis/Dockerfile
+    depends_on: [proxy, demo-api]
+    networks: [sandbox]
+    environment:
+      SEAMLINE_PROXY: "http://demo-job:demo-job-token@proxy:8080"
+      SEAMLINE_JOB: /etc/seamline/job.json
+      SEAMLINE_WORK: /tmp/seamline
+    volumes:
+      - ./job.json:/etc/seamline/job.json:ro
+      - ../../internal/demoapi/openapi.json:/etc/seamline/openapi.json:ro
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # The Nuclei plugin: the upstream template scanner with a curated pack.
+  nuclei:
+    profiles: [plugins]
+    build:
+      context: ../..
+      dockerfile: plugins/nuclei/Dockerfile
     depends_on: [proxy, demo-api]
     networks: [sandbox]
     environment:
