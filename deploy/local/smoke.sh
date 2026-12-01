@@ -19,8 +19,8 @@ until [ "$(status -x "$PROXY" "$TARGET/healthz")" = "200" ] || [ "$i" -ge 30 ]; 
 done
 
 check "in-scope request is allowed"        200 "$(status -x "$PROXY" "$TARGET/healthz")"
-check "denied path is blocked"             403 "$(status -x "$PROXY" "$TARGET/debug/config")"
-check "path traversal to a denied path"    403 "$(status -x "$PROXY" --path-as-is "$TARGET/x/../debug/config")"
+check "denied path is blocked"             403 "$(status -x "$PROXY" "$TARGET/internal/metrics")"
+check "path traversal to a denied path"    403 "$(status -x "$PROXY" --path-as-is "$TARGET/x/../internal/metrics")"
 check "out-of-scope host is blocked"       403 "$(status -x "$PROXY" "http://out-of-scope.example.test/")"
 check "disallowed method is blocked"       403 "$(status -x "$PROXY" -X DELETE "$TARGET/orders/1")"
 check "metadata address is blocked"        403 "$(status -x "$PROXY" "http://169.254.169.254/latest/meta-data/")"

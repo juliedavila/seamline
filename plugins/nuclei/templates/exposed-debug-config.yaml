@@ -1,0 +1,31 @@
+id: exposed-debug-config
+
+info:
+  name: Debug configuration endpoint exposed
+  author: seamline
+  severity: high
+  description: A debug endpoint returns application configuration, including secrets, to callers who should not see it.
+  classification:
+    cwe-id: CWE-200
+  tags: exposure,config,debug
+
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/debug/config"
+      - "{{BaseURL}}/debug/vars"
+      - "{{BaseURL}}/config.json"
+
+    stop-at-first-match: true
+    matchers-condition: and
+    matchers:
+      - type: status
+        status:
+          - 200
+      - type: word
+        part: body
+        words:
+          - "signing_secret"
+          - "database_url"
+          - "secret_key"
+        condition: or

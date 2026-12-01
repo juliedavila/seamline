@@ -14,7 +14,7 @@
         "POST"
       ],
       "deny_paths": [
-        "/debug"
+        "/internal"
       ],
       "max_requests": 20000,
       "personas": {
