@@ -159,7 +159,10 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           }
-        }
+        },
+        "x-seamline-allowed-personas": [
+          "*"
+        ]
       }
     },
     "/orders": {
@@ -187,7 +190,10 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           }
-        }
+        },
+        "x-seamline-allowed-personas": [
+          "*"
+        ]
       },
       "post": {
         "operationId": "createOrder",
@@ -279,7 +285,10 @@
               }
             }
           }
-        }
+        },
+        "x-seamline-allowed-personas": [
+          "*"
+        ]
       }
     },
     "/admin/users": {

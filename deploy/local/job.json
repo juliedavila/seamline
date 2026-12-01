@@ -1,12 +1,24 @@
 {
   "spec_version": "0.1",
   "job_id": "local-demo-job",
-  "release": { "app": "orders-api", "version": "0.1.0", "commit": "0000000", "env": "local" },
+  "release": {
+    "app": "orders-api",
+    "version": "0.1.0",
+    "commit": "0000000",
+    "env": "local"
+  },
   "target": {
     "base_url": "http://demo-api:9000",
-    "openapi": "http://demo-api:9000/openapi.json"
+    "openapi": "/etc/seamline/openapi.json"
   },
-  "personas": ["customer_basic", "customer_other", "admin"],
+  "personas": [
+    "customer_basic",
+    "customer_other",
+    "admin"
+  ],
   "profile": "release-fast",
-  "budget": { "max_requests": 500, "max_minutes": 5 }
+  "budget": {
+    "max_requests": 500,
+    "max_minutes": 5
+  }
 }

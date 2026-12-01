@@ -179,11 +179,6 @@ func (k *Kit) Get(ctx context.Context, persona, path string) (*Response, error) 
 	return k.do(ctx, http.MethodGet, strings.TrimRight(k.Job.Target.BaseURL, "/")+path, persona)
 }
 
-// GetURL requests an absolute URL as persona.
-func (k *Kit) GetURL(ctx context.Context, persona, target string) (*Response, error) {
-	return k.do(ctx, http.MethodGet, target, persona)
-}
-
 func (k *Kit) do(ctx context.Context, method, target, persona string) (*Response, error) {
 	if n := k.requests.Add(1); k.Job.Budget.MaxRequests > 0 && n > k.Job.Budget.MaxRequests {
 		k.requests.Add(-1)

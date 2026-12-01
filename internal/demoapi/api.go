@@ -16,6 +16,10 @@ import (
 //go:embed openapi.json
 var openAPI []byte
 
+// OpenAPI returns the demo API's OpenAPI document, as it is kept in the
+// repository.
+func OpenAPI() []byte { return append([]byte(nil), openAPI...) }
+
 // Order is one order in the demo store.
 type Order struct {
 	ID         int    `json:"id"`

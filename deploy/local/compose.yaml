@@ -70,6 +70,9 @@ services:
       SEAMLINE_WORK: /tmp/seamline
     volumes:
       - ./job.json:/etc/seamline/job.json:ro
+      # The OpenAPI document comes from the repository, not from the running
+      # app. A real harness mounts it from the released commit.
+      - ../../internal/demoapi/openapi.json:/etc/seamline/openapi.json:ro
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 

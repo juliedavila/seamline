@@ -52,7 +52,14 @@ A plugin cannot know who is meant to reach what unless something says so. The pe
 | `x-seamline-allowed-personas` | On an operation | Only these personas may call it. Anyone else succeeding is a finding |
 | `x-seamline-privileged-personas` | Document root | These personas may read other owners' resources, so they are not used as the "other user" in cross-owner checks |
 
-Whether this intent belongs in the app's OpenAPI document or in a harness-owned access matrix is an open question before spec 1.0.
+**Who writes the answer key.** The app team declares intent, because it is the only group that knows it. The harness controls how that declaration can change, the same way a repository may narrow scan scope but not widen it:
+
+1. **The document comes from the repository at the released commit**, mounted by the harness as a file. A job that points at a URL is refused. The running app is not a trusted source for what it is supposed to allow. *Built.*
+2. **Undeclared operations are reported.** An authenticated operation with no `x-seamline-allowed-personas` is listed in the run summary, with a declared-of-total count and the document's hash. Missing intent is a coverage gap, not silence. *Built.*
+3. **Widening is an event.** A release that adds a persona to an allowed list, or adds a privileged persona, is flagged by the release gate for security review. Narrowing passes. *Planned, with the gate.*
+4. **Floor rules.** The harness may hold a few rules no app declaration can override. *Planned.*
+
+One limit applies whoever writes the declaration: ownership is inferred from what each persona can list, so a resource that never appears in a list is not tested. That produces missed flaws, never false alarms, and the summary says what was skipped.
 
 ## Findings
 
