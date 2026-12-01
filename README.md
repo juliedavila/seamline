@@ -2,7 +2,7 @@
 
 Seamline is a small harness for running dynamic security tests at release time. A release triggers a job; the harness runs containerized attack plugins against the new build; every plugin emits the same finding objects. Scanners and AI agents are interchangeable plugins. Identity, scope and evidence belong to the harness, not to any plugin.
 
-> **Status: early scaffold (spec 0.1).** The scope proxy (including HTTPS interception and persona injection), the identity broker, the spec, the demo API and three plugins work and are tested. The orchestrator and CLI are not built yet, so plugins are started by hand. See [Roadmap](#roadmap).
+> **Status: early scaffold (spec 0.1).** The scope proxy (including HTTPS interception and persona injection), the identity broker, the orchestrator and `seamline` CLI, the spec, the demo API and three plugins work and are tested. The release gate and the CI workflow are not built yet, so a run reports findings but does not decide a release. See [Roadmap](#roadmap).
 
 > **This is an attack tool.** Use it only against systems you own or are authorized to test, and only in pre-production. Read [docs/responsible-use.md](docs/responsible-use.md).
 
@@ -12,6 +12,7 @@ Seamline is a small harness for running dynamic security tests at release time. 
 | --- | --- | --- |
 | Scope proxy | The only route from a plugin to a target. Per-job credentials, host allowlist, method and path rules, request budget, and a hard block on link-local and cloud metadata addresses. Applies the same rules to HTTPS by intercepting TLS with a name-constrained, in-memory CA | `cmd/seamline-proxy`, `internal/proxy` |
 | Persona injection | A plugin names a persona in a header; the proxy attaches that persona's session and counts how the app answered. The plugin never holds a token | `internal/proxy` |
+| Orchestrator and CLI | `seamline run` turns a release into a run: a fresh job and a signed, short-lived ticket per plugin, a sign-in check before anything else, each plugin started in a container on the sandbox network, findings checked against the spec, and one run record | `cmd/seamline`, `internal/orchestrator`, `internal/ticket` |
 | Identity broker | Signs test identities in through the identity provider's real login flow and hands the sessions to the proxy only. Signs in only against an allowlist of non-production issuers, asks OPA which personas a job may have, and ships a negative test that fails unless a production stand-in refuses those sessions | `cmd/seamline-broker`, `internal/broker`, `internal/oidc` |
 | Persona-swap plugin | The first plugin. Replays one persona's request as another to find authorization flaws, and reports them as spec-valid findings with evidence | `cmd/plugin-persona-swap`, `internal/plugins/personaswap` |
 | Schemathesis plugin | Adapter for the Schemathesis API fuzzer. Runs the upstream tool through the proxy, confirms each failure by replay and reports it as a finding | `cmd/plugin-schemathesis`, `internal/plugins/schemathesis`, `plugins/schemathesis` |
@@ -32,6 +33,7 @@ go test ./...
 Run the local stack (requires Docker):
 
 ```sh
+go run ./cmd/seamline keygen -out deploy/local/keys
 docker compose -f deploy/local/compose.yaml up --build -d
 docker compose -f deploy/local/compose.yaml run --rm negative-test
 docker compose -f deploy/local/compose.yaml run --rm smoke
@@ -51,6 +53,18 @@ The persona-swap run prints a summary. Against the demo API it reports two findi
 The Schemathesis run reports one finding: a server error on generated input to `POST /orders`.
 
 The Nuclei run reports one finding: a debug endpoint that exposes configuration without sign-in.
+
+Those commands start one plugin at a time against a fixed demo job. To scan a release the way a pipeline would:
+
+```sh
+docker compose -f deploy/local/compose.yaml --profile plugins build
+go run ./cmd/seamline run \
+  -registry deploy/local/registry.json -key deploy/local/keys/ticket.key \
+  -app orders-api -version 0.1.0 -commit 0000000 -env local \
+  -openapi internal/demoapi/openapi.json
+```
+
+It checks that every persona can sign in, runs the three plugins in turn, and prints a run record with four findings. Output goes to `seamline-runs/<run id>/`. The command exits 0 when the scan completed, 2 when it was partial and 1 when it failed. Findings do not change the exit code yet: that is the release gate's job.
 
 Between them the three plugins find all four flaws seeded in the demo API (`demo/FLAWS.md`), and none of them holds a credential.
 
@@ -111,7 +125,37 @@ Without `intercept_tls`, `CONNECT` is refused unless a job sets `allow_tunnel`, 
 Current limits, each on the roadmap:
 
 - **Response bodies are not scrubbed.** If an app echoes a token in a response body, the plugin can read it. Keep token and login endpoints on the deny list.
-- **Jobs come from a static file.** The orchestrator will issue them per run.
+- **Budgets are counted per proxy.** With several proxy replicas, a job must stay on one replica or its budget becomes approximate.
+
+## Job tickets
+
+The proxy keeps no list of jobs. For each job the orchestrator signs a ticket that states the job's hosts, methods, denied paths, budget, personas and expiry, and the plugin presents it as its proxy password. The proxy verifies the signature and enforces the ticket.
+
+```json
+"tickets": {
+  "public_key_files": ["/etc/seamline/ticket.pub"],
+  "max_ttl_seconds": 1800,
+  "max_requests": 20000,
+  "scopes": [
+    { "app": "orders-api", "env": "staging", "hosts": ["orders.example.test:443"],
+      "methods": ["GET", "HEAD", "OPTIONS", "POST"], "deny_paths": ["/logout"], "intercept_tls": true }
+  ]
+}
+```
+
+**The proxy's scopes are a ceiling.** A ticket is refused if it names a host, method, budget or lifetime beyond the scope for its app and environment, and a production environment cannot be a scope. A stolen signing key therefore cannot aim a job at anything the proxy was not already configured to reach.
+
+**The proxy cannot mint jobs.** It holds only the public key and has no interface for adding jobs.
+
+**Tickets are not secrets from the plugin.** A ticket states scope and carries no credential. It cannot be revoked, so it expires shortly after the plugin's time limit.
+
+**The signing key is the thing to protect.** `seamline keygen` writes it to a file; in a deployment it belongs in a key management service. Fixed `jobs` in the proxy configuration still work alongside tickets.
+
+## The registry
+
+`seamline run` takes the app's name, version, commit and environment from the pipeline, and everything else from the harness's registry (`deploy/local/registry.json`): the target and its hosts, personas, the sign-in check path, allowed methods, denied paths, which plugins run and their budgets. The scanned repository supplies none of it. Plugins marked `read_only` get a ticket that allows only GET, HEAD and OPTIONS.
+
+Before any plugin runs, the orchestrator runs a sign-in check as every persona. If one cannot sign in, the run is an error and no plugin is started: an unauthenticated scan that finds nothing is not a pass. A plugin's findings are accepted only if each one matches the spec and names the job that plugin was given.
 
 ## Identity broker configuration
 
@@ -153,7 +197,9 @@ Current limits: test identity passwords come from the environment (use a secret 
 
 ```
 spec/            schemas and examples
-cmd/             seamline-proxy, seamline-broker, demo-api, plugins
+cmd/             seamline (CLI), seamline-proxy, seamline-broker, demo-api, plugins
+internal/orchestrator  runs, registry, runners
+internal/ticket  signed job tickets
 internal/proxy   scope proxy
 internal/broker  identity broker
 internal/oidc    token verification, and a test identity provider
@@ -173,7 +219,8 @@ docs/            design, threat model, responsible use
 
 1. ~~TLS interception and persona injection in the proxy.~~ Done.
 2. ~~Identity broker on Keycloak and OPA, with a demo realm and a negative test proving a second realm rejects its tokens.~~ Done.
-3. Orchestrator with a local runner, and the `seamline` CLI.
+3. ~~Orchestrator with a local runner, and the `seamline` CLI.~~ Done, with signed job tickets.
+3a. Release gate: findings policy, flagging widened authorization intent, harness floor rules.
 4. ~~Plugins: persona-swap, Schemathesis and Nuclei.~~ Done.
 5. ~~Proof that each seeded flaw is found and reported as a valid finding.~~ Done: all four, checked in CI with the real tools.
 6. GitHub Actions workflow for release-time scans.
