@@ -6,11 +6,14 @@
 package spec
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"reflect"
 	"regexp"
 	"sort"
+
+	schemas "github.com/juliedavila/seamline/spec"
 )
 
 // Supported is the set of schema keywords Validate understands.
@@ -175,4 +178,18 @@ func hasType(doc any, t string) bool {
 		return doc == nil
 	}
 	return false
+}
+
+// ValidateNamed validates doc against one of the embedded Seamline schemas:
+// "job", "plugin", "finding" or "environment".
+func ValidateNamed(name string, doc any) ([]string, error) {
+	raw, err := schemas.FS.ReadFile(name + ".schema.json")
+	if err != nil {
+		return nil, fmt.Errorf("unknown schema %q", name)
+	}
+	var schema any
+	if err := json.Unmarshal(raw, &schema); err != nil {
+		return nil, fmt.Errorf("schema %q: %w", name, err)
+	}
+	return Validate(schema, doc), nil
 }

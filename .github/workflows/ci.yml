@@ -37,6 +37,12 @@ jobs:
         run: docker compose up --build -d
       - name: Smoke test from inside the sandbox network
         run: docker compose run --rm smoke
+      - name: Run the persona-swap plugin against the demo API
+        run: |
+          docker compose run --rm persona-swap | tee summary.json
+          # Two seeded authorization flaws, found by a plugin with no credentials.
+          grep -q '"findings":2' summary.json
+          grep -q '"partial":false' summary.json
       - name: Logs
         if: always()
         run: docker compose logs proxy demo-api
