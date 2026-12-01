@@ -1,0 +1,54 @@
+# Local reference stack.
+#
+# Two internal networks model the trust boundary:
+#   sandbox  - where plugins run. Its only neighbour is the scope proxy.
+#   targets  - where apps under test live. Only the proxy can reach it.
+# Neither network has a route out, so nothing here can reach the internet.
+#
+#   docker compose -f deploy/local/compose.yaml up --build -d
+#   docker compose -f deploy/local/compose.yaml run --rm smoke
+name: seamline
+
+services:
+  demo-api:
+    build:
+      context: ../..
+      dockerfile: deploy/local/Dockerfile
+      args: { CMD: demo-api }
+    command: ["-listen", ":9000"]
+    networks: [targets]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  proxy:
+    build:
+      context: ../..
+      dockerfile: deploy/local/Dockerfile
+      args: { CMD: seamline-proxy }
+    command: ["-config", "/etc/seamline/proxy.json"]
+    volumes:
+      - ./proxy.json:/etc/seamline/proxy.json:ro
+    networks: [sandbox, targets]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # Stands in for a plugin: it sits in the sandbox and can only use the proxy.
+  smoke:
+    profiles: [smoke]
+    image: curlimages/curl:latest # pin to a digest before relying on this
+    depends_on: [proxy, demo-api]
+    networks: [sandbox]
+    volumes:
+      - ./smoke.sh:/smoke.sh:ro
+    entrypoint: ["/bin/sh", "/smoke.sh"]
+    environment:
+      PROXY: "http://demo-job:demo-job-token@proxy:8080"
+      TARGET: "http://demo-api:9000"
+
+networks:
+  sandbox:
+    internal: true
+  targets:
+    internal: true

@@ -1,0 +1,14 @@
+# build output
+/bin/
+/dist/
+*.test
+*.out
+
+# local environment and secrets: these never belong in this repository
+.env
+.env.*
+environment.json
+!spec/examples/environment.json
+GAPS.md
+CHANGE-PLAN.md
+/overlay/

@@ -1,0 +1,51 @@
+# Threat model
+
+Seamline is a credentialed attack tool with network reach to every onboarded app. It runs third-party code and, optionally, an AI agent, and its verdict can gate releases. The worst outcomes are an attacker steering it at a target of their choice, stealing the sessions it holds, or making it report a clean scan that never happened.
+
+Ratings are a judgment of impact and likelihood, not a score. Challenge them.
+
+## Assets
+
+Test identity credentials and live sessions; the scanning network's reach; the proxy's certificate authority key; findings and evidence; the gate verdict; the target registry and profiles; plugin images and template packs; model credentials and agent transcripts; the audit trail.
+
+## Trust zones
+
+| Zone | Trust |
+| --- | --- |
+| Harness control plane, identity broker, scope proxy, findings store | Harness-owned |
+| CI pipelines, model endpoint | Partly trusted |
+| Plugin sandbox, app under test | Untrusted: assume hostile |
+
+## Threats
+
+| ID | Threat | Rating | Control |
+| --- | --- | --- | --- |
+| T1 | Pipeline identity confusion: another repository, a fork pull request or a shared CI controller submits a scan as a different app | High | Bind tokens to an immutable repository ID and a protected branch or environment; refuse fork pull requests |
+| T2 | Gate bypass: a team sets the gate to warn, removes the step, or scans a different build than it ships | High | Gate mode set in the harness registry; required-workflow rules; deploy checks a signed attestation for the commit and image |
+| T3 | A plugin takes the runner's cloud credentials | High | Runner role can write one job's results and nothing else; no service account token; metadata service blocked |
+| T4 | Poisoned plugin or template pack | High | Pinned digests, signed images and templates, internal mirrors, code-executing templates disabled, two-person review of profile changes |
+| T5 | Scope proxy compromise | High | Name-constrained CA trusted only inside plugin containers; key in a KMS; sessions in memory or encrypted; proxy isolated |
+| T6 | Test identities work beyond pre-production | High | Hard requirement: non-production realm only, issuer allowlists in broker and proxy, recurring negative test against production |
+| T7 | The app redirects the scanner off scope: redirects, DNS rebinding, metadata links | High | Every hop checked; the proxy resolves names and connects to the address it checked; link-local blocked; no route to production |
+| T8 | Agent manipulated by app content | High | Method and path limits enforced at the proxy; agents cannot close or suppress findings; a clean agent run is not coverage; model calls through a gateway |
+| T9 | Findings altered or deleted to force a pass | High | Write-only runner access; versioned, locked storage; hash manifest verified by the gate |
+| T10 | Fail-open abuse: crash or flood the harness so scans are skipped | Medium | Rate limits, server-side budgets, alert on every fail-open release |
+| T11 | A reused runner still holds the previous job's files | Medium | Wipe the work directory at start and end; new proxy token per job |
+| T12 | A session minted for one app is used on another | Medium | Proxy binds each session to its hosts and token audience |
+| T13 | Exfiltration from the sandbox through evidence, DNS, out-of-band callbacks or prompts | Medium | No DNS from the sandbox; callbacks off by default; evidence size caps; gateway logging |
+| T14 | Evidence exposure | Medium | Per-app access, secret scrubbing, retention limits, separate key |
+| T15 | Real attack traffic disguised as scanner traffic | Medium | Defenders correlate source address with the proxy's job log; no blanket suppression for scanner ranges |
+| T16 | Operator abuse | Medium | Two-person change control, break-glass access to evidence, separate audit log |
+| T17 | Suppression abuse | Medium | Approval, expiry and reporting for suppressions |
+
+## What the current code covers
+
+The scaffold implements part of T7 (allowlist, address pinning, link-local block), the per-job isolation that T5 and T12 build on, and budgets for T10. Everything else is design, not code. Do not rely on a control this table lists unless the code or your own environment provides it.
+
+## Assumptions to verify in any deployment
+
+- Pre-production environments hold no production data.
+- No production app trusts the non-production realm's signing keys.
+- The CI system can issue per-job workload tokens with claims that cannot be set by the job itself.
+- The model endpoint used by an agent plugin is approved for the data it will see.
+- The non-production realm is kept in step with production's flows and policies.

@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Seamline finding",
+  "description": "One line of findings.jsonl. The envelope follows OCSF Vulnerability Finding (class 2002); harness fields live under unmapped.seamline. Whether to move to the OCSF Application Security Posture Finding class is an open question before spec 1.0.",
+  "type": "object",
+  "required": ["class_uid", "activity_id", "severity_id", "time", "finding_info", "vulnerabilities", "resources", "unmapped"],
+  "properties": {
+    "class_uid": { "const": 2002 },
+    "activity_id": { "description": "1 create, 2 update, 3 close.", "enum": [1, 2, 3] },
+    "severity_id": { "description": "OCSF severity: 1 informational to 5 critical.", "enum": [1, 2, 3, 4, 5] },
+    "time": { "description": "Milliseconds since the Unix epoch.", "type": "integer", "minimum": 0 },
+    "finding_info": {
+      "type": "object",
+      "required": ["uid", "title"],
+      "properties": {
+        "uid": { "description": "Stable fingerprint for this plugin's finding.", "type": "string", "minLength": 16 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "desc": { "type": "string", "maxLength": 4000 }
+      }
+    },
+    "vulnerabilities": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["title"],
+        "properties": {
+          "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+          "cwe": {
+            "type": "object",
+            "required": ["uid"],
+            "properties": { "uid": { "type": "string", "pattern": "^CWE-[0-9]+$" } }
+          }
+        }
+      }
+    },
+    "resources": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "type"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "type": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "unmapped": {
+      "type": "object",
+      "required": ["seamline"],
+      "properties": {
+        "seamline": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["job_id", "plugin", "profile", "correlation_key", "endpoint", "auth_proof"],
+          "properties": {
+            "job_id": { "type": "string", "minLength": 1 },
+            "plugin": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "version"],
+              "properties": {
+                "name": { "type": "string", "minLength": 1 },
+                "version": { "type": "string", "minLength": 1 },
+                "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+              }
+            },
+            "profile": { "type": "string", "minLength": 1 },
+            "correlation_key": {
+              "description": "Weakness class + endpoint + parameter. Lets consumers merge one flaw reported by several plugins.",
+              "type": "string",
+              "minLength": 1
+            },
+            "endpoint": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["method", "path"],
+              "properties": {
+                "method": { "type": "string", "minLength": 3 },
+                "path": { "type": "string", "pattern": "^/" },
+                "parameter": { "type": "string" }
+              }
+            },
+            "auth_proof": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["authenticated"],
+              "properties": {
+                "authenticated": { "type": "boolean" },
+                "persona": { "type": "string" }
+              }
+            },
+            "evidence": {
+              "description": "Paths relative to the job's evidence directory.",
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "confirmed": {
+              "description": "False until a deterministic replay reproduces an agent's finding.",
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    }
+  }
+}
