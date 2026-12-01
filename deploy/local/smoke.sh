@@ -17,6 +17,12 @@ i=0
 until [ "$(status -x "$PROXY" "$TARGET/healthz")" = "200" ] || [ "$i" -ge 30 ]; do
   i=$((i + 1)); sleep 1
 done
+# Sessions come from a real sign-in, so also wait (up to 4 minutes) for the
+# identity provider to finish starting.
+i=0
+until [ "$(status -x "$PROXY" -H 'X-Seamline-Persona: customer_basic' "$TARGET/whoami")" = "200" ] || [ "$i" -ge 80 ]; do
+  i=$((i + 1)); sleep 3
+done
 
 check "in-scope request is allowed"        200 "$(status -x "$PROXY" "$TARGET/healthz")"
 check "denied path is blocked"             403 "$(status -x "$PROXY" "$TARGET/internal/metrics")"
@@ -38,6 +44,9 @@ esac
 if [ "${DIRECT_MUST_FAIL:-1}" = "1" ]; then
   # 000 means curl could not connect at all, which is what we want.
   check "no direct route from sandbox to target" 000 "$(status --noproxy '*' "$TARGET/healthz")"
+  check "no route from sandbox to the identity broker" 000 "$(status --noproxy '*' "${BROKER:-http://broker:8090}/healthz")"
+  check "no route from sandbox to the identity provider" 000 "$(status --noproxy '*' "${IDENTITY:-http://keycloak:8080}/")"
+  check "broker is out of the proxy's scope too" 403 "$(status -x "$PROXY" "${BROKER:-http://broker:8090}/healthz")"
 fi
 
 [ "$fail" = 0 ] && echo "all checks passed" || echo "some checks failed"

@@ -19,7 +19,7 @@ These are not tailorable. If the environment cannot meet one, record it in the g
 
 | Invariant | Enforced by |
 | --- | --- |
-| Test identities exist only in a non-production realm that no production app trusts | `identity.production_trusts_test_realm: false`, `identity.non_production_issuers`, the negative test |
+| Test identities exist only in a non-production realm that no production app trusts | `identity.production_trusts_test_realm: false`, `identity.non_production_issuers`, `allowed_issuers` in the broker and the proxy (both enforced in code), the negative test |
 | Plugins never receive credentials or sessions | The job schema has no field for them; the proxy strips harness headers |
 | All plugin egress passes through the scope proxy | `network.plugin_egress_only_via_proxy: true` |
 | No network route from scanning to production | `network.route_to_production: false` |
@@ -29,6 +29,8 @@ These are not tailorable. If the environment cannot meet one, record it in the g
 ## What you may tailor
 
 Runner backend, storage, event transport, CI system and its workload identity, identity provider product, profiles, budgets, deny lists, and findings consumers.
+
+**Identity provider.** The reference stack uses Keycloak and OPA. To use another provider, set the issuer, client and redirect URI in the broker configuration, and adapt the login step in `internal/broker` if the provider's login page is not a single username-and-password form. Keep the authorization code flow with PKCE; do not switch to the password grant to make the login easier. Never add a production issuer to `allowed_issuers`, in the broker or the proxy, for any reason. Point `negative_tests` at a real production endpoint and schedule the run.
 
 ## Procedure
 

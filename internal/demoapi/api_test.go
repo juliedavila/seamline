@@ -2,10 +2,14 @@ package demoapi
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/juliedavila/seamline/internal/oidc/oidctest"
 )
 
 func call(t *testing.T, h http.Handler, method, path, token, body string) *httptest.ResponseRecorder {
@@ -97,5 +101,45 @@ func TestOpenAPIDocumentIsValidJSON(t *testing.T) {
 	}
 	if _, ok := doc["paths"]; !ok {
 		t.Fatal("openapi.json has no paths")
+	}
+}
+
+func TestIssuerModeAcceptsOnlyItsOwnRealm(t *testing.T) {
+	users := map[string]oidctest.User{
+		"alice": {Password: "pw", Roles: []string{"customer"}},
+		"admin": {Password: "pw", Roles: []string{"admin"}},
+	}
+	nonprod := oidctest.New("nonprod", "orders-web", "http://orders.example.test/callback", users)
+	other := oidctest.New("other", "orders-web", "http://orders.example.test/callback", users)
+	defer nonprod.Close()
+	defer other.Close()
+	srv := httptest.NewServer(NewWithIssuer(nonprod.Issuer(), "orders-web").Handler())
+	defer srv.Close()
+
+	whoami := func(token string) (int, string) {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+"/whoami", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	if status, body := whoami(nonprod.Mint("admin", time.Minute)); status != 200 || !strings.Contains(body, `"role":"admin"`) {
+		t.Errorf("own realm admin: %d %s", status, body)
+	}
+	if status, body := whoami(nonprod.Mint("alice", time.Minute)); status != 200 || !strings.Contains(body, `"name":"alice"`) || !strings.Contains(body, `"role":"customer"`) {
+		t.Errorf("own realm customer: %d %s", status, body)
+	}
+	for name, token := range map[string]string{
+		"another realm": other.Mint("admin", time.Minute),
+		"expired":       nonprod.Mint("admin", -time.Minute),
+		"static demo":   "demo-admin",
+	} {
+		if status, _ := whoami(token); status != http.StatusUnauthorized {
+			t.Errorf("%s token: status %d, want 401", name, status)
+		}
 	}
 }

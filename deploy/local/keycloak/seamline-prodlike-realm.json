@@ -1,0 +1,7 @@
+{
+  "realm": "seamline-prodlike",
+  "enabled": true,
+  "sslRequired": "none",
+  "displayName": "Stand-in for a production realm (holds no test identities)",
+  "registrationAllowed": false
+}

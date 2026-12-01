@@ -32,14 +32,19 @@ const (
 	ReasonAddressBlocked   = "address_blocked"
 	ReasonPersonaUnknown   = "persona_unknown"
 	ReasonPersonaWrongHost = "persona_not_valid_for_host"
+	// The identity broker could not or would not supply a session.
+	ReasonSessionUnavailable = "session_unavailable"
+	// A session came from an issuer outside the non-production allowlist.
+	ReasonSessionIssuer = "session_issuer_not_allowed"
 )
 
 // PersonaHeader selects which persona's session the proxy attaches.
 const PersonaHeader = "X-Seamline-Persona"
 
 // Persona says how the proxy attaches one persona's session to a request.
-// The session value is read from the proxy's environment at startup, so it
-// never appears in configuration and never reaches a plugin.
+// The session comes either from the identity broker at run time (Broker) or
+// from the proxy's environment at startup (ValueEnv). Either way it never
+// appears in configuration and never reaches a plugin.
 type Persona struct {
 	// Header is the request header that carries the session, usually
 	// Authorization or Cookie.
@@ -47,7 +52,11 @@ type Persona struct {
 	// Prefix is put before the session value, for example "Bearer ".
 	Prefix string `json:"prefix,omitempty"`
 	// ValueEnv names the environment variable that holds the session value.
-	ValueEnv string `json:"value_env"`
+	// Set this or Broker, not both.
+	ValueEnv string `json:"value_env,omitempty"`
+	// Broker makes the proxy fetch this persona's session from the identity
+	// broker, and renew it before it expires.
+	Broker bool `json:"broker,omitempty"`
 	// Hosts limits the session to these host:port entries. Empty means every
 	// host in the job's scope.
 	Hosts []string `json:"hosts,omitempty"`
@@ -83,6 +92,19 @@ type Policy struct {
 	DefaultPersona string `json:"default_persona,omitempty"`
 	// AllowLoopback permits loopback targets. For local testing only.
 	AllowLoopback bool `json:"allow_loopback,omitempty"`
+	// App and Env name the application and environment under test. The
+	// identity broker decides on them, so they are required when a persona
+	// uses the broker.
+	App string `json:"app,omitempty"`
+	Env string `json:"env,omitempty"`
+}
+
+// BrokerConfig says where the identity broker is.
+type BrokerConfig struct {
+	URL string `json:"url"`
+	// TokenEnv names the environment variable holding the proxy's token for
+	// the broker.
+	TokenEnv string `json:"token_env"`
 }
 
 // Config is the proxy's configuration file.
@@ -90,7 +112,14 @@ type Config struct {
 	Listen string `json:"listen"`
 	// UpstreamCAFile is a PEM file of extra certificate authorities to trust
 	// when connecting to targets, for environments with a private CA.
-	UpstreamCAFile string   `json:"upstream_ca_file,omitempty"`
+	UpstreamCAFile string `json:"upstream_ca_file,omitempty"`
+	// Broker is the identity broker that supplies sessions for personas
+	// marked "broker".
+	Broker *BrokerConfig `json:"broker,omitempty"`
+	// AllowedIssuers is the non-production issuer allowlist. The proxy
+	// attaches a brokered session only if its token names one of these
+	// issuers. This repeats the broker's own check on purpose.
+	AllowedIssuers []string `json:"allowed_issuers,omitempty"`
 	Jobs           []Policy `json:"jobs"`
 }
 
@@ -113,6 +142,9 @@ func LoadConfig(file string) (Config, error) {
 func (c Config) Validate() error {
 	if len(c.Jobs) == 0 {
 		return errors.New("config: at least one job is required")
+	}
+	if c.Broker != nil && (c.Broker.URL == "" || c.Broker.TokenEnv == "") {
+		return errors.New("config: broker needs url and token_env")
 	}
 	ids := map[string]bool{}
 	tokens := map[string]bool{}
@@ -151,8 +183,17 @@ func (c Config) Validate() error {
 			if !personaName.MatchString(name) {
 				return fmt.Errorf("config: job %q: persona %q must be a lowercase handle", j.JobID, name)
 			}
-			if p.ValueEnv == "" {
-				return fmt.Errorf("config: job %q: persona %q needs value_env", j.JobID, name)
+			switch {
+			case p.Broker && p.ValueEnv != "":
+				return fmt.Errorf("config: job %q: persona %q sets both broker and value_env", j.JobID, name)
+			case !p.Broker && p.ValueEnv == "":
+				return fmt.Errorf("config: job %q: persona %q needs value_env or broker", j.JobID, name)
+			case p.Broker && c.Broker == nil:
+				return fmt.Errorf("config: job %q: persona %q uses the broker, but no broker is configured", j.JobID, name)
+			case p.Broker && len(c.AllowedIssuers) == 0:
+				return fmt.Errorf("config: job %q: persona %q uses the broker, so allowed_issuers is required", j.JobID, name)
+			case p.Broker && (j.App == "" || j.Env == ""):
+				return fmt.Errorf("config: job %q: persona %q uses the broker, so the job needs app and env", j.JobID, name)
 			}
 			if h := http.CanonicalHeaderKey(p.Header); h == "" || forbiddenSessionHeader[h] ||
 				strings.HasPrefix(strings.ToLower(h), strings.ToLower(ReservedHeaderPrefix)) {

@@ -15,12 +15,14 @@ Each flaw has an ID, is marked in the source with that ID, and has a test in `in
 
 ## Demo personas
 
-Until the demo identity realm lands, the API accepts three fixed bearer tokens. In the local stack the scope proxy holds them and attaches them by persona, so a plugin never handles one.
+In the local stack the personas are users in the Keycloak realm `seamline-demo`. The identity broker signs them in, the scope proxy holds their sessions and attaches them by persona, and a plugin never handles one. The demo API accepts tokens from that realm only.
 
-| Persona | Token held by the proxy | User | Role |
+Run without `-issuer` (as the unit tests do), the API instead accepts three fixed bearer tokens:
+
+| Persona | Fixed token (no `-issuer`) | User | Role |
 | --- | --- | --- | --- |
 | `customer_basic` | `demo-alice` | alice | customer |
 | `customer_other` | `demo-bob` | bob | customer |
 | `admin` | `demo-admin` | admin | admin |
 
-These are placeholders. A later release replaces them with sessions issued by the demo realm.
+The realm's passwords are in `deploy/local/keycloak/seamline-demo-realm.json`. They are demo values for a throwaway realm.

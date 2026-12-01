@@ -42,11 +42,12 @@ Test identity credentials and live sessions; the scanning network's reach; the p
 
 | Threat | Covered by code today |
 | --- | --- |
-| T5 | Partly: per-job proxy credentials; an in-memory, name-constrained interception CA. Sessions are held in process memory. Proxy isolation and KMS-held keys are deployment work |
+| T5 | Partly: per-job proxy credentials; an in-memory, name-constrained interception CA. Sessions are fetched at run time, held in process memory and renewed before expiry. Test identity passwords are read from the broker's environment. Proxy isolation and KMS-held keys are deployment work |
+| T6 | Issuer allowlist enforced in code in the broker (startup, every request, every token received) and again in the proxy before a session is attached; the broker refuses production environments; a negative test fails unless a production stand-in refuses test sessions, and CI runs it. Keeping the test realm in step with production is deployment work |
 | T7 | Host allowlist on every request, including each one a plugin makes after a redirect; the proxy resolves names and connects to the address it checked; link-local and metadata addresses blocked; inside intercepted TLS the Host header must match the tunnel |
 | T8 | Partly: method and path limits are enforced at the proxy for HTTP and intercepted HTTPS, whatever the plugin intends |
 | T10 | Request budgets per job |
-| T12 | A persona's session can be bound to specific hosts, and a job cannot use another job's personas |
+| T12 | A persona's session can be bound to specific hosts, and a job cannot use another job's personas. The broker gives sessions only to a caller holding its token and only for personas the policy allows; plugins have no network route to it |
 | T13 | Partly: sessions never reach the plugin; `Set-Cookie` is stripped from persona responses. Response bodies are not scrubbed |
 
 Everything else is design, not code. Do not rely on a control this document lists unless the code or your own environment provides it.

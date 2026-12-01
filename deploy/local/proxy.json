@@ -1,5 +1,12 @@
 {
   "listen": ":8080",
+  "broker": {
+    "url": "http://broker:8090",
+    "token_env": "SEAMLINE_BROKER_TOKEN"
+  },
+  "allowed_issuers": [
+    "http://keycloak:8080/realms/seamline-demo"
+  ],
   "jobs": [
     {
       "job_id": "demo-job",
@@ -21,19 +28,21 @@
         "customer_basic": {
           "header": "Authorization",
           "prefix": "Bearer ",
-          "value_env": "SEAMLINE_SESSION_CUSTOMER_BASIC"
+          "broker": true
         },
         "customer_other": {
           "header": "Authorization",
           "prefix": "Bearer ",
-          "value_env": "SEAMLINE_SESSION_CUSTOMER_OTHER"
+          "broker": true
         },
         "admin": {
           "header": "Authorization",
           "prefix": "Bearer ",
-          "value_env": "SEAMLINE_SESSION_ADMIN"
+          "broker": true
         }
-      }
+      },
+      "app": "orders-api",
+      "env": "local"
     }
   ]
 }
