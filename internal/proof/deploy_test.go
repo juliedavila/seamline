@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/juliedavila/seamline/internal/broker"
+	"github.com/juliedavila/seamline/internal/orchestrator"
 	"github.com/juliedavila/seamline/internal/proxy"
 )
 
@@ -63,6 +64,37 @@ func TestLocalStackConfigurationIsConsistent(t *testing.T) {
 		}
 		if _, ok := app.Personas[name]; !ok || !inPolicy[name] {
 			t.Errorf("persona %s is missing from the broker or the policy", name)
+		}
+	}
+	// The registry's targets sit inside the proxy's ticket scopes, or every
+	// ticket the orchestrator signs would be refused.
+	reg, err := orchestrator.LoadRegistry("../../deploy/local/registry.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if px.Tickets == nil {
+		t.Fatal("the local proxy does not accept tickets")
+	}
+	for appName, a := range reg.Apps {
+		for envName, env := range a.Environments {
+			inScope := map[string]bool{}
+			for _, sc := range px.Tickets.Scopes {
+				if sc.App == appName && sc.Env == envName {
+					for _, h := range sc.Hosts {
+						inScope[h] = true
+					}
+				}
+			}
+			for _, h := range env.Hosts {
+				if !inScope[h] {
+					t.Errorf("registry host %s for %s/%s is outside the proxy's ticket scope", h, appName, envName)
+				}
+			}
+		}
+		for _, persona := range a.Personas {
+			if _, ok := br.Apps[appName].Personas[persona]; !ok {
+				t.Errorf("registry persona %s is unknown to the broker", persona)
+			}
 		}
 	}
 	if len(br.NegativeTests) == 0 {

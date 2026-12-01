@@ -1,0 +1,62 @@
+{
+  "proxy_url": "http://proxy:8080",
+  "runner": {
+    "kind": "docker",
+    "network": "seamline_sandbox"
+  },
+  "canary": {
+    "image": "seamline-plugin-canary:local",
+    "read_only": true
+  },
+  "plugins": {
+    "persona-swap": {
+      "image": "seamline-plugin-persona-swap:local",
+      "read_only": true
+    },
+    "schemathesis": {
+      "image": "seamline-plugin-schemathesis:local"
+    },
+    "nuclei": {
+      "image": "seamline-plugin-nuclei:local",
+      "read_only": true
+    }
+  },
+  "apps": {
+    "orders-api": {
+      "environments": {
+        "local": {
+          "base_url": "http://demo-api:9000",
+          "hosts": [
+            "demo-api:9000"
+          ]
+        }
+      },
+      "personas": [
+        "customer_basic",
+        "customer_other",
+        "admin"
+      ],
+      "canary_path": "/whoami",
+      "methods": [
+        "GET",
+        "HEAD",
+        "OPTIONS",
+        "POST"
+      ],
+      "deny_paths": [
+        "/internal"
+      ],
+      "profiles": {
+        "release-fast": {
+          "plugins": [
+            "persona-swap",
+            "schemathesis",
+            "nuclei"
+          ],
+          "max_requests": 500,
+          "max_minutes": 5
+        }
+      }
+    }
+  }
+}

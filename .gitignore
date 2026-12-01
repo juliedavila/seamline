@@ -12,3 +12,8 @@ environment.json
 GAPS.md
 CHANGE-PLAN.md
 /overlay/
+
+# ticket signing keys and run output
+/deploy/local/keys/
+/seamline-runs/
+*.key

@@ -1,0 +1,331 @@
+package orchestrator_test
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/juliedavila/seamline/internal/broker"
+	"github.com/juliedavila/seamline/internal/demoapi"
+	"github.com/juliedavila/seamline/internal/oidc/oidctest"
+	"github.com/juliedavila/seamline/internal/orchestrator"
+	"github.com/juliedavila/seamline/internal/proxy"
+	"github.com/juliedavila/seamline/internal/ticket"
+)
+
+var (
+	buildOnce sync.Once
+	binDir    string
+	buildErr  error
+)
+
+// binaries builds the real plugin programs once, so the orchestrator starts
+// them as separate processes the way it would in use.
+func binaries(t *testing.T) string {
+	t.Helper()
+	buildOnce.Do(func() {
+		binDir, buildErr = os.MkdirTemp("", "seamline-bin")
+		if buildErr != nil {
+			return
+		}
+		for _, name := range []string{"plugin-canary", "plugin-persona-swap"} {
+			cmd := exec.Command("go", "build", "-o", filepath.Join(binDir, name), "./cmd/"+name)
+			cmd.Dir = "../.."
+			if out, err := cmd.CombinedOutput(); err != nil {
+				buildErr = &buildFailure{string(out)}
+				return
+			}
+		}
+	})
+	if buildErr != nil {
+		t.Fatalf("build plugins: %v", buildErr)
+	}
+	return binDir
+}
+
+type buildFailure struct{ out string }
+
+func (b *buildFailure) Error() string { return b.out }
+
+type rig struct {
+	orch *orchestrator.Orchestrator
+	idp  *oidctest.Server
+	rel  orchestrator.Release
+	out  string
+}
+
+// newRig stands up everything a run needs: a test realm, the broker, the
+// demo API tied to that realm, and a proxy that accepts tickets only.
+func newRig(t *testing.T, adminPassword string) *rig {
+	t.Helper()
+	bin := binaries(t)
+	const redirect = "http://orders.example.test/callback"
+	idp := oidctest.New("seamline-demo", "orders-web", redirect, map[string]oidctest.User{
+		"alice": {Password: "pw-alice-0001", Roles: []string{"customer"}},
+		"bob":   {Password: "pw-bob-0001", Roles: []string{"customer"}},
+		"admin": {Password: "pw-admin-0001", Roles: []string{"admin"}},
+	})
+	t.Cleanup(idp.Close)
+	app := httptest.NewServer(demoapi.NewWithIssuer(idp.Issuer(), "orders-web").Handler())
+	t.Cleanup(app.Close)
+	appURL, _ := url.Parse(app.URL)
+
+	secrets := map[string]string{"CALLER": "proxy-to-broker-token-01", "PW_ALICE": "pw-alice-0001", "PW_BOB": "pw-bob-0001", "PW_ADMIN": adminPassword}
+	lookup := func(k string) (string, bool) { v, ok := secrets[k]; return v, ok }
+	b, err := broker.New(broker.Config{
+		CallerTokenEnv: "CALLER", AllowedIssuers: []string{idp.Issuer()},
+		Apps: map[string]broker.App{"orders-api": {Issuer: idp.Issuer(), ClientID: "orders-web", RedirectURI: redirect,
+			Personas: map[string]broker.Identity{
+				"customer_basic": {Username: "alice", PasswordEnv: "PW_ALICE"},
+				"customer_other": {Username: "bob", PasswordEnv: "PW_BOB"},
+				"admin":          {Username: "admin", PasswordEnv: "PW_ADMIN"},
+			}}},
+	}, nil, broker.Options{LookupEnv: lookup})
+	if err != nil {
+		t.Fatal(err)
+	}
+	brokerSrv := httptest.NewServer(b)
+	t.Cleanup(brokerSrv.Close)
+
+	pub, priv, _ := ticket.GenerateKey()
+	p, err := proxy.NewWithOptions(proxy.Config{
+		Broker: &proxy.BrokerConfig{URL: brokerSrv.URL, TokenEnv: "CALLER"}, AllowedIssuers: []string{idp.Issuer()},
+		Tickets: &proxy.TicketConfig{MaxRequests: 1000, Scopes: []proxy.TicketScope{{
+			App: "orders-api", Env: "qa", Hosts: []string{appURL.Host}, Methods: []string{"GET", "HEAD", "OPTIONS", "POST"}, AllowLoopback: true}}},
+	}, nil, proxy.Options{LookupEnv: lookup, TicketKeys: []ed25519.PublicKey{pub}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	px := httptest.NewServer(p)
+	t.Cleanup(px.Close)
+
+	work := t.TempDir()
+	doc := filepath.Join(work, "openapi.json")
+	if err := os.WriteFile(doc, demoapi.OpenAPI(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reg := orchestrator.Registry{
+		ProxyURL: px.URL, Runner: orchestrator.RunnerConfig{Kind: "exec"},
+		Canary: orchestrator.Plugin{Command: []string{filepath.Join(bin, "plugin-canary")}, ReadOnly: true},
+		Plugins: map[string]orchestrator.Plugin{
+			"persona-swap": {Command: []string{filepath.Join(bin, "plugin-persona-swap")}, ReadOnly: true},
+		},
+		Apps: map[string]orchestrator.App{"orders-api": {
+			Environments: map[string]orchestrator.Environment{"qa": {BaseURL: app.URL, Hosts: []string{appURL.Host}}},
+			Personas:     []string{"customer_basic", "customer_other", "admin"}, CanaryPath: "/whoami",
+			Methods:  []string{"GET", "HEAD", "OPTIONS", "POST"},
+			Profiles: map[string]orchestrator.Profile{"release-fast": {Plugins: []string{"persona-swap"}, MaxRequests: 500, MaxMinutes: 1}},
+		}},
+	}
+	if err := reg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(work, "runs")
+	return &rig{
+		orch: &orchestrator.Orchestrator{Registry: reg, Key: priv, Runner: orchestrator.ExecRunner{}, OutDir: out},
+		idp:  idp, out: out,
+		rel: orchestrator.Release{App: "orders-api", Version: "1.0.0", Commit: "abcdef1", Env: "qa", OpenAPIFile: doc},
+	}
+}
+
+// script registers a fake plugin written as a shell script.
+func (r *rig) script(t *testing.T, name, body string) {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), name+".sh")
+	if err := os.WriteFile(file, []byte("#!/bin/sh\n"+body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.orch.Registry.Plugins[name] = orchestrator.Plugin{Command: []string{file}}
+	app := r.orch.Registry.Apps["orders-api"]
+	app.Profiles["release-fast"] = orchestrator.Profile{Plugins: []string{name}, MaxRequests: 50, MaxMinutes: 1}
+}
+
+func TestRunEndToEnd(t *testing.T) {
+	r := newRig(t, "pw-admin-0001")
+	rec, err := r.orch.Run(context.Background(), r.rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Status != orchestrator.StatusComplete || rec.Findings != 2 {
+		t.Fatalf("record: %+v", rec)
+	}
+	if rec.Canary == nil || rec.Canary.Status != orchestrator.StatusComplete {
+		t.Fatalf("canary: %+v", rec.Canary)
+	}
+	if len(rec.Plugins) != 1 || rec.Plugins[0].JobID != rec.RunID+"-persona-swap" || rec.Plugins[0].Findings != 2 {
+		t.Fatalf("plugins: %+v", rec.Plugins)
+	}
+	// The run directory holds the record and the merged findings.
+	raw, err := os.ReadFile(filepath.Join(r.out, rec.RunID, "run.json"))
+	var saved orchestrator.Record
+	if err != nil || json.Unmarshal(raw, &saved) != nil || saved.RunID != rec.RunID {
+		t.Fatalf("run.json: %v", err)
+	}
+	findings, _ := os.ReadFile(rec.FindingsFile)
+	if strings.Count(string(findings), "\n") != 2 || !strings.Contains(string(findings), rec.Plugins[0].JobID) {
+		t.Fatalf("findings file: %s", findings)
+	}
+	// Nothing written to disk holds a ticket or a session.
+	_ = filepath.WalkDir(r.out, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		content, _ := os.ReadFile(path)
+		if strings.Contains(string(content), "slt1.") || strings.Contains(string(content), "eyJhbGciOiJSUzI1NiIs") {
+			t.Errorf("%s contains a ticket or a session", path)
+		}
+		return nil
+	})
+}
+
+func TestFailedSignInStopsTheRun(t *testing.T) {
+	r := newRig(t, "the-wrong-password")
+	rec, err := r.orch.Run(context.Background(), r.rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Status != orchestrator.StatusError || len(rec.Plugins) != 0 {
+		t.Fatalf("expected an error and no plugins run, got %+v", rec)
+	}
+	if !strings.Contains(rec.Problem, "sign-in check failed") || !strings.Contains(rec.Problem, "admin") {
+		t.Fatalf("problem: %q", rec.Problem)
+	}
+}
+
+func TestPluginOutcomes(t *testing.T) {
+	finding := func(job string) string {
+		raw, err := os.ReadFile("../../spec/examples/finding.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		_ = json.Unmarshal(raw, &doc)
+		doc["unmapped"].(map[string]any)["seamline"].(map[string]any)["job_id"] = job
+		out, _ := json.Marshal(doc)
+		return strings.ReplaceAll(string(out), "'", "")
+	}
+	const ok = `mkdir -p "$SEAMLINE_WORK/out"; echo '{"plugin":"fake"}' > "$SEAMLINE_WORK/out/summary.json"` + "\n"
+	jobID := `$(sed -n 's/.*"job_id": "\(.*\)",/\1/p' "$SEAMLINE_JOB")`
+	cases := map[string]struct {
+		script   string
+		status   string
+		findings int
+		problem  string
+	}{
+		"clean exit":            {ok, orchestrator.StatusComplete, 0, ""},
+		"partial exit":          {ok + "exit 2\n", orchestrator.StatusPartial, 0, "stopped early"},
+		"failure exit":          {ok + "exit 1\n", orchestrator.StatusError, 0, "exit code 1"},
+		"crash with no summary": {"exit 0\n", orchestrator.StatusError, 0, "no summary"},
+		"valid finding": {ok + `J=` + jobID + `; sed "s/JOBID/$J/" > "$SEAMLINE_WORK/out/findings.jsonl" <<'X'` + "\n" + finding("JOBID") + "\nX\n",
+			orchestrator.StatusComplete, 1, ""},
+		"finding for another job": {ok + `cat > "$SEAMLINE_WORK/out/findings.jsonl" <<'X'` + "\n" + finding("someone-elses-job") + "\nX\n",
+			orchestrator.StatusError, 0, "not the job this plugin was given"},
+		"finding that is not valid": {ok + `echo '{"title":"trust me"}' > "$SEAMLINE_WORK/out/findings.jsonl"` + "\n",
+			orchestrator.StatusError, 0, "does not match the spec"},
+		"inherits nothing from the caller": {ok + `[ -z "$SEAMLINE_TEST_AMBIENT" ] && [ -z "$HTTPS_PROXY" ] || exit 1` + "\n", orchestrator.StatusComplete, 0, ""},
+		"is given a ticket, not a token":   {ok + `case "$SEAMLINE_PROXY" in *:slt1.*@*) ;; *) exit 1;; esac` + "\n", orchestrator.StatusComplete, 0, ""},
+	}
+	t.Setenv("SEAMLINE_TEST_AMBIENT", "leak")
+	t.Setenv("HTTPS_PROXY", "http://ambient.example.test:3128")
+	for name, c := range cases {
+		r := newRig(t, "pw-admin-0001")
+		r.script(t, "fake", c.script)
+		rec, err := r.orch.Run(context.Background(), r.rel)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if rec.Status != c.status || rec.Findings != c.findings || !strings.Contains(rec.Problem+rec.Plugins[0].Problem, c.problem) {
+			t.Errorf("%s: status %s findings %d problem %q / %q", name, rec.Status, rec.Findings, rec.Problem, rec.Plugins[0].Problem)
+		}
+	}
+}
+
+func TestAPluginThatOverrunsIsStopped(t *testing.T) {
+	r := newRig(t, "pw-admin-0001")
+	r.script(t, "fake", "sleep 30\n")
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	// The canary runs first and is quick; the fake plugin then hits the deadline.
+	start := time.Now()
+	rec, err := r.orch.Run(ctx, r.rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Status != orchestrator.StatusError || time.Since(start) > 20*time.Second {
+		t.Fatalf("status %s after %s", rec.Status, time.Since(start))
+	}
+}
+
+func TestReleasesThatCannotStart(t *testing.T) {
+	r := newRig(t, "pw-admin-0001")
+	for name, mutate := range map[string]func(*orchestrator.Release){
+		"unknown app":         func(rel *orchestrator.Release) { rel.App = "payments-api" },
+		"production":          func(rel *orchestrator.Release) { rel.Env = "production" },
+		"unknown environment": func(rel *orchestrator.Release) { rel.Env = "staging" },
+		"unknown profile":     func(rel *orchestrator.Release) { rel.Profile = "everything" },
+		"missing OpenAPI":     func(rel *orchestrator.Release) { rel.OpenAPIFile = "/no/such/file.json" },
+		"short commit":        func(rel *orchestrator.Release) { rel.Commit = "abc" },
+	} {
+		rel := r.rel
+		mutate(&rel)
+		if _, err := r.orch.Run(context.Background(), rel); err == nil {
+			t.Errorf("%s: the run started", name)
+		}
+	}
+	if r.idp.Logins() != 0 {
+		t.Fatal("a refused release still signed in")
+	}
+}
+
+func TestRegistryIsValidated(t *testing.T) {
+	r := newRig(t, "pw-admin-0001")
+	base, _ := json.Marshal(r.orch.Registry)
+	for name, mutate := range map[string]func(*orchestrator.Registry){
+		"proxy URL with credentials": func(g *orchestrator.Registry) { g.ProxyURL = "http://job:token@proxy:8080" },
+		"unknown runner":             func(g *orchestrator.Registry) { g.Runner.Kind = "ssh" },
+		"docker without a network":   func(g *orchestrator.Registry) { g.Runner = orchestrator.RunnerConfig{Kind: "docker"} },
+		"production environment": func(g *orchestrator.Registry) {
+			g.Apps["orders-api"].Environments["prod"] = orchestrator.Environment{BaseURL: "https://orders.example.com", Hosts: []string{"orders.example.com:443"}}
+		},
+		"personas without a canary": func(g *orchestrator.Registry) { a := g.Apps["orders-api"]; a.CanaryPath = ""; g.Apps["orders-api"] = a },
+		"profile with unknown plugin": func(g *orchestrator.Registry) {
+			g.Apps["orders-api"].Profiles["release-fast"] = orchestrator.Profile{Plugins: []string{"nope"}, MaxRequests: 1, MaxMinutes: 1}
+		},
+	} {
+		var g orchestrator.Registry
+		_ = json.Unmarshal(base, &g)
+		mutate(&g)
+		if err := g.Validate(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestDockerArgumentsNeverCarryTheTicket(t *testing.T) {
+	s := orchestrator.Spec{JobID: "r1-nuclei", Plugin: orchestrator.Plugin{Image: "seamline-nuclei"},
+		JobFile: "/runs/r1/nuclei/job.json", WorkDir: "/runs/r1/nuclei/work", OpenAPI: "/src/openapi.json",
+		ProxyURL: "http://r1-nuclei:slt1.secret@proxy:8080", Env: map[string]string{"SEAMLINE_CANARY_PATH": "/whoami"}}
+	args := strings.Join(orchestrator.DockerRunner{Network: "seamline_sandbox"}.Args(s), " ")
+	for _, want := range []string{"--network seamline_sandbox", "--cap-drop ALL", "no-new-privileges", "--env SEAMLINE_PROXY ",
+		"/runs/r1/nuclei/job.json:/etc/seamline/job.json:ro", "/src/openapi.json:/etc/seamline/openapi.json:ro",
+		"--env SEAMLINE_JOB=/etc/seamline/job.json", "--env SEAMLINE_WORK=/work", "--env SEAMLINE_CANARY_PATH=/whoami"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("docker arguments lack %q:\n%s", want, args)
+		}
+	}
+	if strings.Contains(args, "slt1.") || strings.Contains(args, "--privileged") {
+		t.Errorf("docker arguments expose the ticket or ask for privilege:\n%s", args)
+	}
+	if !strings.HasSuffix(args, " seamline-nuclei") {
+		t.Errorf("image must come last:\n%s", args)
+	}
+}

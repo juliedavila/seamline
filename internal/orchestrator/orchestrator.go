@@ -1,0 +1,507 @@
+// Package orchestrator turns a release into a scan run: it issues a job and
+// a signed ticket for each plugin, runs the plugins, checks what they
+// produced and writes one record of the run.
+//
+// What a run may touch is decided here, from the harness's own registry.
+// The release names an app, a version and an environment; it cannot name a
+// target, a persona, a plugin or a budget.
+package orchestrator
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/juliedavila/seamline/internal/spec"
+	"github.com/juliedavila/seamline/internal/ticket"
+)
+
+// Plugin is one entry in the registry's plugin catalogue.
+type Plugin struct {
+	// Image is the container image, for the docker runner.
+	Image string `json:"image,omitempty"`
+	// Command is the program to start, for the exec runner.
+	Command []string `json:"command,omitempty"`
+	// ReadOnly plugins get a ticket that allows only GET, HEAD and OPTIONS,
+	// whatever the app's own method list says.
+	ReadOnly bool `json:"read_only,omitempty"`
+}
+
+// Environment is one deployed, pre-production copy of an app.
+type Environment struct {
+	BaseURL string `json:"base_url"`
+	// Hosts are the host:port targets a job may reach. The scope proxy has
+	// its own list and refuses a ticket that goes beyond it.
+	Hosts []string `json:"hosts"`
+}
+
+// Profile says which plugins run and how much they may do.
+type Profile struct {
+	Plugins     []string `json:"plugins"`
+	MaxRequests int64    `json:"max_requests"`
+	MaxMinutes  int      `json:"max_minutes"`
+}
+
+// App is everything the harness knows about one application.
+type App struct {
+	Environments map[string]Environment `json:"environments"`
+	Personas     []string               `json:"personas,omitempty"`
+	// CanaryPath is an endpoint that answers 2xx only to a signed-in caller.
+	// Required when the app has personas.
+	CanaryPath string             `json:"canary_path,omitempty"`
+	Methods    []string           `json:"methods,omitempty"`
+	DenyPaths  []string           `json:"deny_paths,omitempty"`
+	Profiles   map[string]Profile `json:"profiles"`
+}
+
+// RunnerConfig says how plugins are started.
+type RunnerConfig struct {
+	Kind string `json:"kind"` // "docker" or "exec"
+	// Network is the Docker network plugins are attached to: the sandbox
+	// network, whose only neighbour is the scope proxy.
+	Network string `json:"network,omitempty"`
+}
+
+// Registry is the harness-owned source of truth for a run. It is never read
+// from the repository being scanned.
+type Registry struct {
+	// ProxyURL is the scope proxy's address as plugins see it.
+	ProxyURL string            `json:"proxy_url"`
+	Runner   RunnerConfig      `json:"runner"`
+	Canary   Plugin            `json:"canary"`
+	Plugins  map[string]Plugin `json:"plugins"`
+	Apps     map[string]App    `json:"apps"`
+}
+
+// LoadRegistry reads and validates a registry file.
+func LoadRegistry(file string) (Registry, error) {
+	var r Registry
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return r, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&r); err != nil {
+		return r, fmt.Errorf("parse %s: %w", file, err)
+	}
+	return r, r.Validate()
+}
+
+func production(env string) bool {
+	switch strings.ToLower(env) {
+	case "prod", "production", "live":
+		return true
+	}
+	return false
+}
+
+// Validate reports the first problem in the registry.
+func (r Registry) Validate() error {
+	u, err := url.Parse(r.ProxyURL)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
+		return errors.New("registry: proxy_url must be an http(s) URL without credentials")
+	}
+	if r.Runner.Kind != "docker" && r.Runner.Kind != "exec" {
+		return errors.New(`registry: runner.kind must be "docker" or "exec"`)
+	}
+	if r.Runner.Kind == "docker" && r.Runner.Network == "" {
+		return errors.New("registry: the docker runner needs the sandbox network's name")
+	}
+	if len(r.Apps) == 0 {
+		return errors.New("registry: at least one app is required")
+	}
+	for name, app := range r.Apps {
+		if len(app.Environments) == 0 || len(app.Profiles) == 0 {
+			return fmt.Errorf("registry: app %q needs environments and profiles", name)
+		}
+		for envName, env := range app.Environments {
+			if production(envName) {
+				return fmt.Errorf("registry: app %q lists a production environment; Seamline scans pre-production only", name)
+			}
+			if !strings.HasPrefix(env.BaseURL, "http://") && !strings.HasPrefix(env.BaseURL, "https://") {
+				return fmt.Errorf("registry: app %q environment %q needs a base_url", name, envName)
+			}
+			if len(env.Hosts) == 0 {
+				return fmt.Errorf("registry: app %q environment %q needs hosts", name, envName)
+			}
+		}
+		if len(app.Personas) > 0 && !strings.HasPrefix(app.CanaryPath, "/") {
+			return fmt.Errorf("registry: app %q has personas, so it needs a canary_path", name)
+		}
+		for pname, p := range app.Profiles {
+			if len(p.Plugins) == 0 || p.MaxRequests <= 0 || p.MaxMinutes <= 0 {
+				return fmt.Errorf("registry: app %q profile %q needs plugins, max_requests and max_minutes", name, pname)
+			}
+			for _, plugin := range p.Plugins {
+				if _, ok := r.Plugins[plugin]; !ok {
+					return fmt.Errorf("registry: app %q profile %q names unknown plugin %q", name, pname, plugin)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// Release is what a pipeline says about what it just deployed.
+type Release struct {
+	App     string `json:"app"`
+	Version string `json:"version"`
+	Commit  string `json:"commit"`
+	Env     string `json:"env"`
+	Profile string `json:"profile"`
+	// OpenAPIFile is the app's OpenAPI document, checked out from the
+	// repository at the released commit.
+	OpenAPIFile string `json:"-"`
+}
+
+// Run statuses. Findings do not change the status: it says whether the scan
+// itself can be trusted, which a release gate needs to know first.
+const (
+	StatusComplete = "complete"
+	StatusPartial  = "partial"
+	StatusError    = "error"
+)
+
+// PluginResult is what one plugin's job came to.
+type PluginResult struct {
+	Plugin   string          `json:"plugin"`
+	JobID    string          `json:"job_id"`
+	Status   string          `json:"status"`
+	ExitCode int             `json:"exit_code"`
+	Findings int             `json:"findings"`
+	Problem  string          `json:"problem,omitempty"`
+	Summary  json.RawMessage `json:"summary,omitempty"`
+	Dir      string          `json:"dir"`
+}
+
+// Record is the account of one run.
+type Record struct {
+	RunID    string         `json:"run_id"`
+	Release  Release        `json:"release"`
+	Status   string         `json:"status"`
+	Problem  string         `json:"problem,omitempty"`
+	Started  time.Time      `json:"started"`
+	Finished time.Time      `json:"finished"`
+	Canary   *PluginResult  `json:"canary,omitempty"`
+	Plugins  []PluginResult `json:"plugins"`
+	Findings int            `json:"findings"`
+	// FindingsFile holds every valid finding from every plugin.
+	FindingsFile string `json:"findings_file"`
+}
+
+// Spec is what a Runner needs to start one plugin.
+type Spec struct {
+	JobID   string
+	Plugin  Plugin
+	JobFile string // host path of job.json
+	WorkDir string // host path of the plugin's writable directory
+	OpenAPI string // host path of the OpenAPI document, or ""
+	// ProxyURL carries the job ID and ticket. It is the only credential a
+	// plugin is given, and it is not written to disk.
+	ProxyURL string
+	Env      map[string]string // extra environment for the plugin
+	Timeout  time.Duration
+}
+
+// Paths says where a plugin sees its files.
+type Paths struct{ JobFile, WorkDir, OpenAPI string }
+
+// Runner starts plugins.
+type Runner interface {
+	// Paths maps host paths to the paths the plugin will see.
+	Paths(s Spec) Paths
+	// Run starts the plugin, waits for it, and returns its exit code. An
+	// error means the plugin could not be run or was stopped.
+	Run(ctx context.Context, s Spec) (int, error)
+}
+
+// Orchestrator runs scans.
+type Orchestrator struct {
+	Registry Registry
+	Key      ed25519.PrivateKey
+	Runner   Runner
+	// OutDir is where run directories are created.
+	OutDir string
+}
+
+var safeName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+
+// Run scans one release and returns the record, which is also written to
+// run.json in the run directory. The error is non-nil only when the run
+// could not start; a run that started and went wrong is a Record with
+// StatusError.
+func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
+	rec := Record{Release: rel, Plugins: []PluginResult{}}
+	app, ok := o.Registry.Apps[rel.App]
+	if !ok {
+		return rec, fmt.Errorf("app %q is not in the registry", rel.App)
+	}
+	if production(rel.Env) {
+		return rec, errors.New("Seamline does not scan production")
+	}
+	env, ok := app.Environments[rel.Env]
+	if !ok {
+		return rec, fmt.Errorf("app %q has no environment %q in the registry", rel.App, rel.Env)
+	}
+	if rel.Profile == "" {
+		rel.Profile = "release-fast"
+		rec.Release.Profile = rel.Profile
+	}
+	profile, ok := app.Profiles[rel.Profile]
+	if !ok {
+		return rec, fmt.Errorf("app %q has no profile %q in the registry", rel.App, rel.Profile)
+	}
+	if rel.Version == "" || len(rel.Commit) < 7 {
+		return rec, errors.New("a release needs a version and a commit of at least 7 characters")
+	}
+	if rel.OpenAPIFile != "" {
+		abs, err := filepath.Abs(rel.OpenAPIFile)
+		if err != nil {
+			return rec, err
+		}
+		if st, err := os.Stat(abs); err != nil || st.IsDir() {
+			return rec, fmt.Errorf("OpenAPI document %s is not a readable file", rel.OpenAPIFile)
+		}
+		rel.OpenAPIFile = abs
+	}
+	if len(o.Key) != ed25519.PrivateKeySize {
+		return rec, errors.New("no ticket signing key")
+	}
+
+	suffix := make([]byte, 6)
+	if _, err := rand.Read(suffix); err != nil {
+		return rec, err
+	}
+	rec.Started = time.Now().UTC()
+	rec.RunID = "r" + rec.Started.Format("20060102t150405") + "-" + hex.EncodeToString(suffix)
+	outAbs, err := filepath.Abs(o.OutDir)
+	if err != nil {
+		return rec, err
+	}
+	runDir := filepath.Join(outAbs, rec.RunID)
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		return rec, err
+	}
+	rec.FindingsFile = filepath.Join(runDir, "findings.jsonl")
+	all, err := os.Create(rec.FindingsFile)
+	if err != nil {
+		return rec, err
+	}
+	defer all.Close()
+
+	j := jobParams{rel: rel, app: app, env: env, runDir: runDir, runID: rec.RunID}
+
+	// Sign-in check first. If a persona cannot sign in, the attack plugins
+	// would run unauthenticated and report nothing, which looks like a pass.
+	if len(app.Personas) > 0 {
+		res := o.runJob(ctx, j, "canary", o.Registry.Canary, int64(len(app.Personas)+3), 1,
+			map[string]string{"SEAMLINE_CANARY_PATH": app.CanaryPath}, true, nil)
+		rec.Canary = &res
+		if res.Status != StatusComplete {
+			rec.Status = StatusError
+			rec.Problem = "sign-in check failed, so no plugin was run: " + res.Problem
+			return o.finish(rec, runDir)
+		}
+	}
+
+	rec.Status = StatusComplete
+	for _, name := range profile.Plugins {
+		res := o.runJob(ctx, j, name, o.Registry.Plugins[name], profile.MaxRequests, profile.MaxMinutes, nil, false, all)
+		rec.Plugins = append(rec.Plugins, res)
+		rec.Findings += res.Findings
+		switch {
+		case res.Status == StatusError:
+			rec.Status = StatusError
+			if rec.Problem == "" {
+				rec.Problem = fmt.Sprintf("plugin %s: %s", name, res.Problem)
+			}
+		case res.Status == StatusPartial && rec.Status == StatusComplete:
+			rec.Status = StatusPartial
+		}
+	}
+	return o.finish(rec, runDir)
+}
+
+func (o *Orchestrator) finish(rec Record, runDir string) (Record, error) {
+	rec.Finished = time.Now().UTC()
+	data, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return rec, err
+	}
+	return rec, os.WriteFile(filepath.Join(runDir, "run.json"), append(data, '\n'), 0o644)
+}
+
+type jobParams struct {
+	rel    Release
+	app    App
+	env    Environment
+	runDir string
+	runID  string
+}
+
+var readOnlyMethods = []string{"GET", "HEAD", "OPTIONS"}
+
+// runJob issues one job and ticket, runs one plugin and checks its output.
+func (o *Orchestrator) runJob(ctx context.Context, j jobParams, name string, plugin Plugin,
+	maxRequests int64, maxMinutes int, extraEnv map[string]string, forceReadOnly bool, all *os.File) PluginResult {
+
+	res := PluginResult{Plugin: name, JobID: j.runID + "-" + name, Status: StatusError, ExitCode: -1}
+	fail := func(format string, args ...any) PluginResult {
+		res.Problem = fmt.Sprintf(format, args...)
+		return res
+	}
+	if !safeName.MatchString(name) {
+		return fail("plugin name %q is not usable as a directory name", name)
+	}
+	res.Dir = filepath.Join(j.runDir, name)
+	workDir := filepath.Join(res.Dir, "work")
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		return fail("%v", err)
+	}
+	spec0 := Spec{
+		JobID: res.JobID, Plugin: plugin, JobFile: filepath.Join(res.Dir, "job.json"), WorkDir: workDir,
+		OpenAPI: j.rel.OpenAPIFile, Env: extraEnv,
+		// The plugin gets its own time budget, then a short grace period.
+		Timeout: time.Duration(maxMinutes)*time.Minute + 30*time.Second,
+	}
+	paths := o.Runner.Paths(spec0)
+
+	target := map[string]any{"base_url": j.env.BaseURL}
+	if paths.OpenAPI != "" {
+		target["openapi"] = paths.OpenAPI
+	}
+	personas := j.app.Personas
+	if personas == nil {
+		personas = []string{}
+	}
+	job := map[string]any{
+		"spec_version": "0.1", "job_id": res.JobID,
+		"release":  map[string]any{"app": j.rel.App, "version": j.rel.Version, "commit": j.rel.Commit, "env": j.rel.Env},
+		"target":   target,
+		"personas": personas, "profile": j.rel.Profile,
+		"budget": map[string]any{"max_requests": maxRequests, "max_minutes": maxMinutes},
+	}
+	raw, _ := json.MarshalIndent(job, "", "  ")
+	var doc any
+	_ = json.Unmarshal(raw, &doc)
+	if problems, err := spec.ValidateNamed("job", doc); err != nil || len(problems) > 0 {
+		return fail("the job does not match the spec: %v %s", err, strings.Join(problems, "; "))
+	}
+	if err := os.WriteFile(spec0.JobFile, append(raw, '\n'), 0o644); err != nil {
+		return fail("%v", err)
+	}
+
+	methods := j.app.Methods
+	if plugin.ReadOnly || forceReadOnly || len(methods) == 0 {
+		methods = readOnlyMethods
+	}
+	now := time.Now()
+	tok, err := ticket.Sign(o.Key, ticket.Claims{
+		JobID: res.JobID, App: j.rel.App, Env: j.rel.Env, Hosts: j.env.Hosts,
+		Methods: methods, DenyPaths: j.app.DenyPaths, MaxRequests: maxRequests, Personas: j.app.Personas,
+		IssuedAt: now.Unix(),
+		// The ticket outlives the plugin's timeout by a minute and no more.
+		Expires: now.Add(spec0.Timeout + time.Minute).Unix(),
+	})
+	if err != nil {
+		return fail("%v", err)
+	}
+	proxy, _ := url.Parse(o.Registry.ProxyURL)
+	proxy.User = url.UserPassword(res.JobID, tok)
+	spec0.ProxyURL = proxy.String()
+
+	runCtx, cancel := context.WithTimeout(ctx, spec0.Timeout)
+	defer cancel()
+	code, runErr := o.Runner.Run(runCtx, spec0)
+	res.ExitCode = code
+
+	if b, err := os.ReadFile(filepath.Join(workDir, "out", "summary.json")); err == nil && json.Valid(b) {
+		res.Summary = json.RawMessage(bytes.TrimSpace(b))
+	}
+	n, findErr := collectFindings(filepath.Join(workDir, "out", "findings.jsonl"), res.JobID, all)
+	res.Findings = n
+
+	switch {
+	case runErr != nil:
+		return fail("could not run to completion: %v", runErr)
+	case findErr != nil:
+		// A plugin whose findings cannot be trusted is a failed plugin.
+		return fail("%v", findErr)
+	case code == 0 && res.Summary == nil:
+		return fail("the plugin exited 0 but left no summary")
+	case code == 0:
+		res.Status = StatusComplete
+	case code == 2:
+		res.Status = StatusPartial
+		res.Problem = "the plugin stopped early (budget or time)"
+	default:
+		res.Problem = fmt.Sprintf("the plugin failed with exit code %d", code)
+		if s := problemFrom(res.Summary); s != "" {
+			res.Problem += ": " + s
+		}
+	}
+	return res
+}
+
+func problemFrom(summary json.RawMessage) string {
+	var s struct {
+		Problem string `json:"problem"`
+	}
+	_ = json.Unmarshal(summary, &s)
+	return s.Problem
+}
+
+// collectFindings checks every finding a plugin wrote against the spec and
+// against the job it was issued, and appends the valid ones to the run's
+// findings file. Any invalid line is an error.
+func collectFindings(file, jobID string, all *os.File) (int, error) {
+	f, err := os.Open(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 1<<16), 8<<20)
+	n, line := 0, 0
+	for sc.Scan() {
+		line++
+		if len(bytes.TrimSpace(sc.Bytes())) == 0 {
+			continue
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(sc.Bytes(), &doc); err != nil {
+			return n, fmt.Errorf("findings line %d is not JSON", line)
+		}
+		if problems, err := spec.ValidateNamed("finding", doc); err != nil || len(problems) > 0 {
+			return n, fmt.Errorf("findings line %d does not match the spec: %v %s", line, err, strings.Join(problems, "; "))
+		}
+		unmapped, _ := doc["unmapped"].(map[string]any)
+		seam, _ := unmapped["seamline"].(map[string]any)
+		if got, _ := seam["job_id"].(string); got != jobID {
+			return n, fmt.Errorf("findings line %d claims job %q, not the job this plugin was given", line, got)
+		}
+		if all != nil {
+			if _, err := all.Write(append(bytes.TrimSpace(sc.Bytes()), '\n')); err != nil {
+				return n, err
+			}
+		}
+		n++
+	}
+	return n, sc.Err()
+}

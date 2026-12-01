@@ -7,6 +7,31 @@
   "allowed_issuers": [
     "http://keycloak:8080/realms/seamline-demo"
   ],
+  "tickets": {
+    "public_key_files": [
+      "/etc/seamline/ticket.pub"
+    ],
+    "max_ttl_seconds": 1800,
+    "max_requests": 20000,
+    "scopes": [
+      {
+        "app": "orders-api",
+        "env": "local",
+        "hosts": [
+          "demo-api:9000"
+        ],
+        "methods": [
+          "GET",
+          "HEAD",
+          "OPTIONS",
+          "POST"
+        ],
+        "deny_paths": [
+          "/internal"
+        ]
+      }
+    ]
+  },
   "jobs": [
     {
       "job_id": "demo-job",

@@ -34,6 +34,11 @@ jobs:
       COMPOSE_FILE: deploy/local/compose.yaml
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Create the ticket signing key pair
+        run: go run ./cmd/seamline keygen -out deploy/local/keys
       - name: Build and start the stack
         run: docker compose up --build -d
       - name: Negative test - a production stand-in refuses test sessions
@@ -64,6 +69,20 @@ jobs:
           grep -q '"findings":1' summary.json
           grep -q '"findings_unconfirmed":0' summary.json
           grep -q '"partial":false' summary.json
+      - name: Scan a release with the orchestrator
+        run: |
+          docker compose --profile plugins build
+          # Fresh jobs and signed tickets; no job is configured in the proxy.
+          go run ./cmd/seamline run \
+            -registry deploy/local/registry.json -key deploy/local/keys/ticket.key \
+            -app orders-api -version 0.1.0 -commit "$GITHUB_SHA" -env local \
+            -openapi internal/demoapi/openapi.json -out "$RUNNER_TEMP/runs" | tee run.json
+          # Sign-in check passed, all three plugins completed, all four seeded flaws found.
+          jq -e '.status == "complete" and .canary.status == "complete" and (.plugins | length) == 3 and .findings == 4' run.json
+          test "$(wc -l < "$(jq -r .findings_file run.json)")" = 4
+      - name: Orchestrator plugin output
+        if: always()
+        run: find "$RUNNER_TEMP/runs" -name '*.log' -size +0 -print -exec tail -n 30 {} \; 2>/dev/null || true
       - name: Logs
         if: always()
         run: |

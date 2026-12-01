@@ -14,6 +14,7 @@
 # Every password and token in this file is a demo value for a throwaway
 # realm. Real ones come from a secret store, never from a Compose file.
 #
+#   go run ./cmd/seamline keygen -out deploy/local/keys
 #   docker compose -f deploy/local/compose.yaml up --build -d
 #   docker compose -f deploy/local/compose.yaml run --rm negative-test
 #   docker compose -f deploy/local/compose.yaml run --rm smoke
@@ -47,6 +48,9 @@ services:
       SEAMLINE_BROKER_TOKEN: demo-broker-caller-token
     volumes:
       - ./proxy.json:/etc/seamline/proxy.json:ro
+      # The orchestrator's ticket verification key. Create the pair first:
+      #   go run ./cmd/seamline keygen -out deploy/local/keys
+      - ./keys/ticket.pub:/etc/seamline/ticket.pub:ro
     networks: [sandbox, targets, control]
     read_only: true
     cap_drop: [ALL]
@@ -136,6 +140,7 @@ services:
   # no credentials, and reaches the target only through the proxy.
   persona-swap:
     profiles: [plugins]
+    image: seamline-plugin-persona-swap:local
     build:
       context: ../..
       dockerfile: deploy/local/Dockerfile
@@ -154,9 +159,23 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 
+  # The harness's sign-in check. `seamline run` starts it before any attack
+  # plugin; this entry exists so Compose builds its image.
+  canary:
+    profiles: [plugins]
+    image: seamline-plugin-canary:local
+    build:
+      context: ../..
+      dockerfile: deploy/local/Dockerfile
+      args: { CMD: plugin-canary }
+    networks: [sandbox]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
   # The Schemathesis plugin: the upstream fuzzer behind the same contract.
   schemathesis:
     profiles: [plugins]
+    image: seamline-plugin-schemathesis:local
     build:
       context: ../..
       dockerfile: plugins/schemathesis/Dockerfile
@@ -175,6 +194,7 @@ services:
   # The Nuclei plugin: the upstream template scanner with a curated pack.
   nuclei:
     profiles: [plugins]
+    image: seamline-plugin-nuclei:local
     build:
       context: ../..
       dockerfile: plugins/nuclei/Dockerfile
