@@ -1,0 +1,23 @@
+{
+  "spec_version": "0.1",
+  "name": "example-preprod",
+  "ci": {
+    "system": "github_actions",
+    "workload_identity": {
+      "type": "oidc",
+      "issuer": "https://token.actions.githubusercontent.com",
+      "bound_claims": ["repository_id", "ref"]
+    }
+  },
+  "identity": {
+    "provider": "keycloak",
+    "non_production_issuers": ["https://idp.nonprod.example.test/realms/test"],
+    "production_trusts_test_realm": false,
+    "negative_test": "Nightly job presents a test-realm token to a production endpoint and expects 401."
+  },
+  "runtime": { "runner": "local" },
+  "storage": { "kind": "filesystem", "write_only_for_runners": true, "versioned": true },
+  "events": { "kind": "file" },
+  "network": { "plugin_egress_only_via_proxy": true, "route_to_production": false },
+  "secrets": { "store": "vault", "references_only": true }
+}

@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Seamline environment profile",
+  "description": "Describes one real environment. It lives in a private overlay repository, never in the public tree. Fields marked const are invariants: an environment that cannot meet them is not ready, and the profile must not be bent to say otherwise.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["spec_version", "name", "ci", "identity", "runtime", "storage", "events", "network", "secrets"],
+  "properties": {
+    "spec_version": { "const": "0.1" },
+    "name": { "type": "string", "minLength": 1 },
+    "ci": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["system", "workload_identity"],
+      "properties": {
+        "system": { "enum": ["github_actions", "jenkins", "gitlab_ci", "other"] },
+        "workload_identity": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "issuer", "bound_claims"],
+          "properties": {
+            "type": { "enum": ["oidc"] },
+            "issuer": { "type": "string", "pattern": "^https://" },
+            "bound_claims": {
+              "description": "Claims a token must carry to submit a job, such as an immutable repository ID and a protected branch.",
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
+    "identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "non_production_issuers", "production_trusts_test_realm", "negative_test"],
+      "properties": {
+        "provider": { "type": "string", "minLength": 1 },
+        "non_production_issuers": {
+          "description": "The only issuers the broker may mint against and the proxy may attach.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "pattern": "^https://" }
+        },
+        "production_trusts_test_realm": { "const": false },
+        "negative_test": {
+          "description": "How and how often a test token is presented to production to confirm it is rejected.",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runner"],
+      "properties": {
+        "runner": { "enum": ["local", "lambda", "kubernetes"] }
+      }
+    },
+    "storage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "write_only_for_runners", "versioned"],
+      "properties": {
+        "kind": { "enum": ["filesystem", "s3", "other"] },
+        "write_only_for_runners": { "const": true },
+        "versioned": { "const": true }
+      }
+    },
+    "events": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["none", "file", "sns", "eventbridge", "other"] }
+      }
+    },
+    "network": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["plugin_egress_only_via_proxy", "route_to_production"],
+      "properties": {
+        "plugin_egress_only_via_proxy": { "const": true },
+        "route_to_production": { "const": false }
+      }
+    },
+    "secrets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["store", "references_only"],
+      "properties": {
+        "store": { "type": "string", "minLength": 1 },
+        "references_only": {
+          "description": "The profile names where secrets live. It never contains one.",
+          "const": true
+        }
+      }
+    }
+  }
+}

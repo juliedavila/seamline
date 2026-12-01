@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Seamline job",
+  "description": "What the harness hands a plugin as job.json. It carries persona names, never credentials or sessions.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["spec_version", "job_id", "release", "target", "personas", "profile", "budget"],
+  "properties": {
+    "spec_version": { "const": "0.1" },
+    "job_id": { "type": "string", "minLength": 1 },
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["app", "version", "commit", "env"],
+      "properties": {
+        "app": { "type": "string", "minLength": 1 },
+        "version": { "type": "string", "minLength": 1 },
+        "commit": { "type": "string", "minLength": 7 },
+        "env": {
+          "description": "Pre-production environments only.",
+          "type": "string",
+          "minLength": 1,
+          "not": { "enum": ["prod", "production", "live"] }
+        }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base_url"],
+      "properties": {
+        "base_url": { "type": "string", "pattern": "^https?://" },
+        "openapi": { "type": "string", "minLength": 1 }
+      }
+    },
+    "personas": {
+      "description": "Persona handles. The scope proxy holds the matching sessions.",
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" }
+    },
+    "profile": { "type": "string", "minLength": 1 },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_requests", "max_minutes"],
+      "properties": {
+        "max_requests": { "type": "integer", "minimum": 1 },
+        "max_minutes": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

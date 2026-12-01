@@ -1,0 +1,29 @@
+{
+  "class_uid": 2002,
+  "activity_id": 1,
+  "severity_id": 4,
+  "time": 1796155200000,
+  "finding_info": {
+    "uid": "b1946ac92492d2347c6235b4d2611184",
+    "title": "Order readable by a user who does not own it",
+    "desc": "GET /orders/{id} returned the same order to two different personas."
+  },
+  "vulnerabilities": [
+    { "title": "Broken object-level authorization", "cwe": { "uid": "CWE-639" } }
+  ],
+  "resources": [
+    { "name": "orders-api", "type": "application" }
+  ],
+  "unmapped": {
+    "seamline": {
+      "job_id": "01JDEXAMPLE0000000000000000",
+      "plugin": { "name": "persona-swap", "version": "0.1.0" },
+      "profile": "release-fast",
+      "correlation_key": "CWE-639|GET /orders/{id}|id",
+      "endpoint": { "method": "GET", "path": "/orders/{id}", "parameter": "id" },
+      "auth_proof": { "authenticated": true, "persona": "customer_other" },
+      "evidence": ["b1946ac92492d2347c6235b4d2611184/exchange.http"],
+      "confirmed": true
+    }
+  }
+}

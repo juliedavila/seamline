@@ -1,0 +1,13 @@
+{
+  "listen": ":8080",
+  "jobs": [
+    {
+      "job_id": "demo-job",
+      "token_sha256": "93c6bb9a86d79977fcd7d448f506dd34fc276a55541dd7843f6e37535fb2fb56",
+      "allowed_hosts": ["demo-api:9000"],
+      "methods": ["GET", "HEAD", "OPTIONS", "POST"],
+      "deny_paths": ["/debug"],
+      "max_requests": 20000
+    }
+  ]
+}

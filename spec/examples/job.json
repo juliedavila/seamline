@@ -1,0 +1,17 @@
+{
+  "spec_version": "0.1",
+  "job_id": "01JDEXAMPLE0000000000000000",
+  "release": {
+    "app": "orders-api",
+    "version": "2.31.0",
+    "commit": "9f3c2ab41d",
+    "env": "qa"
+  },
+  "target": {
+    "base_url": "http://demo-api:9000",
+    "openapi": "http://demo-api:9000/openapi.json"
+  },
+  "personas": ["customer_basic", "customer_other", "admin"],
+  "profile": "release-fast",
+  "budget": { "max_requests": 20000, "max_minutes": 12 }
+}

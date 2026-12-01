@@ -1,0 +1,30 @@
+#!/bin/sh
+# Smoke test for the local stack. Run from inside the sandbox network.
+# PROXY  - proxy URL including the job ID and token
+# TARGET - base URL of the app under test
+# DIRECT_MUST_FAIL - set to 0 to skip the "no direct route" check (used when
+#                    running outside the Compose networks)
+set -u
+fail=0
+
+check() { # name expected_status actual_status
+  if [ "$2" = "$3" ]; then echo "PASS  $1 ($3)"; else echo "FAIL  $1: got $3, want $2"; fail=1; fi
+}
+status() { curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$@"; }
+
+check "in-scope request is allowed"        200 "$(status -x "$PROXY" "$TARGET/healthz")"
+check "denied path is blocked"             403 "$(status -x "$PROXY" "$TARGET/debug/config")"
+check "path traversal to a denied path"    403 "$(status -x "$PROXY" --path-as-is "$TARGET/x/../debug/config")"
+check "out-of-scope host is blocked"       403 "$(status -x "$PROXY" "http://out-of-scope.example.test/")"
+check "disallowed method is blocked"       403 "$(status -x "$PROXY" -X DELETE "$TARGET/orders/1")"
+check "metadata address is blocked"        403 "$(status -x "$PROXY" "http://169.254.169.254/latest/meta-data/")"
+check "missing proxy credentials refused"  407 "$(status -x "${PROXY_NOAUTH:-http://proxy:8080}" "$TARGET/healthz")"
+check "authenticated app call works"       200 "$(status -x "$PROXY" -H 'Authorization: Bearer demo-alice' "$TARGET/whoami")"
+
+if [ "${DIRECT_MUST_FAIL:-1}" = "1" ]; then
+  # 000 means curl could not connect at all, which is what we want.
+  check "no direct route from sandbox to target" 000 "$(status --noproxy '*' "$TARGET/healthz")"
+fi
+
+[ "$fail" = 0 ] && echo "all checks passed" || echo "some checks failed"
+exit "$fail"
