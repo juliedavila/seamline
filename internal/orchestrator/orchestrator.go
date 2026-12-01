@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/juliedavila/seamline/internal/gate"
 	"github.com/juliedavila/seamline/internal/spec"
 	"github.com/juliedavila/seamline/internal/ticket"
 )
@@ -64,6 +65,9 @@ type App struct {
 	Methods    []string           `json:"methods,omitempty"`
 	DenyPaths  []string           `json:"deny_paths,omitempty"`
 	Profiles   map[string]Profile `json:"profiles"`
+	// Gate is the release gate policy. Without one a run reports findings
+	// and decides nothing.
+	Gate *gate.Policy `json:"gate,omitempty"`
 }
 
 // RunnerConfig says how plugins are started.
@@ -138,6 +142,11 @@ func (r Registry) Validate() error {
 				return fmt.Errorf("registry: app %q environment %q needs hosts", name, envName)
 			}
 		}
+		if app.Gate != nil {
+			if err := app.Gate.Validate(); err != nil {
+				return fmt.Errorf("registry: app %q: %w", name, err)
+			}
+		}
 		if len(app.Personas) > 0 && !strings.HasPrefix(app.CanaryPath, "/") {
 			return fmt.Errorf("registry: app %q has personas, so it needs a canary_path", name)
 		}
@@ -200,6 +209,8 @@ type Record struct {
 	Findings int            `json:"findings"`
 	// FindingsFile holds every valid finding from every plugin.
 	FindingsFile string `json:"findings_file"`
+	// Gate is the release decision, when the app has a gate policy.
+	Gate *gate.Decision `json:"gate,omitempty"`
 }
 
 // Spec is what a Runner needs to start one plugin.
@@ -235,7 +246,15 @@ type Orchestrator struct {
 	Runner   Runner
 	// OutDir is where run directories are created.
 	OutDir string
+	// StateDir holds what the harness remembers between runs: the last
+	// accepted OpenAPI document per app and environment.
+	StateDir string
 }
+
+// OpenAPICopy is the name of the release's OpenAPI document inside a run
+// directory. The gate judges this copy, so a later re-evaluation sees
+// exactly what the run saw.
+const OpenAPICopy = "openapi.json"
 
 var safeName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
@@ -302,6 +321,16 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 	}
 	defer all.Close()
 
+	if rel.OpenAPIFile != "" {
+		doc, err := os.ReadFile(rel.OpenAPIFile)
+		if err != nil {
+			return rec, err
+		}
+		if err := os.WriteFile(filepath.Join(runDir, OpenAPICopy), doc, 0o644); err != nil {
+			return rec, err
+		}
+	}
+
 	j := jobParams{rel: rel, app: app, env: env, runDir: runDir, runID: rec.RunID}
 
 	// Sign-in check first. If a persona cannot sign in, the attack plugins
@@ -313,7 +342,7 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 		if res.Status != StatusComplete {
 			rec.Status = StatusError
 			rec.Problem = "sign-in check failed, so no plugin was run: " + res.Problem
-			return o.finish(rec, runDir)
+			return o.finish(rec, runDir, app)
 		}
 	}
 
@@ -332,11 +361,55 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 			rec.Status = StatusPartial
 		}
 	}
-	return o.finish(rec, runDir)
+	return o.finish(rec, runDir, app)
 }
 
-func (o *Orchestrator) finish(rec Record, runDir string) (Record, error) {
+// Gate evaluates an app's gate policy against a finished run in runDir, and
+// stores the run's OpenAPI document as the new baseline if its declared
+// access was accepted. It returns nil when the app has no gate policy.
+func (o *Orchestrator) Gate(rec Record, runDir string, app App) (*gate.Decision, error) {
+	if app.Gate == nil {
+		return nil, nil
+	}
+	if o.StateDir == "" {
+		return nil, errors.New("the gate needs a state directory")
+	}
+	store := gate.Store{Dir: o.StateDir}
+	in := gate.Input{RunStatus: rec.Status, RunProblem: rec.Problem}
+	var err error
+	if in.Findings, err = gate.ReadFindings(filepath.Join(runDir, "findings.jsonl")); err != nil {
+		return nil, err
+	}
+	doc, err := os.ReadFile(filepath.Join(runDir, OpenAPICopy))
+	switch {
+	case err == nil:
+		in.Document = doc
+	case !errors.Is(err, os.ErrNotExist):
+		return nil, err
+	}
+	if in.Baseline, err = store.Baseline(rec.Release.App, rec.Release.Env); err != nil {
+		return nil, err
+	}
+	d := gate.Evaluate(*app.Gate, in)
+	if d.Intent.Accepted {
+		if err := store.Accept(rec.Release.App, rec.Release.Env, in.Document); err != nil {
+			return nil, err
+		}
+	}
+	return &d, nil
+}
+
+func (o *Orchestrator) finish(rec Record, runDir string, app App) (Record, error) {
 	rec.Finished = time.Now().UTC()
+	d, err := o.Gate(rec, runDir, app)
+	if err != nil {
+		// A gate that cannot decide is an error, not a pass.
+		rec.Status = StatusError
+		if rec.Problem == "" {
+			rec.Problem = "the gate could not be evaluated: " + err.Error()
+		}
+	}
+	rec.Gate = d
 	data, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
 		return rec, err

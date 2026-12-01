@@ -237,7 +237,10 @@
           "401": {
             "$ref": "#/components/responses/Unauthorized"
           }
-        }
+        },
+        "x-seamline-allowed-personas": [
+          "*"
+        ]
       }
     },
     "/orders/{id}": {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/juliedavila/seamline/internal/broker"
 	"github.com/juliedavila/seamline/internal/demoapi"
+	"github.com/juliedavila/seamline/internal/gate"
 	"github.com/juliedavila/seamline/internal/oidc/oidctest"
 	"github.com/juliedavila/seamline/internal/orchestrator"
 	"github.com/juliedavila/seamline/internal/proxy"
@@ -327,5 +328,139 @@ func TestDockerArgumentsNeverCarryTheTicket(t *testing.T) {
 	}
 	if !strings.HasSuffix(args, " seamline-nuclei") {
 		t.Errorf("image must come last:\n%s", args)
+	}
+}
+
+// withGate gives the rig's app a gate policy and a state directory.
+func (r *rig) withGate(t *testing.T, p gate.Policy) {
+	t.Helper()
+	app := r.orch.Registry.Apps["orders-api"]
+	app.Gate = &p
+	r.orch.Registry.Apps["orders-api"] = app
+	r.orch.StateDir = filepath.Join(t.TempDir(), "state")
+}
+
+// widen rewrites the release's OpenAPI document so that customers are
+// declared as allowed on the admin operation.
+func (r *rig) widen(t *testing.T) {
+	t.Helper()
+	var doc map[string]any
+	if err := json.Unmarshal(demoapi.OpenAPI(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	op := doc["paths"].(map[string]any)["/admin/users"].(map[string]any)["get"].(map[string]any)
+	op["x-seamline-allowed-personas"] = []string{"admin", "customer_basic", "customer_other"}
+	raw, _ := json.Marshal(doc)
+	if err := os.WriteFile(r.rel.OpenAPIFile, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGateBlocksOnFindings(t *testing.T) {
+	r := newRig(t, "pw-admin-0001")
+	r.withGate(t, gate.Policy{Mode: gate.Enforce})
+	rec, err := r.orch.Run(context.Background(), r.rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Gate == nil || rec.Gate.Decision != gate.Fail || !rec.Gate.BlocksRelease || len(rec.Gate.Blocking) != 2 {
+		t.Fatalf("gate: %+v", rec.Gate)
+	}
+	// The scan itself was fine; the release is what failed.
+	if rec.Status != orchestrator.StatusComplete {
+		t.Fatalf("status %s", rec.Status)
+	}
+}
+
+// Claim: an app team cannot make a finding go away by editing the answer
+// key. Declaring that customers may call the admin operation silences the
+// plugin, and the gate catches the widened declaration instead.
+func TestGateCatchesAFindingSilencedByWideningIntent(t *testing.T) {
+	r := newRig(t, "pw-admin-0001")
+	// Severity 5 only, so the remaining high finding does not decide the
+	// outcome and the test isolates the intent check.
+	r.withGate(t, gate.Policy{Mode: gate.Enforce, BlockSeverity: 5})
+	ctx := context.Background()
+
+	first, err := r.orch.Run(ctx, r.rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Findings != 2 || first.Gate.Decision != gate.Pass || first.Gate.Intent.Baseline != "first" {
+		t.Fatalf("first run: findings %d gate %+v", first.Findings, first.Gate)
+	}
+
+	r.widen(t)
+	second, err := r.orch.Run(ctx, r.rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The plugin now believes the admin operation is open to customers.
+	if second.Findings != 1 {
+		t.Fatalf("expected the widened declaration to silence one finding, got %d", second.Findings)
+	}
+	g := second.Gate
+	if g.Decision != gate.Review || !g.BlocksRelease || len(g.Intent.Widened) != 1 ||
+		g.Intent.Widened[0].Operation != "GET /admin/users" || g.Intent.Baseline != "previous" {
+		t.Fatalf("second run gate: %+v", g)
+	}
+
+	// Asking again does not help: the baseline did not move.
+	third, _ := r.orch.Run(ctx, r.rel)
+	if third.Gate.Decision != gate.Review {
+		t.Fatalf("third run gate: %+v", third.Gate)
+	}
+
+	// Security approves that exact document; judging the same run again passes.
+	app := r.orch.Registry.Apps["orders-api"]
+	app.Gate.IntentApprovals = []gate.IntentApproval{{DocumentSHA256: g.Intent.DocumentSHA256, ApprovedBy: "security-lead", Reason: "support console"}}
+	again, err := r.orch.Gate(second, filepath.Join(r.out, second.RunID), app)
+	if err != nil || again.Decision != gate.Pass || again.Intent.ApprovedBy != "security-lead" {
+		t.Fatalf("after approval: %+v %v", again, err)
+	}
+	// And the approved document is now the baseline.
+	app.Gate.IntentApprovals = nil
+	fourth, _ := r.orch.Run(ctx, r.rel)
+	if fourth.Gate.Decision != gate.Pass || len(fourth.Gate.Intent.Widened) != 0 {
+		t.Fatalf("fourth run gate: %+v", fourth.Gate)
+	}
+}
+
+func TestFloorRuleCannotBeApprovedAway(t *testing.T) {
+	r := newRig(t, "pw-admin-0001")
+	r.withGate(t, gate.Policy{Mode: gate.Enforce, BlockSeverity: 5,
+		Floor: []gate.FloorRule{{PathPrefix: "/admin", Only: []string{"admin"}}}})
+	r.widen(t)
+	rec, err := r.orch.Run(context.Background(), r.rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Gate.Decision != gate.Fail || len(rec.Gate.Intent.Floor) != 2 {
+		t.Fatalf("gate: %+v", rec.Gate)
+	}
+	app := r.orch.Registry.Apps["orders-api"]
+	app.Gate.IntentApprovals = []gate.IntentApproval{{DocumentSHA256: rec.Gate.Intent.DocumentSHA256, ApprovedBy: "security-lead", Reason: "x"}}
+	again, _ := r.orch.Gate(rec, filepath.Join(r.out, rec.RunID), app)
+	if again.Decision != gate.Fail {
+		t.Fatalf("an approval overrode the floor: %+v", again)
+	}
+}
+
+func TestGateOnAScanThatFailed(t *testing.T) {
+	r := newRig(t, "the-wrong-password")
+	r.withGate(t, gate.Policy{Mode: gate.Enforce})
+	rec, err := r.orch.Run(context.Background(), r.rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Gate == nil || rec.Gate.Decision != gate.Error || !rec.Gate.BlocksRelease {
+		t.Fatalf("gate: %+v", rec.Gate)
+	}
+	// Warn mode reports the same and blocks nothing.
+	r = newRig(t, "the-wrong-password")
+	r.withGate(t, gate.Policy{Mode: gate.Warn})
+	rec, _ = r.orch.Run(context.Background(), r.rel)
+	if rec.Gate.Decision != gate.Error || rec.Gate.BlocksRelease {
+		t.Fatalf("warn gate: %+v", rec.Gate)
 	}
 }
