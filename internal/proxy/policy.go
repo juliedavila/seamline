@@ -15,6 +15,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // ReservedHeaderPrefix marks headers that belong to the harness. The proxy
@@ -120,7 +121,100 @@ type Config struct {
 	// attaches a brokered session only if its token names one of these
 	// issuers. This repeats the broker's own check on purpose.
 	AllowedIssuers []string `json:"allowed_issuers,omitempty"`
-	Jobs           []Policy `json:"jobs"`
+	// Tickets lets the proxy accept jobs from signed tickets, so jobs need
+	// not be listed here.
+	Tickets *TicketConfig `json:"tickets,omitempty"`
+	// Jobs are fixed jobs. Optional when tickets are configured.
+	Jobs []Policy `json:"jobs,omitempty"`
+}
+
+// TicketConfig says which signed job tickets the proxy accepts. A ticket is
+// signed by the orchestrator; this section is the proxy's own ceiling, and
+// no ticket can exceed it.
+type TicketConfig struct {
+	// PublicKeyFiles are the orchestrator's ticket verification keys. More
+	// than one allows key rotation.
+	PublicKeyFiles []string `json:"public_key_files,omitempty"`
+	// MaxTTLSeconds caps a ticket's lifetime. Default 3600.
+	MaxTTLSeconds int `json:"max_ttl_seconds,omitempty"`
+	// MaxRequests caps any ticket's request budget.
+	MaxRequests int64 `json:"max_requests"`
+	// PersonaHeader and PersonaPrefix say how a brokered session is attached
+	// for ticket jobs. Defaults: Authorization and "Bearer ".
+	PersonaHeader string `json:"persona_header,omitempty"`
+	PersonaPrefix string `json:"persona_prefix,omitempty"`
+	// Scopes lists, per app and environment, the most a ticket may ask for.
+	Scopes []TicketScope `json:"scopes"`
+}
+
+// TicketScope is the ceiling for one app in one environment.
+type TicketScope struct {
+	App string `json:"app"`
+	Env string `json:"env"`
+	// Hosts are the only host:port targets a ticket for this app and
+	// environment may name.
+	Hosts []string `json:"hosts"`
+	// Methods are the only methods a ticket may allow. Empty means GET,
+	// HEAD and OPTIONS.
+	Methods []string `json:"methods,omitempty"`
+	// DenyPaths are always denied, whatever the ticket says.
+	DenyPaths     []string `json:"deny_paths,omitempty"`
+	InterceptTLS  bool     `json:"intercept_tls,omitempty"`
+	AllowLoopback bool     `json:"allow_loopback,omitempty"`
+}
+
+// MaxTTL is the longest ticket lifetime the proxy accepts.
+func (t *TicketConfig) MaxTTL() time.Duration {
+	if t.MaxTTLSeconds <= 0 {
+		return time.Hour
+	}
+	return time.Duration(t.MaxTTLSeconds) * time.Second
+}
+
+func (t *TicketConfig) validate() error {
+	if t.MaxRequests <= 0 {
+		return errors.New("config: tickets: max_requests is required")
+	}
+	if t.MaxTTLSeconds < 0 || t.MaxTTLSeconds > 24*3600 {
+		return errors.New("config: tickets: max_ttl_seconds must be between 0 and 86400")
+	}
+	if len(t.Scopes) == 0 {
+		return errors.New("config: tickets: at least one scope is required")
+	}
+	if t.PersonaHeader != "" {
+		if h := http.CanonicalHeaderKey(t.PersonaHeader); forbiddenSessionHeader[h] ||
+			strings.HasPrefix(strings.ToLower(h), strings.ToLower(ReservedHeaderPrefix)) {
+			return fmt.Errorf("config: tickets: persona_header cannot be %q", t.PersonaHeader)
+		}
+	}
+	seen := map[string]bool{}
+	for _, sc := range t.Scopes {
+		if sc.App == "" || sc.Env == "" {
+			return errors.New("config: tickets: every scope needs app and env")
+		}
+		switch strings.ToLower(sc.Env) {
+		case "prod", "production", "live":
+			return fmt.Errorf("config: tickets: scope %s/%s is a production environment", sc.App, sc.Env)
+		}
+		if seen[sc.App+"/"+sc.Env] {
+			return fmt.Errorf("config: tickets: duplicate scope %s/%s", sc.App, sc.Env)
+		}
+		seen[sc.App+"/"+sc.Env] = true
+		if len(sc.Hosts) == 0 {
+			return fmt.Errorf("config: tickets: scope %s/%s needs hosts", sc.App, sc.Env)
+		}
+		for _, h := range sc.Hosts {
+			if _, _, err := net.SplitHostPort(h); err != nil {
+				return fmt.Errorf("config: tickets: scope %s/%s: host %q must be host:port", sc.App, sc.Env, h)
+			}
+		}
+		for _, d := range sc.DenyPaths {
+			if !strings.HasPrefix(d, "/") {
+				return fmt.Errorf("config: tickets: scope %s/%s: deny path %q must start with /", sc.App, sc.Env, d)
+			}
+		}
+	}
+	return nil
 }
 
 // LoadConfig reads and validates a configuration file.
@@ -140,8 +234,13 @@ func LoadConfig(file string) (Config, error) {
 
 // Validate reports the first problem in the configuration.
 func (c Config) Validate() error {
-	if len(c.Jobs) == 0 {
-		return errors.New("config: at least one job is required")
+	if len(c.Jobs) == 0 && c.Tickets == nil {
+		return errors.New("config: at least one job, or a tickets section, is required")
+	}
+	if c.Tickets != nil {
+		if err := c.Tickets.validate(); err != nil {
+			return err
+		}
 	}
 	if c.Broker != nil && (c.Broker.URL == "" || c.Broker.TokenEnv == "") {
 		return errors.New("config: broker needs url and token_env")

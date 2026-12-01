@@ -1,0 +1,10 @@
+{
+  "spec_version": "0.1",
+  "name": "canary",
+  "version": "0.1.0",
+  "kind": "crawler",
+  "needs": ["base_url", "personas"],
+  "runtime": { "max_duration_seconds": 60, "memory_mb": 64 },
+  "side_effects": "read_only",
+  "egress": ["scope_proxy"]
+}
