@@ -1,0 +1,113 @@
+# Deploy Seamline at your scale
+
+This page is for the security or platform engineer who will run Seamline. It describes four levels, from a laptop demo to an organization-wide service, and says for each one what you run, what you configure, how to check it, and what has and has not been proven.
+
+**Start at level 1 and move up one level at a time.** Each level reuses everything from the one before it. The six [design rules](../README.md#design-rules) hold at every level; none of them is relaxed to make a smaller deployment easier.
+
+## Choose a level
+
+| | 1. Demo | 2. One team | 3. Shared service | 4. Organization on AWS |
+| --- | --- | --- | --- | --- |
+| Apps scanned | The demo API | 1 to a few | Many | Many |
+| Who starts a scan | You, by hand | You or one pipeline, with the CLI | Each app's own pipeline, through the harness service | Each app's own pipeline, through the harness service |
+| Command | `deploy/local/check.sh` | `seamline run` | `seamline serve` and the GitHub Action | `seamline serve` on ECS |
+| Where plugins run | Docker on your machine | Docker on one host | Docker on one host | One Fargate task per plugin |
+| Where results go | A local directory | A local directory | S3, a signed webhook or SQS | S3, a signed webhook or SQS |
+| Who holds the signing key | You | The host | The harness service only | The harness service only |
+| Proven in this repository | Yes, in CI on every change | The command is; your app's wiring is yours to check | Yes, in CI, with real GitHub workload tokens | Validated only. Not yet run on AWS |
+
+## What every level needs
+
+These come from the design rules and do not change with scale.
+
+- **A pre-production instance of the app.** Seamline refuses environments named `prod`, `production`, `live` or `prd`, and the network must give it no route to production.
+- **Test identities in a non-production realm** that no production app trusts, if the app has sign-in. The broker and the proxy each hold an allowlist of non-production issuers.
+- **The app's OpenAPI document as JSON**, from the repository at the released commit. Authorization checks read who may call what from it; see [declaring authorization intent](design.md#declaring-authorization-intent).
+- **A harness owner.** The registry, the proxy and broker configuration, and the signing key belong to the team that runs Seamline, not to the teams being scanned.
+
+## Level 1: run the demo
+
+**Use this to** see every part work and to learn what a passing check looks like.
+
+Follow [Get started](../README.md#get-started) in the README. Nothing is configured: the stack scans its own vulnerable demo API.
+
+**You are done when** `deploy/local/check.sh` ends without a `FAIL` line.
+
+## Level 2: scan one team's app from one host
+
+**Use this when** one team wants release scans for one app or a few, and the same people run the harness and own the apps.
+
+**What you run.** The level 1 stack on one host: the scope proxy, the identity broker and OPA under Docker Compose, with your own identity provider's non-production realm in place of the demo Keycloak. You, or one pipeline job on that host, run `seamline run` once per release.
+
+**What you configure.** Each step names the file in `deploy/local/` to copy and change.
+
+1. **Describe the app in the registry** (`registry.json`): its environment's `base_url` and `hosts`, its `personas`, a `canary_path` that answers 2xx only to a signed-in caller, allowed `methods`, `deny_paths` (always include logout and account-closing paths), and a profile listing the plugins and their budgets. Reference: [the registry](pipelines.md#the-registry).
+2. **Give the proxy a matching scope** (`proxy.json`, under `tickets.scopes`): the same app, environment and hosts. The scope is a ceiling, so a ticket asking for more is refused. Set `allowed_issuers` to your non-production issuer. Reference: [job tickets](proxy.md#job-tickets).
+3. **Tell the broker how to sign in** (`broker.json`): the issuer, the app's client ID and redirect URI, and each persona's username and the name of the environment variable holding its password. Reference: [identity broker](broker.md).
+4. **Allow the personas in policy** (`opa/data.json`): the app, its issuer, its environments and its personas.
+5. **Give the proxy a route to the app.** Every network in the local Compose file is internal, so the proxy cannot reach anything outside it. Attach the proxy, and only the proxy, to a network that reaches your pre-production app and nothing in production.
+6. **Create the signing key**: `seamline keygen -out <dir>`. Mount `ticket.pub` into the proxy. Keep `ticket.key` readable only by the account that runs `seamline run`.
+7. **Set a gate policy** for the app, starting with `"mode": "warn"`. Reference: [release gate](gate.md).
+
+**Check it.**
+
+1. Run the negative test against a real production URL: `seamline-broker -config <file> -negative-test`. It must report every session refused.
+2. Scan one release: `seamline run -registry <file> -key <ticket.key> -app <name> -version <v> -commit <sha> -env <env> -openapi <file>`.
+3. In the printed run record, confirm `canary.status` is `complete`. That is the proof every persona signed in. Then read `gate.decision`.
+
+**Limits at this level.** Results stay in a directory on the host. Whoever can run the command can scan any app in the registry. Steps 1 to 5 against an app other than the demo are not exercised by this repository's CI, so treat your first scan as the test of your wiring.
+
+**Move to level 3 when** a second team wants scans, or when the people starting scans should no longer be able to read the signing key.
+
+## Level 3: run a shared harness service for many pipelines
+
+**Use this when** several teams' pipelines should request their own scans, and none of them should hold the signing key, choose targets or change gate policy.
+
+**What you run.** Everything from level 2, plus `seamline serve` on the harness host. Pipelines call it; plugins still run under Docker on that host.
+
+**What you add.**
+
+1. **Bind each app to its one pipeline** in the registry: the CI issuer, an audience, and the claims the workload token must carry. For GitHub Actions that is the repository's numeric ID and a ref or environment. An app with no binding cannot be scanned through the service. Reference: [pipelines](pipelines.md#pipelines).
+2. **Start the service with TLS**: `seamline serve -registry <file> -key <ticket.key> -listen <addr> -tls-cert <file> -tls-key <file>`, or put it behind a load balancer that terminates TLS. CI runners must be able to reach it.
+3. **Add the scan step to each pipeline**, pinned to a commit of this repository, and make the job a required check. Example: `examples/github-actions/release-scan.yml`.
+4. **Send results to a central store** by listing sinks in the registry. Reference: [sinks](sinks.md). A run that cannot be recorded becomes an error, so check the sink before relying on the gate.
+5. **Move each app's gate from `warn` to `enforce`** once its team has seen a few runs and dealt with the first findings. In `enforce`, a confirmed flaw at or above `block_severity` fails the pipeline job.
+
+**Check it.** From a pipeline that is not bound to the app, request a scan and confirm the service answers 403. From the bound pipeline, name a commit other than the one the job is running at and confirm 403. The pipeline checks in `.github/actions/scan/test/pipeline-checks.sh` show the exact requests.
+
+**Size it.** These are the numbers that bound throughput on one host.
+
+| Limit | Value | Set by |
+| --- | --- | --- |
+| Scans in progress at once | 4 by default | `seamline serve -max-concurrent` |
+| Scans in progress per app and environment | 1 | Fixed |
+| Longest a scan can take | 1.5 minutes for the sign-in check, then each plugin's `max_minutes` plus 30 seconds, added up | The profile. Plugins run one after another |
+| Requests a plugin may send | The profile's `max_requests`, capped by the proxy's `tickets.max_requests` | Registry and proxy |
+
+With the demo profile (three plugins at 5 minutes each) a scan takes at most 18 minutes, so one host at the default setting finishes at least 13 scans an hour in the worst case. A request beyond the concurrent limit is answered 429, and a second request for an app and environment already being scanned is answered 409. In both cases the pipeline step fails; requests are not queued.
+
+**Limits at this level.** One proxy and one service process. Budgets, runs in progress and used workload tokens are held in memory, so restarting either process during a scan fails that scan, and running two proxies makes budgets approximate. The proxy authenticates to the broker with a shared token. Test passwords and the signing key are read from the environment and a file.
+
+**Move to level 4 when** one host's Docker capacity is the constraint, or when each plugin must run in its own task with no credentials and no shared host.
+
+## Level 4: run across an organization on AWS
+
+**Use this when** scan volume or isolation requirements exceed one host.
+
+> **Not yet run on AWS.** The Terraform is validated in CI, the images build, and the three-container task layout is exercised under Docker. Nobody has applied it to an account. Work through the [first deployment checks](../deploy/aws/README.md#first-deployment-checks) before trusting a result from it.
+
+**What changes.** The harness service and the proxy run as Fargate services in a VPC with no internet gateway and no NAT gateway. Each plugin runs as its own Fargate task with no IAM role, and gets its job file and returns its output through presigned S3 URLs. Run records go to EFS and to your sinks. The pipeline side is the same as level 3.
+
+**What you do.** Follow [deploy/aws/README.md](../deploy/aws/README.md). You supply the routing to pre-production targets, TLS in front of the harness service, the identity broker and provider, the images, and the signing key in Secrets Manager.
+
+**Limits at this level.** Still one proxy task and one harness task, with the same in-memory state as level 3, so `-max-concurrent` on that one task remains the ceiling on scans in progress. Fargate removes the host's capacity limit for plugins; it does not make the harness highly available. Running several proxy or harness tasks is not supported yet.
+
+## Adapting to a private environment
+
+Do not fork this repository to hold your organization's hostnames, account IDs or identity provider details. Keep them in a private overlay. [adapt/AGENTS.md](../adapt/AGENTS.md) gives a coding agent the procedure and the rules, and ends with a gap report and a change plan for a person to approve.
+
+## In short
+
+Level 1 proves the harness works. Level 2 proves it works against your app and your identity provider. Level 3 takes the signing key and the choice of target away from the pipelines being scanned. Level 4 moves plugin execution off a single host and is the only level not yet proven end to end.
+
+Last verified against the repository on 2026-12-02. Levels 1 and 3 are covered by CI; levels 2 and 4 carry the caveats stated above.

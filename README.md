@@ -34,25 +34,54 @@ These hold in every deployment.
 
 The reasoning is in [docs/design.md](docs/design.md) and [docs/threat-model.md](docs/threat-model.md).
 
-## Quick start
+## Get started
 
-Requires Go 1.24 or later. There are no third-party Go dependencies.
+This takes about 10 minutes the first time, most of it building images and waiting for containers to start. (The same checks take about 6 minutes in CI.) You will run the whole harness on your machine against a deliberately vulnerable demo API and watch it block a release.
 
-```sh
-go test ./...
-```
+**You need** Git, Go 1.24 or later, Docker with Compose, `jq`, Python 3 and `openssl`. Docker pulls base images during the build. After that, all scan traffic stays on your machine: the stack's networks are internal, and the AI agent stage talks to a scripted stand-in, not a model provider.
 
-Run every end-to-end check against the local stack (requires Docker, Go, `jq`, Python 3 and `openssl`):
+1. **Get the code and run the unit tests.** This needs only Go.
 
-```sh
-deploy/local/check.sh
-```
+   ```sh
+   git clone https://github.com/juliedavila/seamline.git
+   cd seamline
+   go test ./...
+   ```
 
-This is the script CI runs. It starts the stack, runs each stage, prints one line per check and stops the stack. The stack includes Keycloak, so the first stage waits up to a few minutes while it starts. Lines marked `guard` protect a security property; a failing one is a security regression. To run some stages only, name them: `deploy/local/check.sh up smoke`.
+   Every line should start with `ok`.
 
-The checks run three plugins and an agent against a deliberately vulnerable demo API. Between them the plugins find all four flaws seeded in it ([demo/FLAWS.md](demo/FLAWS.md)), none of them holds a credential, and the gate blocks the release.
+2. **Run every end-to-end check.**
 
-To run the steps by hand and see what each prints, read [docs/local-stack.md](docs/local-stack.md).
+   ```sh
+   deploy/local/check.sh
+   ```
+
+   The script creates a signing key, builds and starts the stack, runs each stage, and stops the stack. The early stages wait while the identity provider starts. Each check prints one line, like these:
+
+   ```
+   == negative
+   guard  ok    a production stand-in refuses test sessions
+   == run
+   guard  ok    the sign-in check ran and passed before any attack plugin
+   check  ok    all three plugins completed and found all four seeded flaws
+   guard  ok    the gate fails the release on the confirmed high-severity flaws
+   guard  ok    a blocked release exits 3
+   ```
+
+   You are done when it ends with no `FAIL` line. A `guard` line protects a security property; a `check` line confirms the stack works.
+
+3. **Read what it found.** The run record printed during the `run` stage lists four findings and a gate decision of `fail`. The four flaws are the ones seeded in the demo API, listed in [demo/FLAWS.md](demo/FLAWS.md). No plugin held a credential while finding them.
+
+**If a stage fails,** run it again on its own to see its output: `deploy/local/check.sh up smoke`. The stages are `up`, `negative`, `smoke`, `plugins`, `run`, `agent` and `down`. To run each step by hand and see what it prints, read [docs/local-stack.md](docs/local-stack.md).
+
+### Where to go next
+
+| You want to | Read |
+| --- | --- |
+| Scan your own app, or run Seamline for several teams | [Deploy Seamline at your scale](docs/deploying.md) |
+| Understand why it is built this way | [docs/design.md](docs/design.md), [docs/threat-model.md](docs/threat-model.md) |
+| Adapt it to a private environment with a coding agent | [adapt/AGENTS.md](adapt/AGENTS.md) |
+| Write a plugin | [The plugin contract](docs/design.md#plugin-contract) |
 
 ## What is in the repository
 
