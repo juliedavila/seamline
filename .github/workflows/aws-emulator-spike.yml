@@ -1,0 +1,70 @@
+name: aws-emulator-spike
+
+# A spike, not a gate: does AWS's own local emulator accept the calls
+# Seamline makes? It installs the emulator on the runner, points the AWS CLI
+# at it, and prints which calls work. Nothing here touches a real account.
+# Run it by hand, or by changing one of the files it uses.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/aws-emulator-spike.yml
+      - deploy/aws/test/emulator-probe.sh
+      - internal/sigv4/**
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Keep any real credentials out of this job.
+      AWS_EC2_METADATA_DISABLED: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install the emulator, after checking its signature
+        run: |
+          base=https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/latest
+          curl -fsSLo aws-emulator_amd64.deb "$base/aws-emulator_amd64.deb"
+          curl -fsSLo aws-emulator_amd64.deb.sig "$base/aws-emulator_amd64.deb.sig"
+          curl -fsSLo aws-publishing.asc https://downloads.aws.com/keys/gpg/current.asc
+          gpg --import aws-publishing.asc
+          gpg --fingerprint ssm-publishing@amazon.com | tr -d ' ' | grep -q 98BCF336A3BE53B734E967C52E5BF49BD940F624
+          gpg --verify aws-emulator_amd64.deb.sig aws-emulator_amd64.deb
+          sha256sum aws-emulator_amd64.deb
+          sudo apt-get install -y ./aws-emulator_amd64.deb
+          aws-emulator -v
+          aws --version
+      - name: Start it and point the AWS CLI at it
+        run: |
+          nohup aws-emulator > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          dir="$HOME/.aws/emulator/9297"
+          for _ in $(seq 1 60); do
+            [ -f "$dir/ca.pem" ] && curl -fsS --cacert "$dir/ca.pem" https://127.0.0.1:9297/__admin/health && break
+            sleep 1
+          done
+          {
+            echo "AWS_ENDPOINT_URL=https://127.0.0.1:9297"
+            echo "AWS_SHARED_CREDENTIALS_FILE=$dir/emulator_credentials"
+            echo "AWS_CONFIG_FILE=$dir/config"
+            echo "AWS_CA_BUNDLE=$dir/ca.pem"
+            echo "AWS_DISABLE_HOST_PREFIX_INJECTION=true"
+            echo "AWS_REGION=us-east-1"
+            echo "AWS_DEFAULT_REGION=us-east-1"
+            echo "SEAMLINE_S3_ENDPOINT=https://127.0.0.1:9297"
+          } >> "$GITHUB_ENV"
+      - name: The CLI is talking to the emulator, not to AWS
+        run: test "$(aws sts get-caller-identity --query Account --output text)" = 000000000000
+      - name: Probe every AWS call Seamline makes
+        run: deploy/aws/test/emulator-probe.sh
+      - name: Does the emulator accept the presigned URLs Seamline signs?
+        if: always()
+        run: go test -count=1 -v -run PresignedURLsAgainstAnEmulator ./internal/sigv4
+      - name: Emulator log
+        if: always()
+        run: tail -n 80 "$RUNNER_TEMP/emulator.log" || true
