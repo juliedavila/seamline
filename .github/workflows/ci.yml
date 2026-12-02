@@ -46,10 +46,9 @@ jobs:
         run: terraform -chdir=deploy/aws fmt -check -diff
       - name: Terraform validate
         run: |
-          terraform -chdir=deploy/aws init -backend=false -input=false
+          # The provider is locked by version and hash; init must not change it.
+          terraform -chdir=deploy/aws init -backend=false -input=false -lockfile=readonly
           terraform -chdir=deploy/aws validate
-          terraform -chdir=deploy/aws providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_amd64 -platform=darwin_arm64 > /dev/null
-          echo "LOCKFILE-BEGIN"; cat deploy/aws/.terraform.lock.hcl; echo "LOCKFILE-END"
       - name: Build the images the AWS target adds
         run: |
           docker build -q -f deploy/aws/Dockerfile.harness -t seamline-harness:ci .
