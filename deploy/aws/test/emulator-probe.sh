@@ -87,6 +87,30 @@ for wait in 10 20 30; do
 done
 echo "--- containers on this machine while the task exists:"
 docker ps -a --format '{{.Image}} {{.Status}}' 2> /dev/null | head -5 || true
+# The same task in a subnet that can reach the internet. If the emulator
+# really runs containers, this one pulls its image, prints and exits 0.
+probe "ec2 create-internet-gateway" aws ec2 create-internet-gateway --query InternetGateway.InternetGatewayId --output text
+igw="$LAST"
+probe "ec2 attach-internet-gateway" aws ec2 attach-internet-gateway --internet-gateway-id "$igw" --vpc-id "$vpc"
+probe "ec2 create-subnet (public)" aws ec2 create-subnet --vpc-id "$vpc" --cidr-block 10.42.2.0/24 --query Subnet.SubnetId --output text
+public="$LAST"
+probe "ec2 create-route-table" aws ec2 create-route-table --vpc-id "$vpc" --query RouteTable.RouteTableId --output text
+table="$LAST"
+probe "ec2 create-route (to the internet)" aws ec2 create-route --route-table-id "$table" --destination-cidr-block 0.0.0.0/0 --gateway-id "$igw"
+probe "ec2 associate-route-table" aws ec2 associate-route-table --route-table-id "$table" --subnet-id "$public"
+probe "ec2 describe-security-groups" aws ec2 describe-security-groups --group-ids "$group" --query 'SecurityGroups[0].IpPermissionsEgress' --output json
+probe "ecs run-task (subnet with an internet route)" aws ecs run-task --cluster seamline-probe --launch-type FARGATE \
+  --task-definition seamline-probe --count 1 \
+  --network-configuration "awsvpcConfiguration={subnets=[$public],securityGroups=[$group],assignPublicIp=ENABLED}" \
+  --query 'tasks[0].taskArn' --output text
+online="$LAST"
+for wait in 15 30 45 60; do
+  sleep 15
+  echo "--- task with an internet route, after $wait seconds:"
+  aws ecs describe-tasks --cluster seamline-probe --tasks "$online" --output json 2>&1 |
+    jq -c '.tasks[0] | {lastStatus, stopCode, stoppedReason: (.stoppedReason // "" | .[0:200]), containers: [.containers[]? | {name, lastStatus, exitCode}]}' 2> /dev/null || true
+done
+
 probe "ecs stop-task" aws ecs stop-task --cluster seamline-probe --task "$task" --reason "Seamline time limit"
 
 echo
