@@ -1,0 +1,23 @@
+# Overlay for running the agent plugin against a real model API instead of
+# the scripted stand-in.
+#
+# It gives the scope proxy, and only the proxy, a route to the internet, so
+# it can reach the model API. Plugins stay on the sandbox network with no
+# route out. The proxy's own rules still decide what leaves: its targets,
+# and the model service's one host and listed paths.
+#
+#   export SEAMLINE_MODEL_KEY=...   # never commit it
+#   jq '.services.model = {host: "api.anthropic.com:443", header: "x-api-key",
+#        value_env: "SEAMLINE_MODEL_KEY", path_prefixes: ["/v1/messages"]}' \
+#     deploy/local/proxy.json > deploy/local/proxy.real-model.json
+#   docker compose -f deploy/local/compose.yaml -f deploy/local/compose.real-model.yaml up --build -d
+services:
+  proxy:
+    environment:
+      SEAMLINE_MODEL_KEY: ${SEAMLINE_MODEL_KEY:?set SEAMLINE_MODEL_KEY to the model API key}
+    volumes:
+      - ./proxy.real-model.json:/etc/seamline/proxy.json:ro
+    networks: [egress]
+
+networks:
+  egress: {}

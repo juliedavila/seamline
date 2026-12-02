@@ -3,6 +3,7 @@ package agent_test
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"io/fs"
@@ -302,5 +303,65 @@ func TestServerErrorIsConfirmedByReplayWhenWritesAreAllowed(t *testing.T) {
 	}
 	if got := seam(r.findings()[0])["correlation_key"]; got != "CWE-755|POST /orders|" {
 		t.Fatalf("correlation key %v", got)
+	}
+}
+
+// The shape a real model API has: HTTPS. The plugin opens a tunnel, the
+// proxy intercepts it to check the path and attach the key, and verifies
+// the model API's own certificate. The plugin is given no CA file; it asks
+// the proxy.
+func TestModelOverHTTPS(t *testing.T) {
+	app := httptest.NewServer(demoapi.New().Handler())
+	defer app.Close()
+	appURL, _ := url.Parse(app.URL)
+	model := &modeltest.Server{Steps: modeltest.DemoScript()}
+	modelSrv := httptest.NewTLSServer(model)
+	defer modelSrv.Close()
+	modelURL, _ := url.Parse(modelSrv.URL)
+	roots := x509.NewCertPool()
+	roots.AddCert(modelSrv.Certificate())
+
+	secrets := map[string]string{"S_ALICE": "demo-alice", "MODEL_KEY": modelKey}
+	sum := sha256.Sum256([]byte("job-token"))
+	p, err := proxy.NewWithOptions(proxy.Config{
+		Services: map[string]proxy.Service{"model": {Host: modelURL.Host, Header: "x-api-key", ValueEnv: "MODEL_KEY",
+			PathPrefixes: []string{"/v1/messages"}, AllowLoopback: true}},
+		Jobs: []proxy.Policy{{JobID: "agent-job", TokenSHA256: hex.EncodeToString(sum[:]), AllowedHosts: []string{appURL.Host},
+			AllowLoopback: true, MaxRequests: 200, Services: []string{"model"}, ServiceRequests: 50,
+			Personas: map[string]proxy.Persona{"customer_basic": {Header: "Authorization", Prefix: "Bearer ", ValueEnv: "S_ALICE"}}}},
+	}, nil, proxy.Options{UpstreamRoots: roots, LookupEnv: func(k string) (string, bool) { v, ok := secrets[k]; return v, ok }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	px := httptest.NewServer(p)
+	defer px.Close()
+	pxURL, _ := url.Parse(px.URL)
+	pxURL.User = url.UserPassword("agent-job", "job-token")
+
+	work := t.TempDir()
+	doc := filepath.Join(work, "openapi.json")
+	_ = os.WriteFile(doc, demoapi.OpenAPI(), 0o644)
+	raw, _ := json.Marshal(map[string]any{
+		"spec_version": "0.1", "job_id": "agent-job",
+		"release":  map[string]any{"app": "orders-api", "version": "1.0.0", "commit": "abcdef1", "env": "qa"},
+		"target":   map[string]any{"base_url": app.URL, "openapi": doc},
+		"personas": []string{"customer_basic"}, "profile": "release-deep",
+		"budget": map[string]any{"max_requests": 200, "max_minutes": 1},
+	})
+	jobFile := filepath.Join(work, "job.json")
+	_ = os.WriteFile(jobFile, raw, 0o644)
+	k, err := pluginkit.New(agent.Info, pluginkit.Config{JobFile: jobFile, WorkDir: work, ProxyURL: pxURL.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &rig{t: t, kit: k, model: model, url: modelSrv.URL, proxy: p, work: work}
+	sum2, err := r.run(agent.APIAnthropic, agent.Limits{})
+	if err != nil || sum2.Stopped != agent.StopDone || sum2.Findings != 2 {
+		t.Fatalf("summary %+v err %v", sum2, err)
+	}
+	for _, h := range model.Headers {
+		if h.Get("x-api-key") != modelKey {
+			t.Fatalf("model saw key %q", h.Get("x-api-key"))
+		}
 	}
 }

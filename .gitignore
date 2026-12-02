@@ -17,3 +17,6 @@ CHANGE-PLAN.md
 /deploy/local/keys/
 /seamline-runs/
 *.key
+
+# generated configuration for a real-model run
+/deploy/local/*.real-model.json
