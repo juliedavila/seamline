@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/juliedavila/seamline/internal/gate"
+	"github.com/juliedavila/seamline/internal/sink"
 	"github.com/juliedavila/seamline/internal/spec"
 	"github.com/juliedavila/seamline/internal/ticket"
 )
@@ -119,6 +120,8 @@ type Registry struct {
 	Canary   Plugin            `json:"canary"`
 	Plugins  map[string]Plugin `json:"plugins"`
 	Apps     map[string]App    `json:"apps"`
+	// Sinks are where finished runs are sent: a bucket, a webhook, a queue.
+	Sinks []sink.Config `json:"sinks,omitempty"`
 }
 
 // LoadRegistry reads and validates a registry file.
@@ -161,6 +164,11 @@ func (r Registry) Validate() error {
 	}
 	if len(r.Apps) == 0 {
 		return errors.New("registry: at least one app is required")
+	}
+	for _, s := range r.Sinks {
+		if err := s.Validate(); err != nil {
+			return fmt.Errorf("registry: %w", err)
+		}
 	}
 	for name, p := range r.Plugins {
 		if len(p.Services) > 0 && p.ServiceRequests <= 0 {
@@ -340,6 +348,8 @@ type Record struct {
 	FindingsFile string `json:"findings_file"`
 	// Gate is the release decision, when the app has a gate policy.
 	Gate *gate.Decision `json:"gate,omitempty"`
+	// Deliveries says, per sink, whether the run was recorded there.
+	Deliveries []sink.Delivery `json:"deliveries,omitempty"`
 }
 
 // Spec is what a Runner needs to start one plugin.
@@ -378,6 +388,8 @@ type Orchestrator struct {
 	// StateDir holds what the harness remembers between runs: the last
 	// accepted OpenAPI document per app and environment.
 	StateDir string
+	// SinkOptions replaces the outside world for sinks, in tests.
+	SinkOptions sink.Options
 }
 
 // OpenAPICopy is the name of the release's OpenAPI document inside a run
@@ -544,11 +556,108 @@ func (o *Orchestrator) finish(rec Record, runDir string, app App) (Record, error
 		}
 	}
 	rec.Gate = d
-	data, err := json.MarshalIndent(rec, "", "  ")
-	if err != nil {
+	if err := writeRecord(rec, runDir); err != nil {
 		return rec, err
 	}
-	return rec, os.WriteFile(filepath.Join(runDir, "run.json"), append(data, '\n'), 0o644)
+	if len(o.Registry.Sinks) == 0 {
+		return rec, nil
+	}
+	rec.Deliveries = o.Publish(context.WithoutCancel(context.Background()), rec, runDir, EventRunFinished)
+	if why, failed := sink.Failed(rec.Deliveries); failed {
+		// A result that was not recorded where it must be is not a result
+		// anyone can rely on. The run is an error, whatever it found.
+		rec.Status = StatusError
+		rec.Problem = "the run could not be recorded: " + why
+		if rec.Gate != nil {
+			rec.Gate.Decision = gate.Error
+			rec.Gate.Reasons = append(rec.Gate.Reasons, rec.Problem)
+			rec.Gate.BlocksRelease = rec.Gate.Mode == gate.Enforce
+		}
+	}
+	return rec, writeRecord(rec, runDir)
+}
+
+func writeRecord(rec Record, runDir string) error {
+	data, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(runDir, "run.json"), append(data, '\n'), 0o644)
+}
+
+// Event types sent to webhook and queue sinks.
+const (
+	EventRunFinished = "seamline.run.finished"
+	// EventGateDecided is sent when a finished run is judged again, for
+	// example after security approved widened access.
+	EventGateDecided = "seamline.gate.decided"
+)
+
+// Event is what webhook and queue sinks receive. It is a summary with
+// pointers, small enough for any queue; the findings themselves are in the
+// stored files.
+type Event struct {
+	Type     string    `json:"type"`
+	Version  string    `json:"spec_version"`
+	RunID    string    `json:"run_id"`
+	Release  Release   `json:"release"`
+	Status   string    `json:"status"`
+	Problem  string    `json:"problem,omitempty"`
+	Finished time.Time `json:"finished"`
+	Findings int       `json:"findings"`
+	Gate     *struct {
+		Decision      string      `json:"decision"`
+		Mode          string      `json:"mode"`
+		BlocksRelease bool        `json:"blocks_release"`
+		Reasons       []string    `json:"reasons"`
+		Blocking      []gate.Flaw `json:"blocking"`
+		Warnings      int         `json:"warnings"`
+		Suppressed    int         `json:"suppressed"`
+		Widened       int         `json:"widened_access"`
+	} `json:"gate,omitempty"`
+	// Stored lists where the run's files were stored, such as an S3 prefix
+	// holding run.json and findings.jsonl.
+	Stored []string `json:"stored"`
+}
+
+// Publish sends a run to the registry's sinks and reports each outcome.
+func (o *Orchestrator) Publish(ctx context.Context, rec Record, runDir, eventType string) []sink.Delivery {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	run := sink.Run{RunID: rec.RunID, App: rec.Release.App, Env: rec.Release.Env, Finished: rec.Finished,
+		Files: map[string]string{
+			"run.json": filepath.Join(runDir, "run.json"), "findings.jsonl": filepath.Join(runDir, "findings.jsonl"),
+			"gate.json": filepath.Join(runDir, "gate.json"), OpenAPICopy: filepath.Join(runDir, OpenAPICopy),
+		},
+		Evidence: map[string]string{},
+		Event: func(stored []string) ([]byte, error) {
+			if stored == nil {
+				stored = []string{}
+			}
+			ev := Event{Type: eventType, Version: "0.1", RunID: rec.RunID, Release: rec.Release, Status: rec.Status,
+				Problem: rec.Problem, Finished: rec.Finished, Findings: rec.Findings, Stored: stored}
+			if g := rec.Gate; g != nil {
+				blocking := g.Blocking
+				if len(blocking) > 50 {
+					blocking = blocking[:50] // the full list is in the stored record
+				}
+				ev.Gate = &struct {
+					Decision      string      `json:"decision"`
+					Mode          string      `json:"mode"`
+					BlocksRelease bool        `json:"blocks_release"`
+					Reasons       []string    `json:"reasons"`
+					Blocking      []gate.Flaw `json:"blocking"`
+					Warnings      int         `json:"warnings"`
+					Suppressed    int         `json:"suppressed"`
+					Widened       int         `json:"widened_access"`
+				}{g.Decision, g.Mode, g.BlocksRelease, g.Reasons, blocking, len(g.Warnings), len(g.Suppressed), len(g.Intent.Widened)}
+			}
+			return json.Marshal(ev)
+		}}
+	for _, p := range rec.Plugins {
+		run.Evidence[p.Plugin] = filepath.Join(p.Dir, "work", "out", "evidence")
+	}
+	return sink.Deliver(ctx, o.Registry.Sinks, run, o.SinkOptions)
 }
 
 type jobParams struct {

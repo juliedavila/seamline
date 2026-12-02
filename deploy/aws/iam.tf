@@ -83,6 +83,26 @@ data "aws_iam_policy_document" "harness" {
     resources = ["${aws_s3_bucket.transit.arn}/*"]
   }
 
+  dynamic "statement" {
+    for_each = var.findings_bucket_arn == "" ? [] : [var.findings_bucket_arn]
+
+    content {
+      sid       = "FindingsBucket"
+      actions   = ["s3:PutObject"]
+      resources = ["${statement.value}/*"]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = var.findings_queue_arn == "" ? [] : [var.findings_queue_arn]
+
+    content {
+      sid       = "FindingsQueue"
+      actions   = ["sqs:SendMessage"]
+      resources = [statement.value]
+    }
+  }
+
   statement {
     sid       = "HarnessFileSystem"
     actions   = ["elasticfilesystem:ClientMount", "elasticfilesystem:ClientWrite"]

@@ -113,6 +113,24 @@ variable "non_production_issuers" {
   default     = []
 }
 
+variable "sinks" {
+  description = "Where finished runs are sent: the sinks section of the harness registry (s3, webhook, sqs)."
+  type        = any
+  default     = []
+}
+
+variable "findings_bucket_arn" {
+  description = "ARN of the S3 bucket an s3 sink writes to, so the harness is allowed to. Empty if there is no s3 sink."
+  type        = string
+  default     = ""
+}
+
+variable "findings_queue_arn" {
+  description = "ARN of the SQS queue an sqs sink sends to, so the harness is allowed to. Empty if there is no sqs sink."
+  type        = string
+  default     = ""
+}
+
 variable "transit_retention_days" {
   description = "Days before job files and plugin output are deleted from the transit bucket."
   type        = number
