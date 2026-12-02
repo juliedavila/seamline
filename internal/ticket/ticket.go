@@ -35,8 +35,13 @@ type Claims struct {
 	MaxRequests int64 `json:"max_requests"`
 	// Personas lists the persona handles the job may use.
 	Personas []string `json:"personas,omitempty"`
-	IssuedAt int64    `json:"iat"`
-	Expires  int64    `json:"exp"`
+	// Services lists the harness services the job may call through the
+	// proxy, such as "model" for a plugin that drives an AI model.
+	// ServiceRequests is the budget for those calls.
+	Services        []string `json:"services,omitempty"`
+	ServiceRequests int64    `json:"service_requests,omitempty"`
+	IssuedAt        int64    `json:"iat"`
+	Expires         int64    `json:"exp"`
 }
 
 // prefix marks a string as a ticket and names the format version.

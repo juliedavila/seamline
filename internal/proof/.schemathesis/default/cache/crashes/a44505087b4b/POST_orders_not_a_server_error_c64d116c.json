@@ -1,0 +1,95 @@
+{
+  "operation": "POST /orders",
+  "method": "POST",
+  "path_template": "/orders",
+  "fingerprint": "c64d116c",
+  "case_id": "OlH4sM",
+  "code_sample": "curl -X POST -H 'Authorization: [Filtered]' -H 'X-Seamline-Persona: customer_basic' -H 'Content-Type: application/json' -d '{\"item\": \"0\", \"quantity\": 0, \"total_cents\": 0}' http://127.0.0.1:46455/orders",
+  "sequence": [
+    {
+      "method": "POST",
+      "url": "http://127.0.0.1:46455/orders",
+      "url_template": "http://127.0.0.1:46455/orders",
+      "headers": {
+        "User-Agent": "schemathesis/4.34.4",
+        "Accept-Encoding": "gzip, deflate",
+        "Accept": "*/*",
+        "Connection": "keep-alive",
+        "Authorization": "[Filtered]",
+        "X-Seamline-Persona": "customer_basic",
+        "X-Schemathesis-TestCaseId": "OlH4sM",
+        "Content-Type": "application/json",
+        "Content-Length": "46"
+      },
+      "response": {
+        "status_code": 500,
+        "headers": {
+          "content-length": "27",
+          "content-type": "application/json",
+          "date": "Wed, 02 Dec 2026 02:45:35 GMT"
+        },
+        "body": "{\"error\":\"internal error\"}\n"
+      },
+      "link": null,
+      "checks": [
+        {
+          "name": "not_a_server_error",
+          "status": "failure",
+          "message": "Server error"
+        }
+      ],
+      "meta": {
+        "generation": {
+          "time": 0.008762877999970442,
+          "mode": "positive"
+        },
+        "components": {
+          "HEADER": "positive",
+          "BODY": "positive"
+        },
+        "phase": {
+          "name": "coverage",
+          "data": {
+            "type": "CoveragePhaseData",
+            "description": "Valid object",
+            "location": null,
+            "parameter": "application/json",
+            "parameter_location": "BODY",
+            "scenario": "valid_object"
+          }
+        },
+        "pool_draws": [],
+        "pool_misses": [],
+        "semantic_draws": [],
+        "dictionary_draws": [],
+        "constants_draws": [],
+        "raw_containers": {
+          "HEADER": {
+            "Authorization": "[Filtered]"
+          }
+        }
+      },
+      "path": "/orders",
+      "path_parameters": {},
+      "query": {},
+      "case_headers": {
+        "Authorization": "[Filtered]",
+        "X-Seamline-Persona": "customer_basic"
+      },
+      "cookies": {},
+      "case_body": {
+        "encoding": "json",
+        "value": {
+          "item": "0",
+          "quantity": 0,
+          "total_cents": 0
+        }
+      },
+      "media_type": "application/json",
+      "parent_index": null,
+      "auth_identity": null,
+      "operation": "POST /orders"
+    }
+  ],
+  "aliases": []
+}

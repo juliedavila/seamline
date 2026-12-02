@@ -17,6 +17,7 @@ import (
 	"github.com/juliedavila/seamline/internal/broker"
 	"github.com/juliedavila/seamline/internal/demoapi"
 	"github.com/juliedavila/seamline/internal/gate"
+	"github.com/juliedavila/seamline/internal/modeltest"
 	"github.com/juliedavila/seamline/internal/oidc/oidctest"
 	"github.com/juliedavila/seamline/internal/orchestrator"
 	"github.com/juliedavila/seamline/internal/proxy"
@@ -38,7 +39,7 @@ func binaries(t *testing.T) string {
 		if buildErr != nil {
 			return
 		}
-		for _, name := range []string{"plugin-canary", "plugin-persona-swap"} {
+		for _, name := range []string{"plugin-canary", "plugin-persona-swap", "plugin-agent"} {
 			cmd := exec.Command("go", "build", "-o", filepath.Join(binDir, name), "./cmd/"+name)
 			cmd.Dir = "../.."
 			if out, err := cmd.CombinedOutput(); err != nil {
@@ -58,10 +59,11 @@ type buildFailure struct{ out string }
 func (b *buildFailure) Error() string { return b.out }
 
 type rig struct {
-	orch *orchestrator.Orchestrator
-	idp  *oidctest.Server
-	rel  orchestrator.Release
-	out  string
+	orch  *orchestrator.Orchestrator
+	model *modeltest.Server // scripted model the agent plugin talks to
+	idp   *oidctest.Server
+	rel   orchestrator.Release
+	out   string
 }
 
 // newRig stands up everything a run needs: a test realm, the broker, the
@@ -80,7 +82,12 @@ func newRig(t *testing.T, adminPassword string) *rig {
 	t.Cleanup(app.Close)
 	appURL, _ := url.Parse(app.URL)
 
-	secrets := map[string]string{"CALLER": "proxy-to-broker-token-01", "PW_ALICE": "pw-alice-0001", "PW_BOB": "pw-bob-0001", "PW_ADMIN": adminPassword}
+	model := &modeltest.Server{Steps: modeltest.DemoScript()}
+	modelSrv := httptest.NewServer(model)
+	t.Cleanup(modelSrv.Close)
+	modelURL, _ := url.Parse(modelSrv.URL)
+
+	secrets := map[string]string{"MODEL_KEY": "sk-held-by-the-proxy", "CALLER": "proxy-to-broker-token-01", "PW_ALICE": "pw-alice-0001", "PW_BOB": "pw-bob-0001", "PW_ADMIN": adminPassword}
 	lookup := func(k string) (string, bool) { v, ok := secrets[k]; return v, ok }
 	b, err := broker.New(broker.Config{
 		CallerTokenEnv: "CALLER", AllowedIssuers: []string{idp.Issuer()},
@@ -100,8 +107,11 @@ func newRig(t *testing.T, adminPassword string) *rig {
 	pub, priv, _ := ticket.GenerateKey()
 	p, err := proxy.NewWithOptions(proxy.Config{
 		Broker: &proxy.BrokerConfig{URL: brokerSrv.URL, TokenEnv: "CALLER"}, AllowedIssuers: []string{idp.Issuer()},
-		Tickets: &proxy.TicketConfig{MaxRequests: 1000, Scopes: []proxy.TicketScope{{
-			App: "orders-api", Env: "qa", Hosts: []string{appURL.Host}, Methods: []string{"GET", "HEAD", "OPTIONS", "POST"}, AllowLoopback: true}}},
+		Services: map[string]proxy.Service{"model": {Host: modelURL.Host, Header: "x-api-key", ValueEnv: "MODEL_KEY",
+			PathPrefixes: []string{"/v1/messages"}, AllowLoopback: true}},
+		Tickets: &proxy.TicketConfig{MaxRequests: 1000, MaxServiceRequests: 100, Scopes: []proxy.TicketScope{{
+			App: "orders-api", Env: "qa", Hosts: []string{appURL.Host}, Methods: []string{"GET", "HEAD", "OPTIONS", "POST"}, AllowLoopback: true,
+			Services: []string{"model"}}}},
 	}, nil, proxy.Options{LookupEnv: lookup, TicketKeys: []ed25519.PublicKey{pub}})
 	if err != nil {
 		t.Fatal(err)
@@ -119,12 +129,18 @@ func newRig(t *testing.T, adminPassword string) *rig {
 		Canary: orchestrator.Plugin{Command: []string{filepath.Join(bin, "plugin-canary")}, ReadOnly: true},
 		Plugins: map[string]orchestrator.Plugin{
 			"persona-swap": {Command: []string{filepath.Join(bin, "plugin-persona-swap")}, ReadOnly: true},
+			"agent": {Command: []string{filepath.Join(bin, "plugin-agent")}, ReadOnly: true, Services: []string{"model"}, ServiceRequests: 40,
+				Env: map[string]string{"SEAMLINE_MODEL_API": "anthropic", "SEAMLINE_MODEL_URL": modelSrv.URL, "SEAMLINE_MODEL": "scripted"}},
 		},
 		Apps: map[string]orchestrator.App{"orders-api": {
 			Environments: map[string]orchestrator.Environment{"qa": {BaseURL: app.URL, Hosts: []string{appURL.Host}}},
 			Personas:     []string{"customer_basic", "customer_other", "admin"}, CanaryPath: "/whoami",
-			Methods:  []string{"GET", "HEAD", "OPTIONS", "POST"},
-			Profiles: map[string]orchestrator.Profile{"release-fast": {Plugins: []string{"persona-swap"}, MaxRequests: 500, MaxMinutes: 1}},
+			Methods:       []string{"GET", "HEAD", "OPTIONS", "POST"},
+			AllowServices: []string{"model"},
+			Profiles: map[string]orchestrator.Profile{
+				"release-fast": {Plugins: []string{"persona-swap"}, MaxRequests: 500, MaxMinutes: 1},
+				"release-deep": {Plugins: []string{"persona-swap", "agent"}, MaxRequests: 500, MaxMinutes: 1},
+			},
 		}},
 	}
 	if err := reg.Validate(); err != nil {
@@ -133,7 +149,7 @@ func newRig(t *testing.T, adminPassword string) *rig {
 	out := filepath.Join(work, "runs")
 	return &rig{
 		orch: &orchestrator.Orchestrator{Registry: reg, Key: priv, Runner: orchestrator.ExecRunner{}, OutDir: out},
-		idp:  idp, out: out,
+		idp:  idp, out: out, model: model,
 		rel: orchestrator.Release{App: "orders-api", Version: "1.0.0", Commit: "abcdef1", Env: "qa", OpenAPIFile: doc},
 	}
 }
@@ -462,5 +478,72 @@ func TestGateOnAScanThatFailed(t *testing.T) {
 	rec, _ = r.orch.Run(context.Background(), r.rel)
 	if rec.Gate.Decision != gate.Error || rec.Gate.BlocksRelease {
 		t.Fatalf("warn gate: %+v", rec.Gate)
+	}
+}
+
+// The agent plugin as the orchestrator runs it: a separate process holding
+// only a ticket, brokered sessions for its personas, and the model reached
+// through the proxy. The flaw it confirms is the one persona-swap finds, so
+// the gate counts one flaw seen by two plugins.
+func TestAgentPluginThroughTheOrchestrator(t *testing.T) {
+	r := newRig(t, "pw-admin-0001")
+	r.withGate(t, gate.Policy{Mode: gate.Enforce})
+	rel := r.rel
+	rel.Profile = "release-deep"
+	rec, err := r.orch.Run(context.Background(), rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Status != orchestrator.StatusComplete || len(rec.Plugins) != 2 || rec.Plugins[1].Plugin != "agent" || rec.Plugins[1].Findings != 2 {
+		t.Fatalf("record: status %s problem %q plugins %+v", rec.Status, rec.Problem, rec.Plugins)
+	}
+	var sum struct {
+		Rejected   int    `json:"rejected_findings"`
+		ModelCalls int    `json:"model_calls"`
+		Stopped    string `json:"stopped"`
+	}
+	if json.Unmarshal(rec.Plugins[1].Summary, &sum) != nil || sum.Rejected != 1 || sum.Stopped != "done" || sum.ModelCalls != r.model.Calls() {
+		t.Fatalf("agent summary: %s", rec.Plugins[1].Summary)
+	}
+	// Two confirmed flaws block (persona-swap's two); the agent's confirmed
+	// finding merges into one of them, and its opinion is only a warning.
+	g := rec.Gate
+	if g.Decision != gate.Fail || len(g.Blocking) != 2 || len(g.Warnings) != 1 {
+		t.Fatalf("gate: %+v", g)
+	}
+	merged := false
+	for _, f := range g.Blocking {
+		if f.Correlation == "CWE-285|GET /admin/users|" && len(f.Plugins) == 2 {
+			merged = true
+		}
+	}
+	if !merged {
+		t.Fatalf("the two plugins' reports of one flaw were not merged: %+v", g.Blocking)
+	}
+	if g.Warnings[0].Confirmed {
+		t.Fatalf("the agent's unchecked claim was treated as confirmed: %+v", g.Warnings[0])
+	}
+	for _, h := range r.model.Headers {
+		if h.Get("x-api-key") != "sk-held-by-the-proxy" {
+			t.Fatalf("model call without the proxy's key: %v", h)
+		}
+	}
+}
+
+func TestAnAppMustAllowTheModelService(t *testing.T) {
+	r := newRig(t, "pw-admin-0001")
+	app := r.orch.Registry.Apps["orders-api"]
+	app.AllowServices = nil
+	r.orch.Registry.Apps["orders-api"] = app
+	if err := r.orch.Registry.Validate(); err == nil || !strings.Contains(err.Error(), "does not allow") {
+		t.Fatalf("a profile may run the agent against an app that does not allow the model service: %v", err)
+	}
+	// A plugin may not be handed its own proxy address or job file.
+	r = newRig(t, "pw-admin-0001")
+	p := r.orch.Registry.Plugins["agent"]
+	p.Env = map[string]string{"SEAMLINE_PROXY": "http://elsewhere.example.test"}
+	r.orch.Registry.Plugins["agent"] = p
+	if err := r.orch.Registry.Validate(); err == nil {
+		t.Fatal("the registry may override a plugin's proxy address")
 	}
 }

@@ -1,0 +1,10 @@
+{
+  "spec_version": "0.1",
+  "name": "agent",
+  "version": "0.1.0",
+  "kind": "agent",
+  "needs": ["base_url", "personas", "openapi"],
+  "runtime": { "max_duration_seconds": 900, "memory_mb": 256 },
+  "side_effects": "read_only",
+  "egress": ["scope_proxy"]
+}

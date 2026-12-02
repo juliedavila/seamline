@@ -37,6 +37,8 @@ const (
 	ReasonSessionUnavailable = "session_unavailable"
 	// A session came from an issuer outside the non-production allowlist.
 	ReasonSessionIssuer = "session_issuer_not_allowed"
+	// A request to a service outside its listed methods or paths.
+	ReasonServicePath = "service_path_not_allowed"
 )
 
 // PersonaHeader selects which persona's session the proxy attaches.
@@ -93,11 +95,35 @@ type Policy struct {
 	DefaultPersona string `json:"default_persona,omitempty"`
 	// AllowLoopback permits loopback targets. For local testing only.
 	AllowLoopback bool `json:"allow_loopback,omitempty"`
+	// Services lists the configured services this job may call, and
+	// ServiceRequests is its budget for those calls.
+	Services        []string `json:"services,omitempty"`
+	ServiceRequests int64    `json:"service_requests,omitempty"`
 	// App and Env name the application and environment under test. The
 	// identity broker decides on them, so they are required when a persona
 	// uses the broker.
 	App string `json:"app,omitempty"`
 	Env string `json:"env,omitempty"`
+}
+
+// Service is something other than a target that a job may be allowed to
+// call through the proxy, with the proxy attaching the credential. The one
+// use today is a model API for an agent plugin, so the plugin holds no API
+// key. A service is a deliberate, narrow exception to "plugins reach only
+// their target": one host, listed methods and listed path prefixes.
+type Service struct {
+	// Host is the service's host:port.
+	Host string `json:"host"`
+	// Header and Prefix say how the credential is attached; ValueEnv names
+	// the environment variable that holds it.
+	Header   string `json:"header"`
+	Prefix   string `json:"prefix,omitempty"`
+	ValueEnv string `json:"value_env"`
+	// Methods defaults to POST. PathPrefixes is required.
+	Methods      []string `json:"methods,omitempty"`
+	PathPrefixes []string `json:"path_prefixes"`
+	// AllowLoopback permits a loopback address. For local testing only.
+	AllowLoopback bool `json:"allow_loopback,omitempty"`
 }
 
 // BrokerConfig says where the identity broker is.
@@ -121,6 +147,9 @@ type Config struct {
 	// attaches a brokered session only if its token names one of these
 	// issuers. This repeats the broker's own check on purpose.
 	AllowedIssuers []string `json:"allowed_issuers,omitempty"`
+	// Services are non-target endpoints jobs may be allowed to call, keyed
+	// by name. A job may use one only if its policy or ticket lists it.
+	Services map[string]Service `json:"services,omitempty"`
 	// Tickets lets the proxy accept jobs from signed tickets, so jobs need
 	// not be listed here.
 	Tickets *TicketConfig `json:"tickets,omitempty"`
@@ -139,6 +168,9 @@ type TicketConfig struct {
 	MaxTTLSeconds int `json:"max_ttl_seconds,omitempty"`
 	// MaxRequests caps any ticket's request budget.
 	MaxRequests int64 `json:"max_requests"`
+	// MaxServiceRequests caps any ticket's budget for service calls.
+	// Required when a scope allows a service.
+	MaxServiceRequests int64 `json:"max_service_requests,omitempty"`
 	// PersonaHeader and PersonaPrefix say how a brokered session is attached
 	// for ticket jobs. Defaults: Authorization and "Bearer ".
 	PersonaHeader string `json:"persona_header,omitempty"`
@@ -161,6 +193,9 @@ type TicketScope struct {
 	DenyPaths     []string `json:"deny_paths,omitempty"`
 	InterceptTLS  bool     `json:"intercept_tls,omitempty"`
 	AllowLoopback bool     `json:"allow_loopback,omitempty"`
+	// Services are the services a ticket for this app and environment may
+	// ask for. Empty means none: an agent plugin cannot run against it.
+	Services []string `json:"services,omitempty"`
 }
 
 // MaxTTL is the longest ticket lifetime the proxy accepts.
@@ -237,9 +272,49 @@ func (c Config) Validate() error {
 	if len(c.Jobs) == 0 && c.Tickets == nil {
 		return errors.New("config: at least one job, or a tickets section, is required")
 	}
+	for name, svc := range c.Services {
+		if !personaName.MatchString(name) {
+			return fmt.Errorf("config: service name %q is not a valid handle", name)
+		}
+		if _, _, err := net.SplitHostPort(svc.Host); err != nil {
+			return fmt.Errorf("config: service %q: host must be host:port", name)
+		}
+		if h := http.CanonicalHeaderKey(svc.Header); svc.Header == "" || svc.ValueEnv == "" || forbiddenSessionHeader[h] ||
+			strings.HasPrefix(strings.ToLower(h), strings.ToLower(ReservedHeaderPrefix)) {
+			return fmt.Errorf("config: service %q needs a usable header and a value_env", name)
+		}
+		if len(svc.PathPrefixes) == 0 {
+			return fmt.Errorf("config: service %q needs path_prefixes: a service is never a whole host", name)
+		}
+		for _, pre := range svc.PathPrefixes {
+			if !strings.HasPrefix(pre, "/") || pre == "/" {
+				return fmt.Errorf("config: service %q: path prefix %q must start with / and not be the root", name, pre)
+			}
+		}
+	}
 	if c.Tickets != nil {
 		if err := c.Tickets.validate(); err != nil {
 			return err
+		}
+		for _, sc := range c.Tickets.Scopes {
+			for _, name := range sc.Services {
+				if _, ok := c.Services[name]; !ok {
+					return fmt.Errorf("config: tickets: scope %s/%s allows unknown service %q", sc.App, sc.Env, name)
+				}
+				if c.Tickets.MaxServiceRequests <= 0 {
+					return errors.New("config: tickets: max_service_requests is required when a scope allows a service")
+				}
+			}
+		}
+	}
+	for _, j := range c.Jobs {
+		for _, name := range j.Services {
+			if _, ok := c.Services[name]; !ok {
+				return fmt.Errorf("config: job %q lists unknown service %q", j.JobID, name)
+			}
+		}
+		if len(j.Services) > 0 && j.ServiceRequests <= 0 {
+			return fmt.Errorf("config: job %q lists services, so it needs service_requests", j.JobID)
 		}
 	}
 	if c.Broker != nil && (c.Broker.URL == "" || c.Broker.TokenEnv == "") {
