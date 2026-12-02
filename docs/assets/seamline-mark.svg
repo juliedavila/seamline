@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="t">
+  <title id="t">Seamline</title>
+  <!-- Two panels joined by a seam. One stitch is the flaw. -->
+  <rect x="64" y="64" width="192" height="384" fill="#E4E5E7"/>
+  <rect x="256" y="64" width="192" height="384" fill="#D3D8DD"/>
+  <path d="M256 64V448" fill="none" stroke="#1B2550" stroke-width="7"/>
+  <g fill="none" stroke="#1B2550" stroke-width="7" stroke-linecap="round">
+    <path d="M243 107.0H269"/>
+    <path d="M243 130.6H269"/>
+    <path d="M243 154.2H269"/>
+    <path d="M243 177.8H269"/>
+    <path d="M243 201.4H269"/>
+    <path d="M243 225.0H269"/>
+    <path d="M243 287.0H269"/>
+    <path d="M243 310.6H269"/>
+    <path d="M243 334.2H269"/>
+    <path d="M243 357.8H269"/>
+    <path d="M243 381.4H269"/>
+    <path d="M243 405.0H269"/>
+  </g>
+  <path d="M243 243L269 269M269 243L243 269" fill="none" stroke="#F4734F" stroke-width="8" stroke-linecap="round"/>
+</svg>

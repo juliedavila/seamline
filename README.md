@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/assets/seamline-mark.svg" width="140" alt="Seamline logo: two panels joined by a stitched seam, with one stitch marked"></p>
+
 # Seamline
 
 Seamline is a small harness for running dynamic security tests at release time. A release triggers a job; the harness runs containerized attack plugins against the new build; every plugin emits the same finding objects. Scanners and AI agents are interchangeable plugins. Identity, scope and evidence belong to the harness, not to any plugin.
