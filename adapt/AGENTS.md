@@ -32,6 +32,8 @@ Runner backend, storage, event transport, CI system and its workload identity, i
 
 **AWS.** `deploy/aws` is a starting point that has not been run on AWS; follow its first deployment checks. You may change instance sizes, add a load balancer, or move state to other storage. Do not give plugin tasks a task role, do not add a NAT or internet gateway to their subnets, do not hand the storage URLs to the plugin container, and never route the VPC to production.
 
+**Agent plugin and models.** You may point the `model` service at another provider or an internal gateway and change the model, the limits and which apps allow it. Do not give the plugin an API key, do not widen a service to a whole host, do not add tools that reach anything but the target, and do not let a finding count as confirmed without the replay rule.
+
 **Identity provider.** The reference stack uses Keycloak and OPA. To use another provider, set the issuer, client and redirect URI in the broker configuration, and adapt the login step in `internal/broker` if the provider's login page is not a single username-and-password form. Keep the authorization code flow with PKCE; do not switch to the password grant to make the login easier. Never add a production issuer to `allowed_issuers`, in the broker or the proxy, for any reason. Point `negative_tests` at a real production endpoint and schedule the run.
 
 ## Procedure

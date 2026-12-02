@@ -17,6 +17,7 @@ Seamline is a small harness for running dynamic security tests at release time. 
 | Harness service and GitHub Action | `seamline serve` takes scan requests from pipelines. A pipeline authenticates with its CI system's workload token, and may only scan the app the registry binds it to, at the commit the token names. The Action requests the scan, waits, and fails the job if the gate blocks the release | `internal/server`, `.github/actions/scan`, `examples/github-actions` |
 | Release gate | Turns a run into pass, review, fail or error, from the harness's policy: blocking severity, suppressions with an approver and an expiry, approval for widened access, and floor rules | `internal/gate`, `internal/intent` |
 | Identity broker | Signs test identities in through the identity provider's real login flow and hands the sessions to the proxy only. Signs in only against an allowlist of non-production issuers, asks OPA which personas a job may have, and ships a negative test that fails unless a production stand-in refuses those sessions | `cmd/seamline-broker`, `internal/broker`, `internal/oidc` |
+| Agent plugin | An AI model probing the app with two tools: send one request through the proxy, and report a finding. It holds no model key, sees redacted responses, and a finding is confirmed only when the plugin replays it and a fixed rule holds. Tested against a scripted stand-in model only | `internal/plugins/agent`, `cmd/plugin-agent`, `internal/redact`, `internal/modeltest` |
 | Persona-swap plugin | The first plugin. Replays one persona's request as another to find authorization flaws, and reports them as spec-valid findings with evidence | `cmd/plugin-persona-swap`, `internal/plugins/personaswap` |
 | Schemathesis plugin | Adapter for the Schemathesis API fuzzer. Runs the upstream tool through the proxy, confirms each failure by replay and reports it as a finding | `cmd/plugin-schemathesis`, `internal/plugins/schemathesis`, `plugins/schemathesis` |
 | Nuclei plugin | Adapter for the Nuclei template scanner. Runs HTTP templates from a curated directory through the proxy, unauthenticated and as a persona, and replays each match before filing it | `cmd/plugin-nuclei`, `internal/plugins/nuclei`, `plugins/nuclei` |
@@ -205,6 +206,59 @@ Other CI systems that issue OIDC workload tokens fit the same binding: set `issu
 
 Current limits: `seamline serve` speaks plain HTTP unless given a certificate, so put it behind TLS; the runners must be able to reach it; and the build that ships is tied to the scan by commit only, not by image digest.
 
+## Agent plugin
+
+The agent plugin lets an AI model probe the app. The model is boxed in by the plugin and the proxy, not by its own good behaviour.
+
+> **Tested against a scripted stand-in model only.** The tests and CI prove the containment, the replay rule and the reporting. They say nothing about how well a real model finds flaws.
+
+| Control | How |
+| --- | --- |
+| Two tools | `http_request` (a path on the target, never a URL) and `report_finding`. A call to any other tool gets an error |
+| No credentials | The proxy attaches persona sessions and the model API key. The plugin has neither |
+| Scope | Every request goes through the scope proxy: hosts, methods, denied paths and budget as for any plugin. The plugin is read-only by default |
+| Data to the model | Response bodies are redacted (tokens, keys, passwords, emails, card and social security numbers, private keys) and capped at 4,000 bytes before the model sees them, and are passed as labelled data |
+| Findings | The plugin replays the reported request. `unauthorized_access`, `unauthenticated_access` and `server_error` are confirmed only if the replay reproduces them against the declared intent; a claim that does not reproduce is discarded; anything else is recorded as unconfirmed, which the gate treats as a warning |
+| Limits | Tool calls, tokens, target requests, model calls and time |
+| No silencing | There is no tool to close, suppress or downgrade a finding |
+
+A run that finds nothing is not evidence of coverage, and the summary says so.
+
+**The model is a proxy service.** A service is a narrow exception to "plugins reach only their target": one host, listed methods and path prefixes, its own budget, and a credential the proxy attaches.
+
+```json
+"services": {
+  "model": {
+    "host": "api.anthropic.com:443",
+    "header": "x-api-key",
+    "value_env": "SEAMLINE_MODEL_KEY",
+    "path_prefixes": ["/v1/messages"]
+  }
+}
+```
+
+For a gateway that speaks the chat-completions shape, use `"header": "Authorization"`, `"prefix": "Bearer "` and `"path_prefixes": ["/v1/chat/completions"]`.
+
+Three things must all agree before an agent runs against an app: the proxy's ticket scope for the app lists the service, the registry's app entry has `"allow_services": ["model"]`, and a profile includes the plugin. Allowing the service for an app is the decision that a model provider may see that app's redacted responses.
+
+```json
+"agent": {
+  "image": "seamline-plugin-agent:0.1.0",
+  "read_only": true,
+  "services": ["model"],
+  "service_requests": 60,
+  "env": {
+    "SEAMLINE_MODEL_API": "anthropic",
+    "SEAMLINE_MODEL_URL": "https://api.anthropic.com",
+    "SEAMLINE_MODEL": "<model name>"
+  }
+}
+```
+
+`SEAMLINE_MODEL_API` is `anthropic` (the Messages API) or `openai` (the chat-completions shape).
+
+Current limits: redaction is a filter of known shapes, not a guarantee, so use pre-production data; redaction runs in the plugin, not yet in the proxy; and cross-user data access is not a claim the replay rule can confirm, so the agent reports it as unconfirmed and the persona-swap plugin remains the check for it.
+
 ## Release gate
 
 An app's gate policy lives in the registry, so the scanned repository cannot set the mode, suppress a finding, approve its own change or relax a rule.
@@ -319,7 +373,7 @@ docs/            design, threat model, responsible use
 5. ~~Proof that each seeded flaw is found and reported as a valid finding.~~ Done: all four, checked in CI with the real tools.
 6. ~~GitHub Actions workflow for release-time scans.~~ Done, with the harness service and pipeline bindings.
 7. AWS as a second deployment target. Written and validated; needs a first real deployment (see `deploy/aws/README.md`).
-8. Agent plugin, behind the same contract.
+8. ~~Agent plugin, behind the same contract.~~ Done against a scripted model. Not yet run with a real model.
 
 ## License
 
