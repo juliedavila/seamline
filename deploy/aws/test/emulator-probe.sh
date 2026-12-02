@@ -60,20 +60,33 @@ JSON
 cat > "$work/overrides.json" <<JSON
 {"containerOverrides":[{"name":"plugin","environment":[{"name":"SEAMLINE_PROBE","value":"1"}]}]}
 JSON
+# The emulator checks that the subnet and security group exist, so make them.
+probe "ec2 create-vpc" aws ec2 create-vpc --cidr-block 10.42.0.0/16 --query Vpc.VpcId --output text
+vpc="$LAST"
+probe "ec2 create-subnet" aws ec2 create-subnet --vpc-id "$vpc" --cidr-block 10.42.1.0/24 --query Subnet.SubnetId --output text
+subnet="$LAST"
+probe "ec2 create-security-group" aws ec2 create-security-group --group-name seamline-probe --description probe --vpc-id "$vpc" --query GroupId --output text
+group="$LAST"
 probe "ecs create-cluster" aws ecs create-cluster --cluster-name seamline-probe
 probe "ecs register-task-definition" aws ecs register-task-definition --cli-input-json "file://$work/taskdef.json"
 probe "ecs run-task (FARGATE, with overrides)" aws ecs run-task --cluster seamline-probe --launch-type FARGATE \
   --task-definition seamline-probe --count 1 --overrides "file://$work/overrides.json" \
-  --network-configuration 'awsvpcConfiguration={subnets=[subnet-00000000],securityGroups=[sg-00000000],assignPublicIp=DISABLED}' \
+  --network-configuration "awsvpcConfiguration={subnets=[$subnet],securityGroups=[$group],assignPublicIp=DISABLED}" \
   --query 'tasks[0].taskArn' --output text
 task="$LAST"
 probe "ecs describe-tasks" aws ecs describe-tasks --cluster seamline-probe --tasks "$task" --output json
 echo "--- describe-tasks said:"
 echo "$LAST" | jq -c '.tasks[0] | {lastStatus, desiredStatus, stopCode, containers: [.containers[]? | {name, lastStatus, exitCode}]}' 2> /dev/null || echo "$LAST" | head -5
-echo "--- after 20 seconds:"
-sleep 20
-aws ecs describe-tasks --cluster seamline-probe --tasks "$task" --output json 2>&1 |
-  jq -c '.tasks[0] | {lastStatus, stopCode, containers: [.containers[]? | {name, lastStatus, exitCode}]}' 2> /dev/null || true
+# Does the task run? A real task whose container exits goes PENDING,
+# RUNNING, STOPPED and reports the container's exit code.
+for wait in 10 20 30; do
+  sleep 10
+  echo "--- after $wait seconds:"
+  aws ecs describe-tasks --cluster seamline-probe --tasks "$task" --output json 2>&1 |
+    jq -c '.tasks[0] | {lastStatus, stopCode, stoppedReason, containers: [.containers[]? | {name, lastStatus, exitCode}]}' 2> /dev/null || true
+done
+echo "--- containers on this machine while the task exists:"
+docker ps -a --format '{{.Image}} {{.Status}}' 2> /dev/null | head -5 || true
 probe "ecs stop-task" aws ecs stop-task --cluster seamline-probe --task "$task" --reason "Seamline time limit"
 
 echo
