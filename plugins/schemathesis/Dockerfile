@@ -2,7 +2,7 @@
 # Python lives only here, inside the plugin image; the harness core is Go.
 # Build context is the repository root:
 #   docker build -f plugins/schemathesis/Dockerfile .
-FROM golang:1.24@sha256:d2d2bc1c84f7e60d7d2438a3836ae7d0c847f4888464e7ec9ba3a1339a1ee804 AS build
+FROM golang:1.25@sha256:699337d620559a59b4a2bb298ad59611e535d2ee755a34cf2d2a98f37578dc80 AS build
 WORKDIR /src
 COPY go.mod ./
 COPY cmd ./cmd
