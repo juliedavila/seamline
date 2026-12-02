@@ -35,7 +35,15 @@ Requires Go 1.24 or later. There are no third-party Go dependencies.
 go test ./...
 ```
 
-Run the local stack (requires Docker):
+Run every end-to-end check against the local stack (requires Docker, Go, `jq`, Python 3 and `openssl`):
+
+```sh
+deploy/local/check.sh
+```
+
+This is the script CI runs. It starts the stack, runs each stage, prints one line per check and stops the stack. Lines marked `guard` protect a security property; a failing one is a security regression. To run some stages only, name them: `deploy/local/check.sh up smoke`.
+
+To run the pieces by hand:
 
 ```sh
 go run ./cmd/seamline keygen -out deploy/local/keys
