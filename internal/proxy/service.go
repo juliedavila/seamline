@@ -1,0 +1,91 @@
+// Forwarding to services such as the model API: the proxy attaches the
+// credential and redacts request bodies.
+
+package proxy
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"net/http"
+	"path"
+	"strings"
+
+	"github.com/juliedavila/seamline/internal/redact"
+)
+
+// spend takes one request from the job's budget.
+// forwardService sends a request to a service the job is allowed to call,
+// with the service's credential attached. Only the listed methods and path
+// prefixes pass, and the calls have their own budget.
+func (p *Proxy) forwardService(w http.ResponseWriter, r *http.Request, j *job, svc *service, hostport string) {
+	clean := path.Clean("/" + r.URL.Path)
+	allowed := false
+	for _, pre := range svc.prefixes {
+		pre = strings.TrimRight(pre, "/")
+		if clean == pre || strings.HasPrefix(clean, pre+"/") {
+			allowed = true
+		}
+	}
+	switch {
+	case !svc.methods[r.Method]:
+		p.block(w, r, j, http.StatusForbidden, ReasonMethodNotAllowed)
+		return
+	case !allowed || clean != r.URL.Path:
+		p.block(w, r, j, http.StatusForbidden, ReasonServicePath)
+		return
+	case j.serviceUsed.Add(1) > j.policy.ServiceRequests:
+		p.block(w, r, j, http.StatusTooManyRequests, ReasonBudgetExhausted)
+		return
+	}
+	// The body is read whole, so it can be redacted before it leaves.
+	body, err := io.ReadAll(io.LimitReader(r.Body, MaxServiceBody+1))
+	if err != nil || len(body) > MaxServiceBody {
+		p.block(w, r, j, http.StatusRequestEntityTooLarge, ReasonServiceBody)
+		return
+	}
+	removed := 0
+	if svc.redact && len(body) > 0 {
+		// This is where data leaves the harness, so it is checked here
+		// whatever the plugin did or did not do.
+		body, removed = redact.JSON(body)
+		j.redactions.Add(int64(removed))
+	}
+	out := r.Clone(r.Context())
+	out.RequestURI = ""
+	out.Body = io.NopCloser(bytes.NewReader(body))
+	out.ContentLength = int64(len(body))
+	out.Header.Del("Content-Length")
+	out.TransferEncoding = nil
+	stripHopHeaders(out.Header)
+	stripReserved(out.Header)
+	// The plugin supplies no credential of its own, in any of the usual places.
+	for _, h := range []string{"Authorization", "X-Api-Key", "Api-Key", "Cookie", svc.header} {
+		out.Header.Del(h)
+	}
+	out.Header.Set(svc.header, svc.value)
+
+	resp, err := j.transport.RoundTrip(out)
+	if err != nil {
+		var be *blockError
+		if errors.As(err, &be) {
+			p.block(w, r, j, http.StatusForbidden, be.reason)
+			return
+		}
+		http.Error(w, "service error", http.StatusBadGateway)
+		p.log.Error("service", "decision", "error", "job", j.policy.JobID, "service", svc.name, "err", err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	stripHopHeaders(resp.Header)
+	resp.Header.Del("Set-Cookie")
+	for k, vv := range resp.Header {
+		for _, v := range vv {
+			w.Header().Add(k, v)
+		}
+	}
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, resp.Body)
+	p.log.Info("service", "decision", "allow", "job", j.policy.JobID, "service", svc.name, "method", r.Method,
+		"path", r.URL.Path, "status", resp.StatusCode, "redactions", removed)
+}

@@ -24,7 +24,7 @@ on:
       - .github/workflows/agent-real-model.yml
       - internal/plugins/agent/**
       - internal/redact/**
-      - internal/proxy/proxy.go
+      - internal/proxy/service.go
       - "!**_test.go"
 
 permissions:
