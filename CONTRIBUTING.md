@@ -24,6 +24,131 @@ CI runs all three. In `check.sh` output, a failing `guard` line means a security
 - **Formatted code.** `gofmt` and `go vet` are clean.
 - **Documents kept in step.** Each component is described once, on its page under `docs/`. Update that page, and the threat model if the change moves a trust boundary.
 
+## Engineering guide
+
+This section explains how the code is organized, so you can find where a change belongs. For what the system does and why, read the [README](README.md#how-it-works) and [docs/design.md](docs/design.md) first.
+
+### The shape of the code
+
+Seamline is one Go module with no third-party dependencies. `cmd/` holds one small `main` package per binary. Everything else is in `internal/`, one package per component.
+
+| Binary | Package behind it | Where it runs |
+| --- | --- | --- |
+| `seamline` (`run`, `serve`, `gate`, `keygen`) | `orchestrator`, `server`, `gate` | The harness host. The only place the signing key lives |
+| `seamline-proxy` | `proxy` | Between the sandbox and the app under test |
+| `seamline-broker` | `broker` | Beside the identity provider, reachable by the proxy only |
+| `plugin-*` | `plugins/*` on top of `pluginkit` | Inside a plugin container, in the sandbox |
+| `seamline-io` | `jobio` | Helper containers on ECS, around a plugin |
+| `demo-api`, `scripted-model` | `demoapi`, `modeltest` | The local stack only. Never deployed |
+
+### Package map
+
+An arrow means "imports". Leaf packages at the bottom import nothing else from the module. `configsrc`, a small helper that several packages use to read configuration, is left out to keep the picture readable.
+
+```mermaid
+flowchart TD
+  server --> orchestrator
+  server --> gate
+  server --> oidc
+  server --> releasesource
+  orchestrator --> gate
+  orchestrator --> sink
+  orchestrator --> ticket
+  orchestrator --> jobio
+  orchestrator --> sigv4
+  orchestrator --> spec
+  orchestrator --> releasesource
+  orchestrator --> envname
+  gate --> intent
+  proxy --> ticket
+  proxy --> oidc
+  proxy --> redact
+  proxy --> envname
+  broker --> oidc
+  broker --> envname
+  plugins["plugins/*"] --> pluginkit
+  plugins --> intent
+  plugins --> redact
+  pluginkit --> spec
+```
+
+| Package | What it owns |
+| --- | --- |
+| `server` | The HTTP service pipelines call: verifies the workload token against the app's binding, limits concurrency, serves run status |
+| `orchestrator` | A run from start to finish. `registry.go` is the registry and its validation; `orchestrator.go` is the run; `job.go` is one plugin job; `publish.go` is the gate and sinks; `runner.go` and `ecs.go` are the ways to start a plugin |
+| `gate` | The release decision: severity, suppressions, floor rules, widened access |
+| `intent` | The one reader of an app's declared authorization intent in its OpenAPI document. The gate and the plugins both use it |
+| `proxy` | The scope proxy. `admission.go` turns a ticket into a job; `forward.go` is app traffic and the dial check; `session.go` fetches persona sessions; `service.go` is model traffic; `policy.go` is configuration |
+| `broker` | Signs test identities in through the identity provider and hands sessions to the proxy |
+| `ticket` | Signs and verifies job tickets (Ed25519) |
+| `oidc` | Verifies RS256 tokens against an issuer's published keys. `oidc/oidctest` is a fake issuer for tests |
+| `pluginkit` | What every Go plugin uses: reads the job, sends requests through the proxy by persona, reports findings in the spec's format |
+| `plugins/*` | One package per plugin. `resourceids` is shared by the two that need to find other users' records |
+| `spec` | Validates jobs, manifests and findings against the JSON Schemas in `spec/` |
+| `sink` | Sends a finished run to S3, a signed webhook or SQS |
+| `redact` | Removes secrets from text and JSON before a model sees it |
+| `releasesource` | Reads a release record for pipelines whose token names no commit |
+| `jobio`, `sigv4` | Moving a job in and a plugin's output out through presigned URLs, and unpacking that output as untrusted input |
+| `envname`, `configsrc` | The shared production-name rule; reading configuration from a file or the environment |
+| `proof` | Tests only: the design rules, proven against the real components wired together |
+
+### Dependency rules
+
+The import graph enforces the trust boundaries: what a component cannot import, it cannot come to hold. `TestTheImportGraphKeepsTheTrustBoundaries` in `internal/proof` fails if a change breaks one of the first three rules.
+
+1. **Plugins import `pluginkit`, `intent` and `redact`, and nothing else from the harness.** A plugin that imported `proxy`, `broker`, `ticket` or `orchestrator` could come to hold what a plugin must never hold.
+2. **`proxy` and `broker` do not import `orchestrator` or `server`.** They trust a signed ticket and their own configuration, not the harness process.
+3. **`orchestrator` does not import `proxy` or `broker`.** It reaches them over the network, as a deployment would.
+4. **Shared rules live in one leaf package.** The production-name check is in `envname` and the intent reader is in `intent`, because two copies of a security rule drift.
+
+### Follow one scan through the code
+
+| Step | Where |
+| --- | --- |
+| A pipeline's request arrives and its token is checked | `server.Server.submit`, `authorize` |
+| The registry is consulted and the run starts | `orchestrator.Orchestrator.Run` |
+| The sign-in check and then each plugin get a job file and a signed ticket | `orchestrator.runJob`, `writeJobFile`, `signTicket` in `job.go` |
+| The plugin is started | `Runner.Run`: `DockerRunner`, `ExecRunner` in `runner.go`, `ECSRunner` in `ecs.go` |
+| The plugin reads its job and sends requests | `pluginkit.New`, `Kit.Get`, `Kit.Send` |
+| The proxy admits the ticket | `proxy.jobFromTicket`, `admitTicket` in `admission.go` |
+| The proxy applies the request rules and attaches a session | `proxy.forward`, `brokeredSession`, `safeDial` |
+| The broker signs the persona in | `broker.SessionFor` |
+| The plugin reports | `Kit.Report`, `Kit.Finish` |
+| The harness checks what came back | `collectFindings`, `judge` in `job.go` |
+| The gate decides | `Orchestrator.Gate`, `gate.Evaluate` |
+| The run is recorded | `Orchestrator.Publish`, `sink.Deliver` |
+
+### Where a change belongs
+
+| You want to | Change | And add |
+| --- | --- | --- |
+| Add a plugin | A package under `internal/plugins`, a `main` under `cmd`, a manifest under `plugins/` | A proof test that it finds a seeded flaw while holding no credential |
+| Add a check the proxy makes | `proxy/forward.go`, with a new block reason | A test in `proxy`, and a `guard` line in `deploy/local/check.sh` |
+| Add a gate rule | `gate/gate.go` | A table test in `gate`; update `docs/gate.md` |
+| Add a place results go | `sink/sink.go` | A test against a local stand-in |
+| Add a way to run plugins | A type implementing `orchestrator.Runner` | A test with a fake of the platform |
+| Support another CI system | Usually configuration only: a pipeline binding in the registry | A case in `server`'s tests if the code changes |
+| Add a configuration field | The struct, and its `Validate` | A test that a bad value is refused when the file loads |
+
+### How the tests are layered
+
+| Layer | What it proves | Run it with |
+| --- | --- | --- |
+| Unit tests beside each package | That package's behaviour | `go test ./...` |
+| `internal/proof` | The design rules hold when the real proxy, broker, plugins and demo API are wired together in one process | `go test ./internal/proof` |
+| `deploy/local/check.sh` | The same, across real containers and networks, with a real identity provider and real scanners | `deploy/local/check.sh` |
+| Script tests in `server` | The GitHub Action's script and the request script behave correctly against the service | `go test ./internal/server` |
+
+The fakes are `oidc/oidctest` (an identity provider), `modeltest` (a scripted model), and `orchestrator/testdata/fake-aws.sh` (the AWS CLI). Nothing in the tests calls a real cloud or a real model, except the opt-in real-model workflow.
+
+### Conventions
+
+- **Treat three inputs as hostile:** what a pipeline sends, what a plugin writes, and what the app under test returns. Each is validated or size-capped where it enters, and none is trusted to describe itself.
+- **Fail closed.** When something cannot be verified, the result is an error, never a pass. A new code path needs an answer to "what happens if this step fails?".
+- **Validate configuration when it loads.** A bad registry, proxy policy or broker configuration stops the process at startup with a sentence that says what to fix.
+- **Write errors and comments as plain sentences** that say what happened and why the rule exists. A reader should not need the surrounding code to understand a refusal.
+- **Keep files to one responsibility.** If a file needs a section comment to separate two jobs, it is two files.
+
 ## Adding a plugin
 
 A plugin is a container image and a manifest. The contract is in [docs/design.md](docs/design.md#plugin-contract). Go plugins get the runtime from `internal/pluginkit`. A plugin that wraps an upstream tool replays each reported failure once before filing it; see the Schemathesis and Nuclei adapters.
