@@ -38,9 +38,12 @@ locals {
         scopes           = var.ticket_scopes
       }
     },
-    var.broker_url == "" ? {} : {
-      broker          = { url = var.broker_url, token_env = "SEAMLINE_BROKER_TOKEN" }
-      allowed_issuers = var.non_production_issuers
+    # Only present when there is an identity broker.
+    {
+      for key, value in {
+        broker          = { url = var.broker_url, token_env = "SEAMLINE_BROKER_TOKEN" }
+        allowed_issuers = var.non_production_issuers
+      } : key => value if var.broker_url != ""
     },
   )
 }
