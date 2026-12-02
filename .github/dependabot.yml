@@ -1,19 +1,36 @@
-# Pins go stale. Dependabot proposes each update as a pull request, which CI
-# then runs against the whole stack.
+# Pins go stale. Dependabot proposes updates as pull requests, which CI then
+# runs against the whole stack. Updates of one kind arrive together, so a
+# week's changes are a handful of pull requests rather than one per file.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directories: ["/", "/.github/actions/scan", "/examples/github-actions"]
     schedule: { interval: weekly }
+    groups:
+      actions:
+        patterns: ["*"]
   - package-ecosystem: docker
     directories: ["/deploy/local", "/deploy/aws", "/plugins/nuclei", "/plugins/schemathesis"]
     schedule: { interval: weekly }
+    groups:
+      # The Go toolchain image is the same in every Dockerfile; keep it so.
+      go-toolchain:
+        patterns: ["golang"]
+      base-images:
+        patterns: ["*"]
+        exclude-patterns: ["golang"]
   - package-ecosystem: docker-compose
     directory: /deploy/local
     schedule: { interval: weekly }
+    groups:
+      stack-images:
+        patterns: ["*"]
   - package-ecosystem: pip
     directory: /plugins/schemathesis
     schedule: { interval: weekly }
+    groups:
+      schemathesis:
+        patterns: ["*"]
   - package-ecosystem: terraform
     directory: /deploy/aws
     schedule: { interval: weekly }

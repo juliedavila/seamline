@@ -10,7 +10,7 @@ locals {
     proxy_url = local.proxy_url
     runner = {
       kind            = "ecs"
-      region          = data.aws_region.current.name
+      region          = data.aws_region.current.region
       cluster         = aws_ecs_cluster.this.name
       subnets         = aws_subnet.private[*].id
       security_groups = [aws_security_group.plugins.id]

@@ -50,7 +50,7 @@ data "aws_iam_policy_document" "harness" {
   statement {
     sid       = "RunPluginTasks"
     actions   = ["ecs:RunTask"]
-    resources = [for name, _ in var.plugins : "arn:aws:ecs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:task-definition/${aws_ecs_task_definition.plugin[name].family}:*"]
+    resources = [for name, _ in var.plugins : "arn:aws:ecs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:task-definition/${aws_ecs_task_definition.plugin[name].family}:*"]
 
     condition {
       test     = "ArnEquals"
@@ -62,7 +62,7 @@ data "aws_iam_policy_document" "harness" {
   statement {
     sid       = "WatchAndStopTasks"
     actions   = ["ecs:DescribeTasks", "ecs:StopTask"]
-    resources = ["arn:aws:ecs:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:task/${aws_ecs_cluster.this.name}/*"]
+    resources = ["arn:aws:ecs:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:task/${aws_ecs_cluster.this.name}/*"]
   }
 
   statement {
