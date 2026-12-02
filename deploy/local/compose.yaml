@@ -86,7 +86,7 @@ services:
 
   # The policy engine: which job may have which persona.
   opa:
-    image: openpolicyagent/opa:1.0.0@sha256:c0609fecc0924743f8648dc4a035d2f57ca163dc723ed1d13f3197ba5bd122b3
+    image: openpolicyagent/opa:1.23.0@sha256:e9feba5a5a7c563f8f2f99a14561f0eb828a49b952ef1f4be1a7a8260c7341c0
     command: ["run", "--server", "--addr=:8181", "/policy"]
     volumes:
       - ./opa:/policy:ro
