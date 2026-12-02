@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/juliedavila/seamline/internal/configsrc"
+	"github.com/juliedavila/seamline/internal/envname"
 	"net"
 	"net/http"
 	"net/netip"
@@ -237,8 +238,7 @@ func (t *TicketConfig) validate() error {
 		if sc.App == "" || sc.Env == "" {
 			return errors.New("config: tickets: every scope needs app and env")
 		}
-		switch strings.ToLower(sc.Env) {
-		case "prod", "production", "live":
+		if envname.Production(sc.Env) {
 			return fmt.Errorf("config: tickets: scope %s/%s is a production environment", sc.App, sc.Env)
 		}
 		if seen[sc.App+"/"+sc.Env] {

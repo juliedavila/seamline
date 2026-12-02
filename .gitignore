@@ -20,3 +20,6 @@ CHANGE-PLAN.md
 
 # generated configuration for a real-model run
 /deploy/local/*.real-model.json
+
+# scanner caches left by local test runs
+.schemathesis/
