@@ -1,0 +1,59 @@
+name: release
+
+# Pushing a tag such as v0.1.0 builds every image, pushes it to this
+# repository's container registry, signs it, and lists the digests.
+# Nothing is published on any other event: a pull request that changes this
+# workflow or its script only builds the images, as a dry run.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/release-images.sh
+      - "**/Dockerfile*"
+
+permissions:
+  contents: read
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write # push images to the registry
+      id-token: write # sign them with this workflow's identity
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Tests pass at this commit
+        run: go test ./...
+      - name: Dry run - build every image, publish nothing
+        if: github.event_name == 'pull_request'
+        run: scripts/release-images.sh 0.0.0
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: github.event_name == 'push'
+      - name: Build, push and sign
+        if: github.event_name == 'push'
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          REPOSITORY: ${{ github.repository }}
+          SERVER: ${{ github.server_url }}
+        run: |
+          registry="ghcr.io/$(echo "$REPOSITORY" | tr '[:upper:]' '[:lower:]')"
+          echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          PUSH=1 REGISTRY="$registry" REVISION="$GITHUB_SHA" SOURCE_URL="$SERVER/$REPOSITORY" \
+            scripts/release-images.sh "${GITHUB_REF_NAME#v}"
+          {
+            echo "### Published images"
+            echo
+            echo "Use these by digest. Each is signed by this workflow."
+            echo
+            echo '```'
+            cat release-digests.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
