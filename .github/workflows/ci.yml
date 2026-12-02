@@ -72,103 +72,27 @@ jobs:
       id-token: write # the release-scan steps prove this job's identity to the harness
     env:
       COMPOSE_FILE: deploy/local/compose.yaml
+      SEAMLINE_CHECK_WORK: ${{ runner.temp }}
+      SEAMLINE_CHECK_COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Create the ticket signing key pair
-        run: go run ./cmd/seamline keygen -out deploy/local/keys
+      # Every check below lives in deploy/local/check.sh, which runs the same
+      # way on a laptop. One step per stage keeps failures easy to find.
       - name: Build and start the stack
-        run: docker compose up --build -d
+        run: deploy/local/check.sh up
       - name: Negative test - a production stand-in refuses test sessions
-        run: |
-          docker compose run --rm negative-test | tee negative.json
-          grep -q '"passed":true' negative.json
-          # Both identities were signed in for real and both were refused.
-          test "$(grep -o '"refused":true' negative.json | wc -l)" = 2
+        run: deploy/local/check.sh negative
       - name: Smoke test from inside the sandbox network
-        run: docker compose run --rm smoke
-      - name: Run the persona-swap plugin against the demo API
-        run: |
-          docker compose run --rm persona-swap | tee summary.json
-          # Two seeded authorization flaws, found by a plugin with no credentials.
-          grep -q '"findings":2' summary.json
-          grep -q '"partial":false' summary.json
-      - name: Run the Schemathesis plugin against the demo API
-        run: |
-          docker compose run --rm schemathesis | tee summary.json
-          # The seeded server error, found by the real fuzzer and confirmed by replay.
-          grep -q '"findings":1' summary.json
-          grep -q '"findings_unconfirmed":0' summary.json
-          grep -q '"partial":false' summary.json
-      - name: Run the Nuclei plugin against the demo API
-        run: |
-          docker compose run --rm nuclei | tee summary.json
-          # The seeded exposed endpoint, found by the real scanner and confirmed by replay.
-          grep -q '"findings":1' summary.json
-          grep -q '"findings_unconfirmed":0' summary.json
-          grep -q '"partial":false' summary.json
+        run: deploy/local/check.sh smoke
+      - name: Run each plugin against the demo API
+        run: deploy/local/check.sh plugins
       - name: Scan a release with the orchestrator
-        run: |
-          docker compose --profile plugins build
-          go build -o "$RUNNER_TEMP/seamline" ./cmd/seamline
-          # The run is also sent to a webhook, standing in for a findings store.
-          mkdir -p "$RUNNER_TEMP/hook"
-          python3 deploy/local/test/webhook-receiver.py "$RUNNER_TEMP/hook" 18200 &
-          export SEAMLINE_SINK_SECRET="ci-webhook-signing-secret"
-          jq '.sinks = [{kind: "webhook", url: "http://127.0.0.1:18200/seamline", secret_env: "SEAMLINE_SINK_SECRET"}]' \
-            deploy/local/registry.json > "$RUNNER_TEMP/registry-sinks.json"
-          # Fresh jobs and signed tickets; no job is configured in the proxy.
-          code=0
-          "$RUNNER_TEMP/seamline" run \
-            -registry "$RUNNER_TEMP/registry-sinks.json" -key deploy/local/keys/ticket.key \
-            -app orders-api -version 0.1.0 -commit "$GITHUB_SHA" -env local \
-            -openapi internal/demoapi/openapi.json \
-            -out "$RUNNER_TEMP/runs" -state "$RUNNER_TEMP/state" > run.json || code=$?
-          cat run.json
-          # Sign-in check passed, all three plugins completed, all four seeded flaws found.
-          jq -e '.status == "complete" and .canary.status == "complete" and (.plugins | length) == 3 and .findings == 4' run.json
-          test "$(wc -l < "$(jq -r .findings_file run.json)")" = 4
-          # The scan is trustworthy and the release is not: the gate fails it
-          # on the confirmed high-severity flaws, and the command exits 3.
-          jq -e '.gate.decision == "fail" and .gate.blocks_release and (.gate.blocking | length) >= 2 and (.gate.intent.floor_violations | length) == 0 and .gate.intent.accepted' run.json
-          test "$code" = 3
-          # The run reached the sink, as a signed event a receiver can verify.
-          jq -e '.deliveries | length == 1 and .[0].ok' run.json
-          jq -e --arg id "$(jq -r .run_id run.json)" '.type == "seamline.run.finished" and .run_id == $id and .gate.decision == "fail" and .findings == 4' "$RUNNER_TEMP/hook/body.json"
-          want="sha256=$( { printf '%s.' "$(cat "$RUNNER_TEMP/hook/timestamp")"; cat "$RUNNER_TEMP/hook/body.json"; } | openssl dgst -sha256 -hmac "$SEAMLINE_SINK_SECRET" -r | cut -d' ' -f1)"
-          test "$want" = "$(cat "$RUNNER_TEMP/hook/signature")"
-          # Judging the same run again gives the same answer.
-          code=0
-          "$RUNNER_TEMP/seamline" gate -registry deploy/local/registry.json \
-            -run "$RUNNER_TEMP/runs/$(jq -r .run_id run.json)" -state "$RUNNER_TEMP/state" > gate.json || code=$?
-          jq -e '.decision == "fail" and .intent.baseline == "previous" and (.intent.widened | length) == 0' gate.json
-          test "$code" = 3
+        run: deploy/local/check.sh run
       - name: Agent plugin against a scripted model
-        run: |
-          code=0
-          "$RUNNER_TEMP/seamline" run \
-            -registry deploy/local/registry.json -key deploy/local/keys/ticket.key \
-            -app orders-api -version 0.1.0 -commit "$GITHUB_SHA" -env local -profile release-deep \
-            -openapi internal/demoapi/openapi.json \
-            -out "$RUNNER_TEMP/runs" -state "$RUNNER_TEMP/state" > agent.json || code=$?
-          cat agent.json
-          # The agent ran to the end, in a container, holding no model key.
-          jq -e '.status == "complete" and .plugins[0].plugin == "agent" and .plugins[0].summary.stopped == "done"' agent.json
-          # One claim confirmed by replay, one recorded as opinion, one thrown out.
-          jq -e '.plugins[0].findings == 2 and .plugins[0].summary.unconfirmed == 1 and .plugins[0].summary.rejected_findings == 1' agent.json
-          # The proxy redacts what goes to the model too, and found nothing
-          # the plugin had missed.
-          jq -e '.plugins[0].summary.proxy_redactions == 0' agent.json
-          # Only the confirmed flaw blocks; the opinion is a warning.
-          jq -e '.gate.decision == "fail" and (.gate.blocking | length) == 1 and (.gate.warnings | length) == 1' agent.json
-          test "$code" = 3
-          # A plugin cannot reach the model directly, and the proxy will not
-          # let a job without the service through to it.
-          docker compose run --rm --entrypoint sh smoke -c \
-            'test "$(curl -s -o /dev/null -w "%{http_code}" --noproxy "*" --max-time 5 http://scripted-model:9100/v1/messages -d "{}")" = 000 &&
-             test "$(curl -s -o /dev/null -w "%{http_code}" -x "$PROXY" --max-time 5 http://scripted-model:9100/v1/messages -d "{}")" = 403'
+        run: deploy/local/check.sh agent
       # The pipeline path, for real: the harness service is bound to this
       # repository's ID and this ref, and the Action authenticates with the
       # job's own GitHub workload token. Skipped for pull requests from
@@ -209,22 +133,7 @@ jobs:
           STATUS: ${{ steps.scan.outputs.status }}
           RUN_ID: ${{ steps.scan.outputs.run-id }}
           REPO_ID: ${{ github.repository_id }}
-        run: |
-          test "$OUTCOME" = failure && test "$DECISION" = fail && test "$STATUS" = complete
-          jq -e --arg id "$REPO_ID" --arg sha "$GITHUB_SHA" \
-            '.release.requested_by.repository_id == $id and .release.commit == $sha and .findings == 4' \
-            "$RUNNER_TEMP/service-runs/$RUN_ID/run.json"
-          token() { curl -sS --fail -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$1" | jq -r .value; }
-          post() { curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8070/v1/runs -H "Authorization: Bearer $1" -d "$2"; }
-          mine='{"app":"orders-api","version":"1","commit":"'"$GITHUB_SHA"'","env":"local"}'
-          # An app bound to another repository: refused.
-          test "$(post "$(token seamline-ci)" '{"app":"someone-elses-api","version":"1","commit":"'"$GITHUB_SHA"'","env":"local"}')" = 403
-          # A token minted for a different service: refused.
-          test "$(post "$(token some-other-service)" "$mine")" = 401
-          # A commit this job is not running at: refused.
-          test "$(post "$(token seamline-ci)" '{"app":"orders-api","version":"1","commit":"0000000000000000000000000000000000000000","env":"local"}')" = 403
-          # No token: refused.
-          test "$(post "" "$mine")" = 401
+        run: .github/actions/scan/test/pipeline-checks.sh
       - name: Harness service log
         if: always()
         run: cat "$RUNNER_TEMP/serve.log" 2>/dev/null || true
