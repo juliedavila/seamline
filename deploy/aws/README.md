@@ -47,7 +47,7 @@ terraform init
 terraform plan -var-file=my.tfvars
 ```
 
-`apps` and `ticket_scopes` take the same content as the registry's `apps` section and the proxy's ticket `scopes`, described in the top-level README.
+`apps` and `ticket_scopes` take the same content as the registry's `apps` section and the proxy's ticket `scopes`, described in [docs/pipelines.md](../../docs/pipelines.md#the-registry) and [docs/proxy.md](../../docs/proxy.md#job-tickets).
 
 ## First deployment checks
 
