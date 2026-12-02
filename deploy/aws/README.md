@@ -1,0 +1,69 @@
+# Seamline on AWS
+
+Terraform for running Seamline on ECS Fargate: the harness service, the scope proxy, and one task per plugin per scan.
+
+> **Not yet run on AWS.** CI checks that this Terraform is valid, builds the images, and exercises the task layout under Docker. Nobody has applied it to an account. Treat the first deployment as a test and work through [First deployment checks](#first-deployment-checks).
+
+## What it builds
+
+- **A VPC with private subnets only.** There is no internet gateway and no NAT gateway. AWS services are reached through VPC endpoints.
+- **The scope proxy** as a Fargate service, found by plugin tasks at `proxy.<name>.internal:8080`.
+- **The harness service** (`seamline serve`) as a Fargate service, with run records and gate baselines on EFS.
+- **One task definition per plugin**, each with three containers on one scratch volume.
+- **A transit bucket** that job files and plugin output pass through, emptied after a few days.
+- **IAM roles**: one for Fargate to pull images and inject configuration, one for the harness service. Plugin tasks and the proxy have none.
+
+## How a plugin runs
+
+| Container | Image | Does |
+| --- | --- | --- |
+| `fetch` | `seamline-io` | Downloads the job file, makes the work directory writable, installs the helper on the volume |
+| `plugin` | The plugin image, unchanged | Runs the plugin's own command, started through the helper so its exit is recorded |
+| `collect` | `seamline-io` | Waits for the plugin to exit, uploads its output, and ends the task |
+
+The harness uploads the job file to the transit bucket, then starts the task with per-run overrides: the job ticket for `plugin`, and presigned S3 URLs for `fetch` and `collect`. Afterwards it downloads the output archive and unpacks it as untrusted input.
+
+## What keeps a plugin contained
+
+- **Network.** The plugin security group allows traffic out to the scope proxy, to S3 through the gateway endpoint, and to the interface endpoints Fargate needs to pull the image and write logs. Nothing else, and the VPC has no route to the internet.
+- **No credentials.** The task has no task role. Reaching an AWS endpoint gets a plugin nothing.
+- **Storage by URL.** Each presigned URL allows one method on one object until shortly after the plugin's time limit. They are given to the helper containers, not to the plugin container.
+- **Targets.** Only the proxy's security group may reach `target_cidr_blocks`, and the proxy enforces the ticket and its own scopes on top.
+
+## What you must add
+
+- **Routing to your pre-production targets**: a peering connection or transit gateway attachment, and a rule on the targets' side admitting the proxy's security group. Never route this VPC to production.
+- **TLS and ingress for the harness service.** It listens on plain HTTP inside the VPC. Put a load balancer or gateway with a certificate in front, and make sure your CI runners can reach it.
+- **The identity broker and identity provider**, if you use personas. Pass the broker's address and network range in.
+- **Images.** Build and push `seamline-proxy`, `seamline-io` and each plugin with `deploy/local/Dockerfile` and the plugin Dockerfiles, and the harness with `deploy/aws/Dockerfile.harness`.
+- **The ticket signing key.** Run `seamline keygen`, store `ticket.key` in a Secrets Manager secret yourself, and pass its ARN. It is kept out of Terraform so it never enters Terraform state.
+
+## Use
+
+```sh
+cd deploy/aws
+cp example.tfvars my.tfvars   # then edit: every value in the example is a placeholder
+terraform init
+terraform plan -var-file=my.tfvars
+```
+
+`apps` and `ticket_scopes` take the same content as the registry's `apps` section and the proxy's ticket `scopes`, described in the top-level README.
+
+## First deployment checks
+
+These are the assumptions that only a real account can confirm. Check them in this order.
+
+1. **Tasks start.** In a VPC with no NAT, image pulls depend on the ECR endpoints and on the S3 endpoint policy allowing ECR's layer bucket. If a task stops with an image pull error, look there first.
+2. **The helper runs from the scratch volume.** The `plugin` container starts `/seamline/bin/seamline-io`, which `fetch` copied onto the shared volume. If Fargate refuses to execute from that volume, the plugin container fails at once and the task log says so.
+3. **The task ends.** `collect` is the only essential container. Confirm the task stops when it exits, and that a failed `fetch` stops the task instead of leaving it waiting.
+4. **Presigned URLs work through the gateway endpoint** and its policy, for both the download and the upload.
+5. **The harness role is enough** to run, describe and stop tasks. A missing permission shows up as an error in the run record.
+6. **Containment holds.** From a plugin task, confirm that a target is unreachable except through the proxy and that the internet is unreachable. The local stack's `deploy/local/smoke.sh` shows the checks to repeat.
+7. **Secrets Manager size.** The registry is stored as one secret, which holds up to 64 KB.
+
+## Known limits
+
+- One proxy task and one harness task. Budgets, runs in progress and used workload tokens are held in memory.
+- Plugin output in CloudWatch Logs is not copied into the run directory; the run's `stdout.log` names the task instead.
+- The ECS runner drives the AWS CLI, so the harness image carries it.
+- Presigned URLs are signed with the harness role's temporary credentials and stop working if those expire first.

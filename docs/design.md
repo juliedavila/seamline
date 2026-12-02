@@ -16,7 +16,7 @@ release pipeline -> orchestrator -> plugin runners -> scope proxy -> app under t
 | --- | --- | --- |
 | Scope proxy | Only egress for plugins. Enforces scope; holds and attaches sessions | Built |
 | Identity broker | Mints short-lived sessions through the real login path, against non-production issuers only | Built (Keycloak and OPA reference) |
-| Orchestrator | Turns a release into jobs with signed tickets, checks sign-in, runs plugins, validates findings, records the run | Built (local Docker runner) |
+| Orchestrator | Turns a release into jobs with signed tickets, checks sign-in, runs plugins, validates findings, records the run | Built (Docker runner verified; ECS Fargate runner written, not yet run on AWS) |
 | Plugins | One attack mechanic each, behind the contract | Three built |
 | Consumers | Release gate, vulnerability management sync | Gate built; sync planned |
 
