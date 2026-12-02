@@ -108,6 +108,10 @@ func (c *Client) anthropicRequest(system string, tools []ToolDef, history []Mess
 	var msgs []map[string]any
 	for _, m := range history {
 		var content []map[string]any
+		// In a turn that answers tool calls, the results come first.
+		for _, r := range m.Results {
+			content = append(content, map[string]any{"type": "tool_result", "tool_use_id": r.ID, "content": r.Content, "is_error": r.IsError})
+		}
 		if m.Text != "" {
 			content = append(content, map[string]any{"type": "text", "text": m.Text})
 		}
@@ -117,9 +121,6 @@ func (c *Client) anthropicRequest(system string, tools []ToolDef, history []Mess
 				input = map[string]any{}
 			}
 			content = append(content, map[string]any{"type": "tool_use", "id": call.ID, "name": call.Name, "input": input})
-		}
-		for _, r := range m.Results {
-			content = append(content, map[string]any{"type": "tool_result", "tool_use_id": r.ID, "content": r.Content, "is_error": r.IsError})
 		}
 		msgs = append(msgs, map[string]any{"role": m.Role, "content": content})
 	}
@@ -170,6 +171,9 @@ func (c *Client) openaiRequest(system string, tools []ToolDef, history []Message
 		if len(m.Results) > 0 {
 			for _, r := range m.Results {
 				msgs = append(msgs, map[string]any{"role": "tool", "tool_call_id": r.ID, "content": r.Content})
+			}
+			if m.Text != "" {
+				msgs = append(msgs, map[string]any{"role": "user", "content": m.Text})
 			}
 			continue
 		}

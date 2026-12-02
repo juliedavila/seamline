@@ -365,3 +365,41 @@ func TestModelOverHTTPS(t *testing.T) {
 		}
 	}
 }
+
+// A model that stops after one request is told, once, which operations it
+// never touched. If it goes on, good; if it says it is done again, it is.
+func TestTheAgentIsPressedOnceWhenItStopsEarly(t *testing.T) {
+	steps := []modeltest.Step{
+		call("http_request", map[string]any{"method": "GET", "path": "/whoami", "persona": "admin"}),
+		{Text: "DONE"},
+		call("http_request", map[string]any{"method": "GET", "path": "/orders/1", "persona": "customer_other"}),
+		{Text: "DONE"},
+		call("http_request", map[string]any{"method": "GET", "path": "/admin/users", "persona": "admin"}), // never reached
+	}
+	r := newRig(t, steps, readOnly, 50)
+	sum, err := r.run(agent.APIAnthropic, agent.Limits{MaxSteps: 20})
+	if err != nil || sum.Stopped != agent.StopDone || sum.Steps != 2 {
+		t.Fatalf("summary %+v err %v", sum, err)
+	}
+	seen := r.model.Seen()
+	if strings.Count(seen, "You have not yet sent a request to these operations") < 1 || !strings.Contains(seen, "GET /orders/{id}") {
+		t.Fatal("the model was not told what it had left untested")
+	}
+	if !strings.Contains(seen, "Steps used: 1 of 20.") {
+		t.Fatal("the model was not told how many steps it had used")
+	}
+	// What it touched is counted against the document, by operation.
+	if sum.OperationsTotal == 0 || sum.OperationsTested != 2 || len(sum.Untested) != sum.OperationsTotal-2 {
+		t.Fatalf("coverage: %d of %d, untested %v", sum.OperationsTested, sum.OperationsTotal, sum.Untested)
+	}
+	for _, op := range sum.Untested {
+		if op == "GET /whoami" || op == "GET /orders/{id}" {
+			t.Fatalf("%s was requested but is listed as untested", op)
+		}
+	}
+	// The same turn shapes are valid in the other API.
+	r = newRig(t, steps, readOnly, 50)
+	if sum, err := r.run(agent.APIOpenAI, agent.Limits{MaxSteps: 20}); err != nil || sum.Steps != 2 {
+		t.Fatalf("openai shape: %+v %v", sum, err)
+	}
+}

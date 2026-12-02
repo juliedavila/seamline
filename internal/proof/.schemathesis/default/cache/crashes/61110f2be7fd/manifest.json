@@ -1,0 +1,8 @@
+{
+  "format_version": 1,
+  "schemathesis_version": "4.34.4",
+  "schema_location": "../../../../../../../../../../tmp/TestSchemathesisFindsTheSeededServerError984712009/001/openapi.json",
+  "base_url": "http://127.0.0.1:42669",
+  "created_at": "2026-12-02T03:31:25.999504+00:00",
+  "tls_verify": true
+}

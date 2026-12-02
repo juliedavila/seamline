@@ -82,6 +82,19 @@ jobs:
             -out "$RUNNER_TEMP/runs" -state "$RUNNER_TEMP/state" > run.json || code=$?
           echo "seamline exited $code"
           jq '{status, problem, plugin: .plugins[0] | {status, problem, findings, summary}, gate: .gate | {decision, reasons}}' run.json
+      - name: What the agent did
+        if: steps.key.outputs.present == 'true'
+        run: |
+          dir="$RUNNER_TEMP/runs/$(jq -r .run_id run.json)"
+          echo "--- findings"
+          jq -r '"\(.unmapped.seamline.correlation_key)  confirmed=\(.unmapped.seamline.confirmed)  severity=\(.severity_id)  \(.finding_info.title)"' "$dir/findings.jsonl" || true
+          echo "--- coverage"
+          jq '.plugins[0].summary | {operations_tested, operations_total, untested_operations}' run.json
+          # The transcript is already redacted; this is a digest of it.
+          echo "--- transcript"
+          jq -r 'if .kind == "model" then "[\(.step)] model (\(.tool_calls) tool calls): \(.text | gsub("\\s+"; " ") | .[0:300])"
+                 else "[\(.step)] \(.name) \(.input | .[0:220])\n      -> \(.result | tostring | .[0:260])" end' \
+            "$dir/agent/work/out/agent-transcript.jsonl" || true
       - name: Containment held
         if: steps.key.outputs.present == 'true'
         run: |
