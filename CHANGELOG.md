@@ -21,9 +21,10 @@ The first public release. It implements spec 0.1.
 
 - **AWS target.** An ECS Fargate runner and Terraform for a VPC with no internet route. CI validates the Terraform and exercises the task layout under Docker. An opt-in workflow applies it to AWS's local emulator. Nobody has applied it to an account.
 
-**Not yet exercised at all:**
+**Not yet exercised:**
 
 - The Jenkins shared-library step in `examples/jenkins`. The script it wraps is tested.
-- The release workflow's push and signing steps, until this release is cut.
+
+The nine container images for this release, with their digests, are listed in [docs/supply-chain.md](docs/supply-chain.md#published-images).
 
 Known limits are listed in the [README](README.md#what-is-not-done) and on each component's page under `docs/`.
