@@ -10,7 +10,7 @@ COPY internal ./internal
 COPY spec ./spec
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/plugin ./cmd/plugin-schemathesis
 
-FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
 # Pinned to the version the adapter's report parser was written against.
 # Every Python package is installed at an exact version and checked against
 # a hash. To change a version, edit requirements.in and regenerate
