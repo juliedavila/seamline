@@ -50,4 +50,71 @@ The step fails unless the gate passes, and it also fails if the harness is unrea
 
 Other CI systems that issue OIDC workload tokens fit the same binding: set `issuer`, `audience`, the claims to `match`, and `commit_claim` if the commit is not in `sha`.
 
-Current limits: `seamline serve` speaks plain HTTP unless given a certificate, so put it behind TLS; the runners must be able to reach it; and the build that ships is tied to the scan by commit only, not by image digest.
+## Pipelines that cannot prove their job
+
+Some CI systems give a job no identity of its own. The usual case is a shared build server: every job on it can obtain the same application credential, so a token shows which application is asking, but not which job, branch or commit. A token like that cannot carry the binding above.
+
+**For these pipelines the harness takes one thing from the request, a release ID, and looks the release up itself** in the organization's release record system. The commit and version come from the record. Nothing else the pipeline says is believed.
+
+Tell the harness how to read a record, once, in the registry:
+
+```json
+"release_source": {
+  "url": "https://releases.example.test/v1/releases/{id}",
+  "token_env": "SEAMLINE_RELEASES_TOKEN",
+  "fields": { "component": "component.name", "commit": "artifact.commit", "version": "artifact.version" },
+  "require": { "status": ["open", "approved"] }
+}
+```
+
+Then bind the app:
+
+```json
+"pipeline": {
+  "issuer": "https://idp.example.test",
+  "audience": "https://seamline.example.test",
+  "match": { "client_id": ["orders-api-deployer"] },
+  "commit_from": "release_source",
+  "release_component": "orders",
+  "reveal": "decision"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `release_source.url` | The record's address, with `{id}` where the release ID goes |
+| `release_source.token_env` | Environment variable holding the harness's own read-only credential for the release system. `header` and `prefix` change how it is sent; the default is `Authorization: Bearer` |
+| `release_source.fields` | Where the component, commit and version are in the record, as dot-separated paths. Defaults: `component`, `commit`, `version` |
+| `release_source.require` | Values a record must have before it is scanned |
+| `commit_from` | `release_source` to take the commit from the record. The default, `token`, takes it from the workload token |
+| `release_component` | The app's name in the release system, when it differs from its name in the registry |
+| `reveal` | `decision` lets the caller read back the scan's status, the finding count and the gate's decision, and nothing else. The default, `record`, is the whole run record |
+
+What the service does with a request under this binding:
+
+1. Verifies the token and the `match` claims, as for any pipeline.
+2. Reads the release record with its own credential. A release ID that is malformed never leaves the harness.
+3. Refuses if the record does not exist, is not in a required state, names no commit, or belongs to another component.
+4. Scans the commit the record names, and records the release ID on the run and on every event sent to the sinks.
+
+If the release system cannot be read, the service answers 502. That is an error to retry, not a pass and not a scan of whatever the pipeline claimed.
+
+**What this binding does not give you.** Anyone who can obtain the same token can start a scan of the app's release, and can do so repeatedly: there is no per-job token to hold to one run. They cannot choose what is scanned, where, or how it is judged, and one scan per app and environment runs at a time. Use `"reveal": "decision"` so they also learn nothing about the app's flaws; the full record goes to the sinks. A GitHub binding cannot use `commit_from: release_source`, because that would only weaken it.
+
+**Where the decision is enforced.** With this binding the pipeline need not wait for the scan. Every finished run is sent to the sinks as a `seamline.run.finished` event that carries the gate's decision and the release ID (the webhook sink signs it), so the system that approves production releases can require a passing decision for that release. See [sinks](sinks.md).
+
+A job requests the scan with `examples/jenkins/resources/seamline/request-scan.sh`, which needs only `curl`:
+
+```sh
+SEAMLINE_URL=https://seamline.example.test SEAMLINE_APP=orders-api SEAMLINE_ENV=qa \
+SEAMLINE_RELEASE_ID="$RELEASE_ID" SEAMLINE_TOKEN_COMMAND=./get-token.sh \
+  sh request-scan.sh
+```
+
+It starts the scan and returns. With `SEAMLINE_WAIT=1` it waits and exits with the gate's verdict instead. `examples/jenkins/vars/seamlineScan.groovy` wraps it as a Jenkins shared-library step; that wrapper has not yet been run on a Jenkins.
+
+Move an app to the ordinary binding as soon as its CI system can issue per-job tokens that name the commit.
+
+## Current limits
+
+`seamline serve` speaks plain HTTP unless given a certificate, so put it behind TLS; the runners must be able to reach it; and the build that ships is tied to the scan by commit only, not by image digest.

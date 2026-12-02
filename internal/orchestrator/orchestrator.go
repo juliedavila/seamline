@@ -35,6 +35,9 @@ type Release struct {
 	// OpenAPIFile is the app's OpenAPI document, checked out from the
 	// repository at the released commit.
 	OpenAPIFile string `json:"-"`
+	// ReleaseID is the release's ID in the organization's release record
+	// system, when the harness looked the release up there.
+	ReleaseID string `json:"release_id,omitempty"`
 	// RunID presets the run's ID. Empty means a new one.
 	RunID string `json:"-"`
 	// RequestedBy records which pipeline asked for the run, from its

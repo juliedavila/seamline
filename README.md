@@ -125,7 +125,7 @@ docs/            design, threat model, and one page per component
 - **The proxy authenticates to the broker with a shared token**, not a workload identity.
 - **Keys and test passwords come from files and the environment.** A deployment should use a key management service and a secret store.
 - **Plugins run one after another.**
-- **Jenkins and other CI systems** fit the pipeline binding if they issue OIDC workload tokens, but only the GitHub Action is written.
+- **Jenkins has not been run.** A request script and a shared-library step are in `examples/jenkins`, for CI systems with or without per-job tokens ([docs/pipelines.md](docs/pipelines.md#pipelines-that-cannot-prove-their-job)). The script is tested against the harness service; the Jenkins step itself has not been run on a Jenkins.
 
 Each component's page lists its own current limits.
 
