@@ -72,7 +72,6 @@ jobs:
       id-token: write # the release-scan steps prove this job's identity to the harness
     env:
       COMPOSE_FILE: deploy/local/compose.yaml
-      SEAMLINE_CHECK_WORK: ${{ runner.temp }}
       SEAMLINE_CHECK_COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -82,7 +81,10 @@ jobs:
       # Every check below lives in deploy/local/check.sh, which runs the same
       # way on a laptop. One step per stage keeps failures easy to find.
       - name: Build and start the stack
-        run: deploy/local/check.sh up
+        run: |
+          # Later steps find the binary and the runs here.
+          echo "SEAMLINE_CHECK_WORK=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          SEAMLINE_CHECK_WORK="$RUNNER_TEMP" deploy/local/check.sh up
       - name: Negative test - a production stand-in refuses test sessions
         run: deploy/local/check.sh negative
       - name: Smoke test from inside the sandbox network
