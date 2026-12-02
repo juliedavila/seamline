@@ -67,7 +67,7 @@ Follow [Get started](../README.md#get-started) in the README. Nothing is configu
 
 **What you add.**
 
-1. **Bind each app to its one pipeline** in the registry: the CI issuer, an audience, and the claims the workload token must carry. For GitHub Actions that is the repository's numeric ID and a ref or environment. An app with no binding cannot be scanned through the service. Reference: [pipelines](pipelines.md#pipelines).
+1. **Bind each app to its one pipeline** in the registry: the CI issuer, an audience, and the claims the workload token must carry. For GitHub Actions that is the repository's numeric ID and a ref or environment. An app with no binding cannot be scanned through the service. Reference: [pipelines](pipelines.md#pipelines). If your CI system gives jobs no identity of their own, as a shared Jenkins controller does, use a [release-source binding](pipelines.md#pipelines-that-cannot-prove-their-job) instead: the harness reads the commit from your release record system.
 2. **Start the service with TLS**: `seamline serve -registry <file> -key <ticket.key> -listen <addr> -tls-cert <file> -tls-key <file>`, or put it behind a load balancer that terminates TLS. CI runners must be able to reach it.
 3. **Add the scan step to each pipeline**, pinned to a commit of this repository, and make the job a required check. Example: `examples/github-actions/release-scan.yml`.
 4. **Send results to a central store** by listing sinks in the registry. Reference: [sinks](sinks.md). A run that cannot be recorded becomes an error, so check the sink before relying on the gate.

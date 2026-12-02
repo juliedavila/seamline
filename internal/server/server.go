@@ -5,6 +5,10 @@
 // pipeline binding in the registry. What the pipeline says about itself in
 // the request counts for nothing: a run is tied to the repository, the ref
 // and the commit the token names.
+//
+// A pipeline whose token names no commit hands over a release ID instead,
+// and the service reads the commit from the organization's release record.
+// Either way the commit comes from something the pipeline does not write.
 package server
 
 import (
@@ -22,8 +26,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/juliedavila/seamline/internal/gate"
 	"github.com/juliedavila/seamline/internal/oidc"
 	"github.com/juliedavila/seamline/internal/orchestrator"
+	"github.com/juliedavila/seamline/internal/releasesource"
 )
 
 // Server accepts scan requests from pipelines.
@@ -56,6 +62,10 @@ type Request struct {
 	Commit  string `json:"commit"`
 	Env     string `json:"env"`
 	Profile string `json:"profile,omitempty"`
+	// ReleaseID is the release's ID in the release record system. Required,
+	// and the only thing believed, when the app's binding takes its commit
+	// from the release source; Version and Commit are then ignored.
+	ReleaseID string `json:"release_id,omitempty"`
 	// OpenAPI is the app's OpenAPI document, as text, from the repository
 	// at the released commit.
 	OpenAPI string `json:"openapi,omitempty"`
@@ -181,16 +191,27 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 	}
 	binding := s.Orch.Registry.Apps[req.App].Pipeline
 
-	// The commit is the token's, not the request's. A pipeline cannot have
+	// The commit is never the request's own word. A pipeline cannot have
 	// one commit scanned while it runs at, and ships, another.
-	commitClaim := binding.CommitClaim
-	if commitClaim == "" {
-		commitClaim = "sha"
-	}
-	tokenCommit := claimString(claims[commitClaim])
-	if tokenCommit == "" || req.Commit != tokenCommit {
-		fail(w, &httpError{http.StatusForbidden, "the commit in the request is not the commit this pipeline is running at"})
-		return
+	fromRecord := binding.CommitFrom == orchestrator.CommitFromReleaseSource
+	if fromRecord {
+		// This token names no commit, so the harness reads the release
+		// record itself.
+		if err := s.fromReleaseRecord(r.Context(), &req, binding); err != nil {
+			fail(w, err)
+			return
+		}
+	} else {
+		req.ReleaseID = ""
+		commitClaim := binding.CommitClaim
+		if commitClaim == "" {
+			commitClaim = "sha"
+		}
+		tokenCommit := claimString(claims[commitClaim])
+		if tokenCommit == "" || req.Commit != tokenCommit {
+			fail(w, &httpError{http.StatusForbidden, "the commit in the request is not the commit this pipeline is running at"})
+			return
+		}
 	}
 
 	runID, err := orchestrator.NewRunID()
@@ -217,12 +238,16 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// One token, one run: a captured token cannot be replayed to start more.
+	// That rule needs a token minted per job. A binding that reads the
+	// release record has a longer-lived token shared by many jobs, so it
+	// relies on the other limits: the record decides what is scanned, and
+	// one scan runs per app and environment at a time.
 	jti := claimString(claims["jti"])
 	if jti == "" {
-		jti = claimString(claims["iat"]) + "/" + tokenCommit + "/" + claimString(claims["sub"])
+		jti = claimString(claims["iat"]) + "/" + req.Commit + "/" + claimString(claims["sub"])
 	}
 	replay := false
-	if _, used := s.seen[binding.Issuer+"\x00"+jti]; used {
+	if _, used := s.seen[binding.Issuer+"\x00"+jti]; used && !fromRecord {
 		replay = true
 	}
 	slot := req.App + "/" + req.Env
@@ -252,7 +277,7 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rel := orchestrator.Release{App: req.App, Version: req.Version, Commit: req.Commit, Env: req.Env, Profile: req.Profile,
-		RunID: runID, RequestedBy: requestedBy(binding.Issuer, claims)}
+		ReleaseID: req.ReleaseID, RunID: runID, RequestedBy: requestedBy(binding.Issuer, claims)}
 	inbox := ""
 	if req.OpenAPI != "" {
 		dir, err := os.MkdirTemp("", "seamline-inbox-")
@@ -284,6 +309,42 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, Status{RunID: runID, State: "running"})
 }
 
+// fromReleaseRecord replaces what the request says about the release with
+// what the release record says.
+func (s *Server) fromReleaseRecord(ctx context.Context, req *Request, b *orchestrator.Pipeline) error {
+	if !releasesource.ValidID(req.ReleaseID) {
+		return &httpError{http.StatusBadRequest, "this app's scans are requested by release_id"}
+	}
+	rec, err := s.Orch.Registry.ReleaseSource.Lookup(ctx, s.HTTP, req.ReleaseID)
+	switch {
+	case errors.Is(err, releasesource.ErrRefused):
+		s.Log.Warn("release", "decision", "deny", "app", req.App, "release", req.ReleaseID, "reason", err.Error())
+		return &httpError{http.StatusForbidden, "the release record does not allow this scan"}
+	case err != nil:
+		// Not a refusal and not a pass: the pipeline should try again.
+		s.Log.Error("release", "app", req.App, "release", req.ReleaseID, "problem", err.Error())
+		return &httpError{http.StatusBadGateway, "the release record could not be read"}
+	}
+	component := b.ReleaseComponent
+	if component == "" {
+		component = req.App
+	}
+	if rec.Component != component {
+		// A release of another component: the same answer as for another
+		// pipeline's app.
+		s.Log.Warn("release", "decision", "deny", "app", req.App, "release", req.ReleaseID, "reason", "the release belongs to another component", "component", rec.Component)
+		return &httpError{http.StatusForbidden, "this pipeline may not request scans of that app"}
+	}
+	req.Commit = rec.Commit
+	if rec.Version != "" {
+		req.Version = rec.Version
+	}
+	if req.Version == "" {
+		req.Version = req.ReleaseID
+	}
+	return nil
+}
+
 func (s *Server) release(runID, slot string, rec orchestrator.Record) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -297,7 +358,7 @@ func (s *Server) release(runID, slot string, rec orchestrator.Record) {
 // requestedBy keeps the token claims worth recording with the run.
 func requestedBy(issuer string, claims map[string]any) map[string]string {
 	out := map[string]string{"issuer": issuer}
-	for _, k := range []string{"sub", "repository", "repository_id", "ref", "sha", "workflow_ref", "job_workflow_ref", "environment", "event_name", "run_id", "actor"} {
+	for _, k := range []string{"sub", "repository", "repository_id", "ref", "sha", "workflow_ref", "job_workflow_ref", "environment", "event_name", "run_id", "actor", "client_id", "azp"} {
 		if v := claimString(claims[k]); v != "" {
 			out[k] = v
 		}
@@ -344,7 +405,24 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request, runID string) {
 		writeJSON(w, http.StatusOK, Status{RunID: runID, State: "running"})
 		return
 	}
+	if s.Orch.Registry.Apps[app].Pipeline.Reveal == orchestrator.RevealDecision {
+		rec = decisionOnly(*rec)
+	}
 	writeJSON(w, http.StatusOK, Status{RunID: runID, State: "finished", Record: rec})
+}
+
+// decisionOnly keeps what a pipeline needs to act on a run and nothing that
+// describes the app's flaws: no finding, no plugin output, no reason text.
+// The full record is in the harness's sinks.
+func decisionOnly(rec orchestrator.Record) *orchestrator.Record {
+	out := orchestrator.Record{RunID: rec.RunID, Release: rec.Release, Status: rec.Status,
+		Started: rec.Started, Finished: rec.Finished, Findings: rec.Findings, Plugins: []orchestrator.PluginResult{}}
+	out.Release.RequestedBy = nil
+	if rec.Gate != nil {
+		out.Gate = &gate.Decision{Decision: rec.Gate.Decision, Mode: rec.Gate.Mode, BlocksRelease: rec.Gate.BlocksRelease,
+			Reasons: []string{}, Blocking: []gate.Flaw{}, Warnings: []gate.Flaw{}}
+	}
+	return &out
 }
 
 func fail(w http.ResponseWriter, err error) {

@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/juliedavila/seamline/internal/gate"
+	"github.com/juliedavila/seamline/internal/releasesource"
 	"github.com/juliedavila/seamline/internal/sink"
 )
 
@@ -109,6 +110,9 @@ type Registry struct {
 	Apps     map[string]App    `json:"apps"`
 	// Sinks are where finished runs are sent: a bucket, a webhook, a queue.
 	Sinks []sink.Config `json:"sinks,omitempty"`
+	// ReleaseSource is where the harness looks releases up for itself, for
+	// pipelines that cannot prove which commit they run at.
+	ReleaseSource *releasesource.Config `json:"release_source,omitempty"`
 }
 
 // LoadRegistry reads and validates a registry file.
@@ -149,6 +153,11 @@ func (r Registry) Validate() error {
 			return fmt.Errorf("registry: %w", err)
 		}
 	}
+	if r.ReleaseSource != nil {
+		if err := r.ReleaseSource.Validate(); err != nil {
+			return fmt.Errorf("registry: %w", err)
+		}
+	}
 	for name, p := range r.Plugins {
 		if len(p.Services) > 0 && p.ServiceRequests <= 0 {
 			return fmt.Errorf("registry: plugin %q uses services, so it needs service_requests", name)
@@ -177,6 +186,9 @@ func (r Registry) Validate() error {
 		if app.Pipeline != nil {
 			if err := app.Pipeline.validate(); err != nil {
 				return fmt.Errorf("registry: app %q: %w", name, err)
+			}
+			if app.Pipeline.CommitFrom == CommitFromReleaseSource && r.ReleaseSource == nil {
+				return fmt.Errorf("registry: app %q takes its commit from the release source, but the registry has no release_source", name)
 			}
 		}
 		if app.Gate != nil {
@@ -227,7 +239,30 @@ type Pipeline struct {
 	// CommitClaim names the claim holding the commit the pipeline runs at.
 	// The release's commit must equal it. Default "sha".
 	CommitClaim string `json:"commit_claim,omitempty"`
+
+	// CommitFrom says where the commit to scan comes from. "token" (the
+	// default) takes it from the workload token. "release_source" is for a
+	// pipeline whose token names no commit: the pipeline hands over a
+	// release ID and the harness reads the commit from the release record.
+	CommitFrom string `json:"commit_from,omitempty"`
+	// ReleaseComponent is the app's name in the release record system, when
+	// it differs from its name in this registry.
+	ReleaseComponent string `json:"release_component,omitempty"`
+	// Reveal says how much of a run the pipeline may read back. "record"
+	// (the default) is the whole run record. "decision" is the status, the
+	// finding count and the gate's decision only: use it when the token
+	// identifies less than one pipeline, so that anyone else who can obtain
+	// the same token learns nothing about the app's flaws.
+	Reveal string `json:"reveal,omitempty"`
 }
+
+// The values of Pipeline.CommitFrom and Pipeline.Reveal.
+const (
+	CommitFromToken         = "token"
+	CommitFromReleaseSource = "release_source"
+	RevealRecord            = "record"
+	RevealDecision          = "decision"
+)
 
 // GitHubIssuer is the issuer of GitHub Actions workload tokens.
 const GitHubIssuer = "https://token.actions.githubusercontent.com"
@@ -247,7 +282,23 @@ func (p Pipeline) validate() error {
 			return fmt.Errorf("pipeline claim %q lists no accepted values", claim)
 		}
 	}
+	switch p.CommitFrom {
+	case "", CommitFromToken, CommitFromReleaseSource:
+	default:
+		return fmt.Errorf("pipeline commit_from %q must be token or release_source", p.CommitFrom)
+	}
+	switch p.Reveal {
+	case "", RevealRecord, RevealDecision:
+	default:
+		return fmt.Errorf("pipeline reveal %q must be record or decision", p.Reveal)
+	}
+	if p.CommitFrom == CommitFromReleaseSource && p.CommitClaim != "" {
+		return errors.New("pipeline sets both commit_claim and commit_from release_source; choose one")
+	}
 	if p.Issuer == GitHubIssuer {
+		if p.CommitFrom == CommitFromReleaseSource {
+			return errors.New("a GitHub pipeline's token names its commit; commit_from release_source would only weaken it")
+		}
 		// A repository name can be renamed or re-registered by someone
 		// else; its numeric ID cannot.
 		if len(p.Match["repository_id"]) == 0 {
