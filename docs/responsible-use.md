@@ -11,4 +11,4 @@ Seamline sends attack traffic. Using it against systems you do not own or are no
 
 ## Reporting a vulnerability in Seamline
 
-Please report security issues privately through the repository's security advisory feature, not in a public issue. Use neutral examples and do not include details of any real environment.
+See [SECURITY.md](../SECURITY.md).
