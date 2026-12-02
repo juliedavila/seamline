@@ -1,0 +1,261 @@
+// The registry: the harness's own record of apps, environments, plugins and
+// pipeline bindings. It decides what a release may be scanned with; the
+// scanned repository does not.
+
+package orchestrator
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/juliedavila/seamline/internal/configsrc"
+	"github.com/juliedavila/seamline/internal/envname"
+	"net/url"
+	"strings"
+
+	"github.com/juliedavila/seamline/internal/gate"
+	"github.com/juliedavila/seamline/internal/sink"
+)
+
+// Plugin is one entry in the registry's plugin catalogue.
+type Plugin struct {
+	// Image is the container image, for the docker runner.
+	Image string `json:"image,omitempty"`
+	// Command is the program to start, for the exec runner.
+	Command []string `json:"command,omitempty"`
+	// TaskDefinition is the ECS task definition (family or ARN), for the
+	// ecs runner.
+	TaskDefinition string `json:"task_definition,omitempty"`
+	// ReadOnly plugins get a ticket that allows only GET, HEAD and OPTIONS,
+	// whatever the app's own method list says.
+	ReadOnly bool `json:"read_only,omitempty"`
+	// Services are proxy services the plugin needs, such as "model" for an
+	// agent plugin, and ServiceRequests is its budget for calling them. A
+	// plugin gets a service only for apps that allow it.
+	Services        []string `json:"services,omitempty"`
+	ServiceRequests int64    `json:"service_requests,omitempty"`
+	// Env is extra, non-secret configuration for the plugin, such as which
+	// model to use. Secrets never go here: a plugin holds none.
+	Env map[string]string `json:"env,omitempty"`
+}
+
+// Environment is one deployed, pre-production copy of an app.
+type Environment struct {
+	BaseURL string `json:"base_url"`
+	// Hosts are the host:port targets a job may reach. The scope proxy has
+	// its own list and refuses a ticket that goes beyond it.
+	Hosts []string `json:"hosts"`
+}
+
+// Profile says which plugins run and how much they may do.
+type Profile struct {
+	Plugins     []string `json:"plugins"`
+	MaxRequests int64    `json:"max_requests"`
+	MaxMinutes  int      `json:"max_minutes"`
+}
+
+// App is everything the harness knows about one application.
+type App struct {
+	Environments map[string]Environment `json:"environments"`
+	Personas     []string               `json:"personas,omitempty"`
+	// CanaryPath is an endpoint that answers 2xx only to a signed-in caller.
+	// Required when the app has personas.
+	CanaryPath string             `json:"canary_path,omitempty"`
+	Methods    []string           `json:"methods,omitempty"`
+	DenyPaths  []string           `json:"deny_paths,omitempty"`
+	Profiles   map[string]Profile `json:"profiles"`
+	// AllowServices lists the proxy services plugins may use while scanning
+	// this app. Listing "model" is the decision that an AI agent may see
+	// this app's (redacted) responses.
+	AllowServices []string `json:"allow_services,omitempty"`
+	// Gate is the release gate policy. Without one a run reports findings
+	// and decides nothing.
+	Gate *gate.Policy `json:"gate,omitempty"`
+	// Pipeline is the pipeline allowed to request scans of this app through
+	// the harness service. Without one the service refuses the app.
+	Pipeline *Pipeline `json:"pipeline,omitempty"`
+}
+
+// RunnerConfig says how plugins are started.
+type RunnerConfig struct {
+	Kind string `json:"kind"` // "docker", "ecs" or "exec"
+	// Network is the Docker network plugins are attached to: the sandbox
+	// network, whose only neighbour is the scope proxy.
+	Network string `json:"network,omitempty"`
+
+	// The rest is for the ecs runner.
+	Region  string `json:"region,omitempty"`
+	Cluster string `json:"cluster,omitempty"`
+	// Subnets and SecurityGroups place plugin tasks in the sandbox: private
+	// subnets, and a security group whose only ways out are the scope proxy
+	// and S3.
+	Subnets        []string `json:"subnets,omitempty"`
+	SecurityGroups []string `json:"security_groups,omitempty"`
+	// Bucket holds job files and plugin output in transit; Prefix is an
+	// optional key prefix.
+	Bucket string `json:"bucket,omitempty"`
+	Prefix string `json:"prefix,omitempty"`
+}
+
+// Registry is the harness-owned source of truth for a run. It is never read
+// from the repository being scanned.
+type Registry struct {
+	// ProxyURL is the scope proxy's address as plugins see it.
+	ProxyURL string            `json:"proxy_url"`
+	Runner   RunnerConfig      `json:"runner"`
+	Canary   Plugin            `json:"canary"`
+	Plugins  map[string]Plugin `json:"plugins"`
+	Apps     map[string]App    `json:"apps"`
+	// Sinks are where finished runs are sent: a bucket, a webhook, a queue.
+	Sinks []sink.Config `json:"sinks,omitempty"`
+}
+
+// LoadRegistry reads and validates a registry file.
+func LoadRegistry(file string) (Registry, error) {
+	var r Registry
+	b, err := configsrc.Read(file)
+	if err != nil {
+		return r, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&r); err != nil {
+		return r, fmt.Errorf("parse %s: %w", file, err)
+	}
+	return r, r.Validate()
+}
+
+// Validate reports the first problem in the registry.
+func (r Registry) Validate() error {
+	u, err := url.Parse(r.ProxyURL)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
+		return errors.New("registry: proxy_url must be an http(s) URL without credentials")
+	}
+	if r.Runner.Kind != "docker" && r.Runner.Kind != "exec" && r.Runner.Kind != "ecs" {
+		return errors.New(`registry: runner.kind must be "docker", "ecs" or "exec"`)
+	}
+	if c := r.Runner; c.Kind == "ecs" && (c.Region == "" || c.Cluster == "" || c.Bucket == "" || len(c.Subnets) == 0 || len(c.SecurityGroups) == 0) {
+		return errors.New("registry: the ecs runner needs region, cluster, bucket, subnets and security_groups")
+	}
+	if r.Runner.Kind == "docker" && r.Runner.Network == "" {
+		return errors.New("registry: the docker runner needs the sandbox network's name")
+	}
+	if len(r.Apps) == 0 {
+		return errors.New("registry: at least one app is required")
+	}
+	for _, s := range r.Sinks {
+		if err := s.Validate(); err != nil {
+			return fmt.Errorf("registry: %w", err)
+		}
+	}
+	for name, p := range r.Plugins {
+		if len(p.Services) > 0 && p.ServiceRequests <= 0 {
+			return fmt.Errorf("registry: plugin %q uses services, so it needs service_requests", name)
+		}
+		for key := range p.Env {
+			if strings.HasPrefix(key, "SEAMLINE_PROXY") || key == "SEAMLINE_JOB" || key == "SEAMLINE_WORK" {
+				return fmt.Errorf("registry: plugin %q may not set %s", name, key)
+			}
+		}
+	}
+	for name, app := range r.Apps {
+		if len(app.Environments) == 0 || len(app.Profiles) == 0 {
+			return fmt.Errorf("registry: app %q needs environments and profiles", name)
+		}
+		for envName, env := range app.Environments {
+			if envname.Production(envName) {
+				return fmt.Errorf("registry: app %q lists a production environment; Seamline scans pre-production only", name)
+			}
+			if !strings.HasPrefix(env.BaseURL, "http://") && !strings.HasPrefix(env.BaseURL, "https://") {
+				return fmt.Errorf("registry: app %q environment %q needs a base_url", name, envName)
+			}
+			if len(env.Hosts) == 0 {
+				return fmt.Errorf("registry: app %q environment %q needs hosts", name, envName)
+			}
+		}
+		if app.Pipeline != nil {
+			if err := app.Pipeline.validate(); err != nil {
+				return fmt.Errorf("registry: app %q: %w", name, err)
+			}
+		}
+		if app.Gate != nil {
+			if err := app.Gate.Validate(); err != nil {
+				return fmt.Errorf("registry: app %q: %w", name, err)
+			}
+		}
+		if len(app.Personas) > 0 && !strings.HasPrefix(app.CanaryPath, "/") {
+			return fmt.Errorf("registry: app %q has personas, so it needs a canary_path", name)
+		}
+		for pname, p := range app.Profiles {
+			if len(p.Plugins) == 0 || p.MaxRequests <= 0 || p.MaxMinutes <= 0 {
+				return fmt.Errorf("registry: app %q profile %q needs plugins, max_requests and max_minutes", name, pname)
+			}
+			for _, plugin := range p.Plugins {
+				def, ok := r.Plugins[plugin]
+				if !ok {
+					return fmt.Errorf("registry: app %q profile %q names unknown plugin %q", name, pname, plugin)
+				}
+				for _, svc := range def.Services {
+					allowed := false
+					for _, a := range app.AllowServices {
+						allowed = allowed || a == svc
+					}
+					if !allowed {
+						return fmt.Errorf("registry: app %q profile %q runs plugin %q, which needs the %q service the app does not allow", name, pname, plugin, svc)
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// Pipeline binds an app to the one pipeline allowed to request its scans.
+// The harness verifies the pipeline's workload token and compares its
+// claims with Match; nothing the pipeline merely says about itself counts.
+type Pipeline struct {
+	// Issuer is the OIDC issuer of the pipeline's workload tokens, for
+	// example https://token.actions.githubusercontent.com.
+	Issuer string `json:"issuer"`
+	// Audience is the audience the token must be issued for: this harness.
+	Audience string `json:"audience"`
+	// Match lists, per claim, the values that are accepted. Every claim
+	// listed must match. Bind to identifiers that cannot be renamed or
+	// reused, such as GitHub's repository_id, never to a name alone.
+	Match map[string][]string `json:"match"`
+	// CommitClaim names the claim holding the commit the pipeline runs at.
+	// The release's commit must equal it. Default "sha".
+	CommitClaim string `json:"commit_claim,omitempty"`
+}
+
+// GitHubIssuer is the issuer of GitHub Actions workload tokens.
+const GitHubIssuer = "https://token.actions.githubusercontent.com"
+
+func (p Pipeline) validate() error {
+	if !strings.HasPrefix(p.Issuer, "https://") && !strings.HasPrefix(p.Issuer, "http://") {
+		return errors.New("pipeline needs an issuer URL")
+	}
+	if p.Audience == "" {
+		return errors.New("pipeline needs an audience, so a token minted for another service is refused")
+	}
+	if len(p.Match) == 0 {
+		return errors.New("pipeline needs at least one claim to match")
+	}
+	for claim, values := range p.Match {
+		if len(values) == 0 {
+			return fmt.Errorf("pipeline claim %q lists no accepted values", claim)
+		}
+	}
+	if p.Issuer == GitHubIssuer {
+		// A repository name can be renamed or re-registered by someone
+		// else; its numeric ID cannot.
+		if len(p.Match["repository_id"]) == 0 {
+			return errors.New("a GitHub pipeline must match on repository_id")
+		}
+		if len(p.Match["ref"]) == 0 && len(p.Match["environment"]) == 0 {
+			return errors.New("a GitHub pipeline must match on ref or environment, or any branch and any pull request could request a scan")
+		}
+	}
+	return nil
+}
