@@ -24,6 +24,33 @@ jobs:
       - name: Test
         run: go test -race ./...
 
+  # The AWS target is not deployed from CI: there is no AWS account behind
+  # this repository. This job checks what can be checked without one.
+  aws-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
+      - name: Terraform formatting
+        run: terraform -chdir=deploy/aws fmt -check -diff
+      - name: Terraform validate
+        run: |
+          terraform -chdir=deploy/aws init -backend=false -input=false
+          terraform -chdir=deploy/aws validate
+      - name: Build the images the AWS target adds
+        run: |
+          docker build -q -f deploy/aws/Dockerfile.harness -t seamline-harness:ci .
+          docker build -q -f deploy/local/Dockerfile --build-arg CMD=seamline-io -t seamline-io:ci .
+          docker build -q -f plugins/schemathesis/Dockerfile -t seamline-plugin-schemathesis:ci .
+      - name: The harness image has the seamline CLI and the AWS CLI
+        run: |
+          docker run --rm --entrypoint aws seamline-harness:ci --version
+          docker run --rm seamline-harness:ci 2>&1 | grep -q "seamline serve"
+      - name: The task's three-container layout works, with Docker in place of Fargate
+        run: deploy/aws/test/task-layout.sh seamline-io:ci seamline-plugin-schemathesis:ci
+
   # Runs the local reference stack for real: builds the images, starts the
   # proxy, the demo API, Keycloak, OPA and the identity broker on isolated
   # networks, and runs the checks from containers that can only reach what a

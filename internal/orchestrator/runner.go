@@ -16,6 +16,8 @@ func NewRunner(c RunnerConfig) (Runner, error) {
 	switch c.Kind {
 	case "docker":
 		return &DockerRunner{Network: c.Network}, nil
+	case "ecs":
+		return &ECSRunner{Config: c}, nil
 	case "exec":
 		return &ExecRunner{}, nil
 	}
