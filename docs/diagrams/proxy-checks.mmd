@@ -1,0 +1,19 @@
+flowchart TB
+  IN(["Request from a plugin"])
+  subgraph checks["Every check must pass, in this order"]
+    direction TB
+    C1["1 Ticket is signed by the harness, unexpired,<br/>and within this proxy's ceiling for the app"]
+    C2["2 Host is in the job's scope"]
+    C3["3 Method is allowed and the path is not denied"]
+    C4["4 If a persona is named: the broker issues a session<br/>from an allowed non-production issuer"]
+    C5["5 The job has request budget left"]
+    C6["6 The name resolves to an address that is<br/>not link-local or a metadata service"]
+    C1 --> C2 --> C3 --> C4 --> C5 --> C6
+  end
+  OUT["Forwarded to the address that was checked,<br/>with the session attached"]
+  RESP(["Response to the plugin,<br/>session cookies stripped"])
+  DENY(["Blocked, with a reason the plugin can read.<br/>Nothing is sent to the app"])
+
+  IN --> C1
+  C6 --> OUT --> RESP
+  checks -. "first check that fails" .-> DENY
