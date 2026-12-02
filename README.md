@@ -2,7 +2,7 @@
 
 Seamline is a small harness for running dynamic security tests at release time. A release triggers a job; the harness runs containerized attack plugins against the new build; every plugin emits the same finding objects. Scanners and AI agents are interchangeable plugins. Identity, scope and evidence belong to the harness, not to any plugin.
 
-> **Status: early scaffold (spec 0.1).** The scope proxy (including HTTPS interception and persona injection), the identity broker, the orchestrator and `seamline` CLI, the spec, the demo API and three plugins work and are tested. A GitHub Actions job can request a scan with its own workload identity, and the run ends in a release decision from the gate. Everything runs locally under Docker; AWS is next. See [Roadmap](#roadmap).
+> **Status: early scaffold (spec 0.1).** The scope proxy (including HTTPS interception and persona injection), the identity broker, the orchestrator and `seamline` CLI, the spec, the demo API and three plugins work and are tested. A GitHub Actions job can request a scan with its own workload identity, and the run ends in a release decision from the gate. Everything is verified locally under Docker and in CI. An AWS target (ECS Fargate, Terraform) is written and validated but has not been run on AWS. See [Roadmap](#roadmap).
 
 > **This is an attack tool.** Use it only against systems you own or are authorized to test, and only in pre-production. Read [docs/responsible-use.md](docs/responsible-use.md).
 
@@ -13,6 +13,7 @@ Seamline is a small harness for running dynamic security tests at release time. 
 | Scope proxy | The only route from a plugin to a target. Per-job credentials, host allowlist, method and path rules, request budget, and a hard block on link-local and cloud metadata addresses. Applies the same rules to HTTPS by intercepting TLS with a name-constrained, in-memory CA | `cmd/seamline-proxy`, `internal/proxy` |
 | Persona injection | A plugin names a persona in a header; the proxy attaches that persona's session and counts how the app answered. The plugin never holds a token | `internal/proxy` |
 | Orchestrator and CLI | `seamline run` turns a release into a run: a fresh job and a signed, short-lived ticket per plugin, a sign-in check before anything else, each plugin started in a container on the sandbox network, findings checked against the spec, and one run record | `cmd/seamline`, `internal/orchestrator`, `internal/ticket` |
+| AWS target | A runner that starts each plugin as a Fargate task with no IAM role, moving job files and output through S3 by presigned URL, and Terraform for the network, services and roles. Validated in CI, not yet run on AWS | `deploy/aws`, `internal/orchestrator/ecs.go`, `internal/jobio`, `internal/sigv4`, `cmd/seamline-io` |
 | Harness service and GitHub Action | `seamline serve` takes scan requests from pipelines. A pipeline authenticates with its CI system's workload token, and may only scan the app the registry binds it to, at the commit the token names. The Action requests the scan, waits, and fails the job if the gate blocks the release | `internal/server`, `.github/actions/scan`, `examples/github-actions` |
 | Release gate | Turns a run into pass, review, fail or error, from the harness's policy: blocking severity, suppressions with an approver and an expiry, approval for widened access, and floor rules | `internal/gate`, `internal/intent` |
 | Identity broker | Signs test identities in through the identity provider's real login flow and hands the sessions to the proxy only. Signs in only against an allowlist of non-production issuers, asks OPA which personas a job may have, and ships a negative test that fails unless a production stand-in refuses those sessions | `cmd/seamline-broker`, `internal/broker`, `internal/oidc` |
@@ -302,6 +303,7 @@ internal/plugins    plugin implementations
 plugins/         plugin manifests
 internal/proof   proof tests
 deploy/local/    Docker Compose stack: proxy, broker, Keycloak, OPA, demo API
+deploy/aws/      Terraform for ECS Fargate (not yet run on AWS)
 demo/            seeded-flaw catalogue
 adapt/           tailoring kit for coding agents
 docs/            design, threat model, responsible use
@@ -316,7 +318,7 @@ docs/            design, threat model, responsible use
 4. ~~Plugins: persona-swap, Schemathesis and Nuclei.~~ Done.
 5. ~~Proof that each seeded flaw is found and reported as a valid finding.~~ Done: all four, checked in CI with the real tools.
 6. ~~GitHub Actions workflow for release-time scans.~~ Done, with the harness service and pipeline bindings.
-7. AWS as a second deployment target.
+7. AWS as a second deployment target. Written and validated; needs a first real deployment (see `deploy/aws/README.md`).
 8. Agent plugin, behind the same contract.
 
 ## License

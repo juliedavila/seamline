@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/juliedavila/seamline/internal/configsrc"
 	"html"
 	"io"
 	"log/slog"
@@ -81,7 +82,7 @@ type Config struct {
 // LoadConfig reads and validates a configuration file.
 func LoadConfig(file string) (Config, error) {
 	var c Config
-	b, err := os.ReadFile(file)
+	b, err := configsrc.Read(file)
 	if err != nil {
 		return c, err
 	}

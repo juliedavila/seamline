@@ -1,0 +1,67 @@
+# The harness registry and the proxy configuration are built here and
+# handed to the containers as environment variables from Secrets Manager.
+# Neither holds a credential, but both decide what may be scanned, so they
+# are kept where only the harness can read them.
+
+locals {
+  proxy_url = "http://proxy.${aws_service_discovery_private_dns_namespace.this.name}:8080"
+
+  registry = {
+    proxy_url = local.proxy_url
+    runner = {
+      kind            = "ecs"
+      region          = data.aws_region.current.name
+      cluster         = aws_ecs_cluster.this.name
+      subnets         = aws_subnet.private[*].id
+      security_groups = [aws_security_group.plugins.id]
+      bucket          = aws_s3_bucket.transit.bucket
+    }
+    canary = {
+      task_definition = aws_ecs_task_definition.plugin[var.canary_plugin].family
+      read_only       = true
+    }
+    plugins = {
+      for name, p in var.plugins : name => {
+        task_definition = aws_ecs_task_definition.plugin[name].family
+        read_only       = p.read_only
+      } if name != var.canary_plugin
+    }
+    apps = var.apps
+  }
+
+  proxy_config = merge(
+    {
+      listen = ":8080"
+      tickets = {
+        public_key_files = ["env:SEAMLINE_TICKET_PUBLIC_KEY"]
+        max_requests     = var.ticket_max_requests
+        scopes           = var.ticket_scopes
+      }
+    },
+    # Only present when there is an identity broker.
+    {
+      for key, value in {
+        broker          = { url = var.broker_url, token_env = "SEAMLINE_BROKER_TOKEN" }
+        allowed_issuers = var.non_production_issuers
+      } : key => value if var.broker_url != ""
+    },
+  )
+}
+
+resource "aws_secretsmanager_secret" "registry" {
+  name_prefix = "${var.name}-registry-"
+}
+
+resource "aws_secretsmanager_secret_version" "registry" {
+  secret_id     = aws_secretsmanager_secret.registry.id
+  secret_string = jsonencode(local.registry)
+}
+
+resource "aws_secretsmanager_secret" "proxy_config" {
+  name_prefix = "${var.name}-proxy-config-"
+}
+
+resource "aws_secretsmanager_secret_version" "proxy_config" {
+  secret_id     = aws_secretsmanager_secret.proxy_config.id
+  secret_string = jsonencode(local.proxy_config)
+}

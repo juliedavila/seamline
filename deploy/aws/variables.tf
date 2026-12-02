@@ -1,0 +1,126 @@
+variable "name" {
+  description = "Prefix for every resource name."
+  type        = string
+  default     = "seamline"
+}
+
+variable "vpc_cidr" {
+  description = "CIDR block for the Seamline VPC. It gets private subnets only: no internet gateway and no NAT."
+  type        = string
+  default     = "10.90.0.0/16"
+}
+
+variable "availability_zones" {
+  description = "Two availability zones for the private subnets."
+  type        = list(string)
+}
+
+variable "target_cidr_blocks" {
+  description = "Where the pre-production apps under test live. Only the scope proxy may reach them. Routing to them (peering or a transit gateway) is yours to add. Never list a production range."
+  type        = list(string)
+}
+
+variable "target_ports" {
+  description = "Ports the scope proxy may open to the targets."
+  type        = list(number)
+  default     = [443]
+}
+
+variable "harness_ingress_cidr_blocks" {
+  description = "Who may call the harness service: your CI runners or the load balancer in front of it."
+  type        = list(string)
+}
+
+variable "images" {
+  description = "Container images for Seamline's own parts. harness must contain the AWS CLI (see Dockerfile.harness)."
+  type = object({
+    proxy   = string
+    harness = string
+    io      = string
+  })
+}
+
+variable "plugins" {
+  description = "Plugins to make runnable. command is the image's own entrypoint and arguments, because the task starts it through the seamline-io helper. Include the canary."
+  type = map(object({
+    image     = string
+    command   = list(string)
+    read_only = optional(bool, false)
+    cpu       = optional(number, 512)
+    memory    = optional(number, 1024)
+  }))
+}
+
+variable "canary_plugin" {
+  description = "Key in var.plugins of the sign-in check."
+  type        = string
+  default     = "canary"
+}
+
+variable "apps" {
+  description = "The apps section of the harness registry: environments, personas, profiles, gate and pipeline binding per app."
+  type        = any
+}
+
+variable "ticket_scopes" {
+  description = "The scope proxy's ceiling: per app and environment, the hosts and methods a job ticket may name."
+  type        = any
+}
+
+variable "ticket_max_requests" {
+  description = "Largest request budget a job ticket may carry."
+  type        = number
+  default     = 20000
+}
+
+variable "ticket_public_key" {
+  description = "Contents of ticket.pub from `seamline keygen`."
+  type        = string
+}
+
+variable "ticket_private_key_secret_arn" {
+  description = "Secrets Manager secret holding the contents of ticket.key. Create it outside Terraform so the key never enters Terraform state."
+  type        = string
+}
+
+variable "broker_url" {
+  description = "Identity broker address as the proxy reaches it. Empty disables personas."
+  type        = string
+  default     = ""
+}
+
+variable "broker_cidr_blocks" {
+  description = "Where the identity broker lives, so the proxy may reach it."
+  type        = list(string)
+  default     = []
+}
+
+variable "broker_port" {
+  description = "Identity broker port."
+  type        = number
+  default     = 8090
+}
+
+variable "broker_token_secret_arn" {
+  description = "Secrets Manager secret holding the proxy's token for the identity broker. Required when broker_url is set."
+  type        = string
+  default     = ""
+}
+
+variable "non_production_issuers" {
+  description = "Issuer allowlist the proxy applies to brokered sessions. Never list a production issuer."
+  type        = list(string)
+  default     = []
+}
+
+variable "transit_retention_days" {
+  description = "Days before job files and plugin output are deleted from the transit bucket."
+  type        = number
+  default     = 7
+}
+
+variable "log_retention_days" {
+  description = "Days to keep container logs."
+  type        = number
+  default     = 30
+}

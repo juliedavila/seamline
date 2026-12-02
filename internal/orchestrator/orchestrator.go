@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/juliedavila/seamline/internal/configsrc"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -35,6 +36,9 @@ type Plugin struct {
 	Image string `json:"image,omitempty"`
 	// Command is the program to start, for the exec runner.
 	Command []string `json:"command,omitempty"`
+	// TaskDefinition is the ECS task definition (family or ARN), for the
+	// ecs runner.
+	TaskDefinition string `json:"task_definition,omitempty"`
 	// ReadOnly plugins get a ticket that allows only GET, HEAD and OPTIONS,
 	// whatever the app's own method list says.
 	ReadOnly bool `json:"read_only,omitempty"`
@@ -75,10 +79,23 @@ type App struct {
 
 // RunnerConfig says how plugins are started.
 type RunnerConfig struct {
-	Kind string `json:"kind"` // "docker" or "exec"
+	Kind string `json:"kind"` // "docker", "ecs" or "exec"
 	// Network is the Docker network plugins are attached to: the sandbox
 	// network, whose only neighbour is the scope proxy.
 	Network string `json:"network,omitempty"`
+
+	// The rest is for the ecs runner.
+	Region  string `json:"region,omitempty"`
+	Cluster string `json:"cluster,omitempty"`
+	// Subnets and SecurityGroups place plugin tasks in the sandbox: private
+	// subnets, and a security group whose only ways out are the scope proxy
+	// and S3.
+	Subnets        []string `json:"subnets,omitempty"`
+	SecurityGroups []string `json:"security_groups,omitempty"`
+	// Bucket holds job files and plugin output in transit; Prefix is an
+	// optional key prefix.
+	Bucket string `json:"bucket,omitempty"`
+	Prefix string `json:"prefix,omitempty"`
 }
 
 // Registry is the harness-owned source of truth for a run. It is never read
@@ -95,7 +112,7 @@ type Registry struct {
 // LoadRegistry reads and validates a registry file.
 func LoadRegistry(file string) (Registry, error) {
 	var r Registry
-	b, err := os.ReadFile(file)
+	b, err := configsrc.Read(file)
 	if err != nil {
 		return r, err
 	}
@@ -121,8 +138,11 @@ func (r Registry) Validate() error {
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
 		return errors.New("registry: proxy_url must be an http(s) URL without credentials")
 	}
-	if r.Runner.Kind != "docker" && r.Runner.Kind != "exec" {
-		return errors.New(`registry: runner.kind must be "docker" or "exec"`)
+	if r.Runner.Kind != "docker" && r.Runner.Kind != "exec" && r.Runner.Kind != "ecs" {
+		return errors.New(`registry: runner.kind must be "docker", "ecs" or "exec"`)
+	}
+	if c := r.Runner; c.Kind == "ecs" && (c.Region == "" || c.Cluster == "" || c.Bucket == "" || len(c.Subnets) == 0 || len(c.SecurityGroups) == 0) {
+		return errors.New("registry: the ecs runner needs region, cluster, bucket, subnets and security_groups")
 	}
 	if r.Runner.Kind == "docker" && r.Runner.Network == "" {
 		return errors.New("registry: the docker runner needs the sandbox network's name")
@@ -533,6 +553,11 @@ func (o *Orchestrator) runJob(ctx context.Context, j jobParams, name string, plu
 		Timeout: time.Duration(maxMinutes)*time.Minute + 30*time.Second,
 	}
 	paths := o.Runner.Paths(spec0)
+	// Some runners need time to start a plugin before its clock runs.
+	allowance := time.Duration(0)
+	if a, ok := o.Runner.(interface{ StartupAllowance() time.Duration }); ok {
+		allowance = a.StartupAllowance()
+	}
 
 	target := map[string]any{"base_url": j.env.BaseURL}
 	if paths.OpenAPI != "" {
@@ -569,7 +594,7 @@ func (o *Orchestrator) runJob(ctx context.Context, j jobParams, name string, plu
 		Methods: methods, DenyPaths: j.app.DenyPaths, MaxRequests: maxRequests, Personas: j.app.Personas,
 		IssuedAt: now.Unix(),
 		// The ticket outlives the plugin's timeout by a minute and no more.
-		Expires: now.Add(spec0.Timeout + time.Minute).Unix(),
+		Expires: now.Add(spec0.Timeout + allowance + time.Minute).Unix(),
 	})
 	if err != nil {
 		return fail("%v", err)
@@ -578,7 +603,7 @@ func (o *Orchestrator) runJob(ctx context.Context, j jobParams, name string, plu
 	proxy.User = url.UserPassword(res.JobID, tok)
 	spec0.ProxyURL = proxy.String()
 
-	runCtx, cancel := context.WithTimeout(ctx, spec0.Timeout)
+	runCtx, cancel := context.WithTimeout(ctx, spec0.Timeout+allowance)
 	defer cancel()
 	code, runErr := o.Runner.Run(runCtx, spec0)
 	res.ExitCode = code

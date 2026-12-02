@@ -1,0 +1,18 @@
+# The harness service for AWS: the seamline binary on top of the AWS CLI,
+# which the ECS runner drives.
+#
+#   docker build -f deploy/aws/Dockerfile.harness -t seamline-harness .
+FROM golang:1.24 AS build
+WORKDIR /src
+COPY go.mod ./
+COPY cmd ./cmd
+COPY internal ./internal
+COPY spec ./spec
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/seamline ./cmd/seamline
+
+# Pin to a digest before relying on this.
+FROM public.ecr.aws/aws-cli/aws-cli:2.17.0
+COPY --from=build /out/seamline /usr/local/bin/seamline
+ENV HOME=/tmp
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/seamline"]

@@ -16,7 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
+	"github.com/juliedavila/seamline/internal/configsrc"
 	"strings"
 	"time"
 )
@@ -160,7 +160,7 @@ func ParsePrivate(text string) (ed25519.PrivateKey, error) {
 
 // LoadPublic and LoadPrivate read key files.
 func LoadPublic(file string) (ed25519.PublicKey, error) {
-	b, err := os.ReadFile(file)
+	b, err := configsrc.Read(file)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +168,7 @@ func LoadPublic(file string) (ed25519.PublicKey, error) {
 }
 
 func LoadPrivate(file string) (ed25519.PrivateKey, error) {
-	b, err := os.ReadFile(file)
+	b, err := configsrc.Read(file)
 	if err != nil {
 		return nil, err
 	}

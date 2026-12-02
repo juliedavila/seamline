@@ -8,10 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/juliedavila/seamline/internal/configsrc"
 	"net"
 	"net/http"
 	"net/netip"
-	"os"
 	"path"
 	"regexp"
 	"strings"
@@ -220,7 +220,7 @@ func (t *TicketConfig) validate() error {
 // LoadConfig reads and validates a configuration file.
 func LoadConfig(file string) (Config, error) {
 	var c Config
-	b, err := os.ReadFile(file)
+	b, err := configsrc.Read(file)
 	if err != nil {
 		return c, err
 	}

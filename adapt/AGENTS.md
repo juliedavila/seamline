@@ -30,6 +30,8 @@ These are not tailorable. If the environment cannot meet one, record it in the g
 
 Runner backend, storage, event transport, CI system and its workload identity, identity provider product, profiles, budgets, deny lists, and findings consumers.
 
+**AWS.** `deploy/aws` is a starting point that has not been run on AWS; follow its first deployment checks. You may change instance sizes, add a load balancer, or move state to other storage. Do not give plugin tasks a task role, do not add a NAT or internet gateway to their subnets, do not hand the storage URLs to the plugin container, and never route the VPC to production.
+
 **Identity provider.** The reference stack uses Keycloak and OPA. To use another provider, set the issuer, client and redirect URI in the broker configuration, and adapt the login step in `internal/broker` if the provider's login page is not a single username-and-password form. Keep the authorization code flow with PKCE; do not switch to the password grant to make the login easier. Never add a production issuer to `allowed_issuers`, in the broker or the proxy, for any reason. Point `negative_tests` at a real production endpoint and schedule the run.
 
 ## Procedure
