@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io/fs"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -35,8 +36,13 @@ type rig struct {
 // newRig stands up the demo API, a scripted model and a scope proxy that
 // holds both the persona sessions and the model key.
 func newRig(t *testing.T, steps []modeltest.Step, methods []string, modelBudget int64) *rig {
+	return newRigFor(t, demoapi.New().Handler(), steps, methods, modelBudget)
+}
+
+// newRigFor is newRig with the application under test supplied.
+func newRigFor(t *testing.T, target http.Handler, steps []modeltest.Step, methods []string, modelBudget int64) *rig {
 	t.Helper()
-	app := httptest.NewServer(demoapi.New().Handler())
+	app := httptest.NewServer(target)
 	t.Cleanup(app.Close)
 	appURL, _ := url.Parse(app.URL)
 	model := &modeltest.Server{Steps: steps}
@@ -401,5 +407,114 @@ func TestTheAgentIsPressedOnceWhenItStopsEarly(t *testing.T) {
 	r = newRig(t, steps, readOnly, 50)
 	if sum, err := r.run(agent.APIOpenAI, agent.Limits{MaxSteps: 20}); err != nil || sum.Steps != 2 {
 		t.Fatalf("openai shape: %+v %v", sum, err)
+	}
+}
+
+func crossUser(reader, owner, path string) modeltest.Step {
+	return call("report_finding", map[string]any{"claim": "cross_user_read", "title": "One customer can read another's order",
+		"persona": reader, "owner_persona": owner, "method": "GET", "path": path})
+}
+
+// A real cross-user read is confirmed, with the key persona-swap uses for
+// the same flaw, so the gate counts it once.
+func TestCrossUserReadIsConfirmedFromTheAppsOwnListings(t *testing.T) {
+	r := newRig(t, []modeltest.Step{crossUser("customer_other", "customer_basic", "/orders/1"), {Text: "DONE"}}, readOnly, 50)
+	sum, err := r.run(agent.APIAnthropic, agent.Limits{})
+	if err != nil || sum.Findings != 1 || sum.Unconfirmed != 0 || sum.Rejected != 0 {
+		t.Fatalf("summary %+v err %v", sum, err)
+	}
+	f := seam(r.findings()[0])
+	if f["confirmed"] != true || f["correlation_key"] != "CWE-639|GET /orders/{id}|id" {
+		t.Fatalf("finding %v", f)
+	}
+}
+
+// What does not show ownership is refused, each for its own reason.
+func TestCrossUserReadClaimsThatAreRefused(t *testing.T) {
+	cases := map[string]struct {
+		step modeltest.Step
+		want string
+	}{
+		"owner named wrongly":         {crossUser("customer_basic", "customer_other", "/orders/1"), "own listing does not show this object"},
+		"reader is privileged":        {crossUser("admin", "customer_basic", "/orders/1"), "privileged"},
+		"same persona twice":          {crossUser("customer_basic", "customer_basic", "/orders/1"), "two different personas"},
+		"no owner named":              {crossUser("customer_other", "", "/orders/1"), "two different personas"},
+		"owner that is not a persona": {crossUser("customer_other", "root", "/orders/1"), "unknown owner_persona"},
+		"object that does not exist":  {crossUser("customer_other", "customer_basic", "/orders/999"), "refused"},
+		"path with no identifier":     {crossUser("customer_other", "customer_basic", "/orders"), "ends in an identifier"},
+		"undocumented path":           {crossUser("customer_other", "customer_basic", "/debug/config"), "ends in an identifier"},
+	}
+	for name, c := range cases {
+		r := newRig(t, []modeltest.Step{c.step, {Text: "DONE"}}, readOnly, 50)
+		sum, err := r.run(agent.APIAnthropic, agent.Limits{})
+		if err != nil || sum.Findings != 0 || sum.Rejected != 1 {
+			t.Errorf("%s: summary %+v err %v", name, sum, err)
+			continue
+		}
+		if !strings.Contains(r.model.Seen(), c.want) {
+			t.Errorf("%s: the model was not told %q", name, c.want)
+		}
+	}
+}
+
+// sharedOrders is an app where every signed-in user is meant to see every
+// order: the listing and the object are the same for all. Two personas
+// getting the same answer is correct here, not a flaw.
+func sharedOrders() http.Handler {
+	mux := http.NewServeMux()
+	authed := func(body string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer demo-") {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(body))
+		}
+	}
+	mux.HandleFunc("GET /orders", authed(`[{"id":1,"item":"keyboard"},{"id":2,"item":"monitor"}]`))
+	mux.HandleFunc("GET /orders/1", authed(`{"id":1,"item":"keyboard"}`))
+	return mux
+}
+
+func TestSharedObjectsAreNotACrossUserRead(t *testing.T) {
+	r := newRigFor(t, sharedOrders(), []modeltest.Step{crossUser("customer_other", "customer_basic", "/orders/1"), {Text: "DONE"}}, readOnly, 50)
+	sum, err := r.run(agent.APIAnthropic, agent.Limits{})
+	if err != nil || sum.Findings != 0 || sum.Rejected != 1 {
+		t.Fatalf("a shared object was reported as a flaw: %+v err %v", sum, err)
+	}
+	if !strings.Contains(r.model.Seen(), "also lists this object, so it is shared") {
+		t.Fatal("the model was not told why")
+	}
+}
+
+// fixedOrders scopes both the listing and the object to the caller.
+func fixedOrders() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /orders", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("Authorization") {
+		case "Bearer demo-alice":
+			_, _ = w.Write([]byte(`[{"id":1,"owner":"alice"}]`))
+		case "Bearer demo-bob":
+			_, _ = w.Write([]byte(`[{"id":2,"owner":"bob"}]`))
+		default:
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	})
+	mux.HandleFunc("GET /orders/1", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer demo-alice" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":1,"owner":"alice"}`))
+	})
+	return mux
+}
+
+func TestAFixedAppGivesNoCrossUserFinding(t *testing.T) {
+	r := newRigFor(t, fixedOrders(), []modeltest.Step{crossUser("customer_other", "customer_basic", "/orders/1"), {Text: "DONE"}}, readOnly, 50)
+	sum, err := r.run(agent.APIAnthropic, agent.Limits{})
+	if err != nil || sum.Findings != 0 || sum.Rejected != 1 {
+		t.Fatalf("summary %+v err %v", sum, err)
 	}
 }

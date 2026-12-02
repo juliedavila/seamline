@@ -219,7 +219,7 @@ The agent plugin lets an AI model probe the app. The model is boxed in by the pl
 | No credentials | The proxy attaches persona sessions and the model API key. The plugin has neither |
 | Scope | Every request goes through the scope proxy: hosts, methods, denied paths and budget as for any plugin. The plugin is read-only by default |
 | Data to the model | Response bodies are redacted (tokens, keys, passwords, emails, card and social security numbers, private keys) and capped at 4,000 bytes before the model sees them, and are passed as labelled data |
-| Findings | The plugin replays the reported request. `unauthorized_access`, `unauthenticated_access` and `server_error` are confirmed only if the replay reproduces them against the declared intent; a claim that does not reproduce is discarded; anything else is recorded as unconfirmed, which the gate treats as a warning |
+| Findings | The plugin checks each claim itself. `unauthorized_access`, `unauthenticated_access` and `server_error` are confirmed only if a replay reproduces them against the declared intent. `cross_user_read` is confirmed only if the app's own listings show the object belongs to one persona and another persona gets it back unchanged. A claim that fails its check is discarded; anything else is recorded as unconfirmed, which the gate treats as a warning |
 | Limits | Tool calls, tokens, target requests, model calls and time |
 | No silencing | There is no tool to close, suppress or downgrade a finding |
 
@@ -258,7 +258,7 @@ Three things must all agree before an agent runs against an app: the proxy's tic
 
 `SEAMLINE_MODEL_API` is `anthropic` (the Messages API) or `openai` (the chat-completions shape).
 
-Current limits: redaction is a filter of known shapes, not a guarantee, so use pre-production data; redaction runs in the plugin, not yet in the proxy; and cross-user data access is not a claim the replay rule can confirm, so the agent reports it as unconfirmed and the persona-swap plugin remains the check for it.
+Current limits: redaction is a filter of known shapes, not a guarantee, so use pre-production data; redaction runs in the plugin, not yet in the proxy; and a cross-user read can be confirmed only where the API has a listing that shows who an object belongs to.
 
 ## Sinks: where results go
 
