@@ -18,7 +18,7 @@ release pipeline -> orchestrator -> plugin runners -> scope proxy -> app under t
 | Identity broker | Mints short-lived sessions through the real login path, against non-production issuers only | Built (Keycloak and OPA reference) |
 | Orchestrator | Turns a release into jobs with signed tickets, checks sign-in, runs plugins, validates findings, records the run | Built (local Docker runner) |
 | Plugins | One attack mechanic each, behind the contract | Three built |
-| Consumers | Release gate, vulnerability management sync | Planned |
+| Consumers | Release gate, vulnerability management sync | Gate built; sync planned |
 
 ## Plugin contract
 
@@ -58,8 +58,8 @@ A plugin cannot know who is meant to reach what unless something says so. The pe
 
 1. **The document comes from the repository at the released commit**, mounted by the harness as a file. A job that points at a URL is refused. The running app is not a trusted source for what it is supposed to allow. *Built.*
 2. **Undeclared operations are reported.** An authenticated operation with no `x-seamline-allowed-personas` is listed in the run summary, with a declared-of-total count and the document's hash. Missing intent is a coverage gap, not silence. *Built.*
-3. **Widening is an event.** A release that adds a persona to an allowed list, or adds a privileged persona, is flagged by the release gate for security review. Narrowing passes. *Planned, with the gate.*
-4. **Floor rules.** The harness may hold a few rules no app declaration can override. *Planned.*
+3. **Widening is an event.** A release that adds a persona to an allowed list, or adds a privileged persona, is flagged by the release gate for security review, and so is removing a declaration or removing sign-in. The comparison is with the last document the harness accepted, which the harness stores, and approval is bound to the new document's hash. Narrowing passes. *Built.*
+4. **Floor rules.** The harness may hold a few rules no app declaration can override, such as "operations under `/admin` may only ever allow `admin`". An approval of widened access does not cover a floor violation. *Built.*
 
 One limit applies whoever writes the declaration: ownership is inferred from what each persona can list, so a resource that never appears in a list is not tested. That produces missed flaws, never false alarms, and the summary says what was skipped.
 

@@ -72,14 +72,28 @@ jobs:
       - name: Scan a release with the orchestrator
         run: |
           docker compose --profile plugins build
+          go build -o "$RUNNER_TEMP/seamline" ./cmd/seamline
           # Fresh jobs and signed tickets; no job is configured in the proxy.
-          go run ./cmd/seamline run \
+          code=0
+          "$RUNNER_TEMP/seamline" run \
             -registry deploy/local/registry.json -key deploy/local/keys/ticket.key \
             -app orders-api -version 0.1.0 -commit "$GITHUB_SHA" -env local \
-            -openapi internal/demoapi/openapi.json -out "$RUNNER_TEMP/runs" | tee run.json
+            -openapi internal/demoapi/openapi.json \
+            -out "$RUNNER_TEMP/runs" -state "$RUNNER_TEMP/state" > run.json || code=$?
+          cat run.json
           # Sign-in check passed, all three plugins completed, all four seeded flaws found.
           jq -e '.status == "complete" and .canary.status == "complete" and (.plugins | length) == 3 and .findings == 4' run.json
           test "$(wc -l < "$(jq -r .findings_file run.json)")" = 4
+          # The scan is trustworthy and the release is not: the gate fails it
+          # on the confirmed high-severity flaws, and the command exits 3.
+          jq -e '.gate.decision == "fail" and .gate.blocks_release and (.gate.blocking | length) >= 2 and (.gate.intent.floor_violations | length) == 0 and .gate.intent.accepted' run.json
+          test "$code" = 3
+          # Judging the same run again gives the same answer.
+          code=0
+          "$RUNNER_TEMP/seamline" gate -registry deploy/local/registry.json \
+            -run "$RUNNER_TEMP/runs/$(jq -r .run_id run.json)" -state "$RUNNER_TEMP/state" > gate.json || code=$?
+          jq -e '.decision == "fail" and .intent.baseline == "previous" and (.intent.widened | length) == 0' gate.json
+          test "$code" = 3
       - name: Orchestrator plugin output
         if: always()
         run: find "$RUNNER_TEMP/runs" -name '*.log' -size +0 -print -exec tail -n 30 {} \; 2>/dev/null || true

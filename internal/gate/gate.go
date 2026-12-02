@@ -1,0 +1,502 @@
+// Package gate decides what a scan run means for a release.
+//
+// The decision is made from the harness's own policy. The scanned
+// repository cannot set the mode, suppress a finding, approve its own
+// widened access or relax a floor rule.
+package gate
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/juliedavila/seamline/internal/intent"
+)
+
+// Decisions, from best to worst.
+const (
+	Pass   = "pass"   // nothing stands in the way of the release
+	Review = "review" // the app widened who may reach something; security must approve
+	Fail   = "fail"   // a blocking finding or a broken floor rule
+	Error  = "error"  // the scan cannot be trusted, so nothing can be concluded
+)
+
+// Modes.
+const (
+	Enforce = "enforce" // anything but a pass blocks the release
+	Warn    = "warn"    // the decision is reported and nothing is blocked
+)
+
+// Suppression accepts one finding for a limited time.
+type Suppression struct {
+	// Fingerprint is the finding's finding_info.uid.
+	Fingerprint string `json:"fingerprint"`
+	Reason      string `json:"reason"`
+	ApprovedBy  string `json:"approved_by"`
+	// Expires is a date, YYYY-MM-DD. The suppression stops applying at the
+	// end of that day (UTC).
+	Expires string `json:"expires"`
+}
+
+// IntentApproval is security's approval of one exact OpenAPI document whose
+// declared access is wider than the last accepted one.
+type IntentApproval struct {
+	DocumentSHA256 string `json:"document_sha256"`
+	ApprovedBy     string `json:"approved_by"`
+	Reason         string `json:"reason"`
+}
+
+// FloorRule is a rule no app declaration can override.
+type FloorRule struct {
+	// PathPrefix selects operations whose path is the prefix or lies under it.
+	PathPrefix string `json:"path_prefix"`
+	// Only lists the personas that may ever be allowed on those operations.
+	// An operation that is undeclared, open to "*", open without sign-in, or
+	// allows anyone else breaks the rule.
+	Only []string `json:"only,omitempty"`
+	// RequireDeclared makes an authenticated operation with no declaration
+	// break the rule.
+	RequireDeclared bool `json:"require_declared,omitempty"`
+}
+
+// Policy is one app's gate policy, held in the harness registry.
+type Policy struct {
+	Mode string `json:"mode"`
+	// BlockSeverity is the lowest OCSF severity (1 informational to 5
+	// critical) that blocks a release. Default 4, high.
+	BlockSeverity int `json:"block_severity,omitempty"`
+	// AllowPartial lets a run that stopped early still be judged on what it
+	// found. By default a partial run is an error.
+	AllowPartial    bool             `json:"allow_partial,omitempty"`
+	Floor           []FloorRule      `json:"floor,omitempty"`
+	Suppressions    []Suppression    `json:"suppressions,omitempty"`
+	IntentApprovals []IntentApproval `json:"intent_approvals,omitempty"`
+}
+
+// MaxSuppressionDays is the longest a suppression may run from today.
+const MaxSuppressionDays = 180
+
+// Validate reports the first problem in the policy.
+func (p Policy) Validate() error {
+	if p.Mode != Enforce && p.Mode != Warn {
+		return errors.New(`gate: mode must be "enforce" or "warn"`)
+	}
+	if p.BlockSeverity < 0 || p.BlockSeverity > 5 {
+		return errors.New("gate: block_severity must be between 1 and 5")
+	}
+	for _, r := range p.Floor {
+		if !strings.HasPrefix(r.PathPrefix, "/") {
+			return fmt.Errorf("gate: floor rule path prefix %q must start with /", r.PathPrefix)
+		}
+		if len(r.Only) == 0 && !r.RequireDeclared {
+			return fmt.Errorf("gate: floor rule for %s does nothing", r.PathPrefix)
+		}
+		for _, persona := range r.Only {
+			if persona == intent.Any {
+				return fmt.Errorf(`gate: floor rule for %s cannot list "*"`, r.PathPrefix)
+			}
+		}
+	}
+	for _, s := range p.Suppressions {
+		if len(s.Fingerprint) < 16 || s.Reason == "" || s.ApprovedBy == "" {
+			return errors.New("gate: a suppression needs a fingerprint, a reason and an approver")
+		}
+		if _, err := time.Parse("2006-01-02", s.Expires); err != nil {
+			return fmt.Errorf("gate: suppression %s needs an expiry date (YYYY-MM-DD)", s.Fingerprint)
+		}
+	}
+	for _, a := range p.IntentApprovals {
+		if len(a.DocumentSHA256) != 64 || a.ApprovedBy == "" || a.Reason == "" {
+			return errors.New("gate: an intent approval needs the document's SHA-256, an approver and a reason")
+		}
+	}
+	return nil
+}
+
+// Finding is the part of a finding the gate reads.
+type Finding struct {
+	Fingerprint string `json:"fingerprint"`
+	Correlation string `json:"correlation_key"`
+	Title       string `json:"title"`
+	Severity    int    `json:"severity"`
+	Confirmed   bool   `json:"confirmed"`
+	Plugin      string `json:"plugin"`
+}
+
+// Flaw is one weakness, however many plugins reported it.
+type Flaw struct {
+	Correlation  string   `json:"correlation_key"`
+	Title        string   `json:"title"`
+	Severity     int      `json:"severity"`
+	Confirmed    bool     `json:"confirmed"`
+	Plugins      []string `json:"plugins"`
+	Fingerprints []string `json:"fingerprints"`
+}
+
+// Suppressed is a finding a suppression set aside.
+type Suppressed struct {
+	Finding
+	Reason     string `json:"reason"`
+	ApprovedBy string `json:"approved_by"`
+	Expires    string `json:"expires"`
+}
+
+// FloorViolation is one operation breaking one floor rule.
+type FloorViolation struct {
+	Rule      string `json:"rule"`
+	Operation string `json:"operation"`
+	Problem   string `json:"problem"`
+}
+
+// IntentResult is what the gate concluded about declared access.
+type IntentResult struct {
+	DocumentSHA256 string `json:"document_sha256,omitempty"`
+	BaselineSHA256 string `json:"baseline_sha256,omitempty"`
+	// Baseline says what the document was compared with: "previous" (the
+	// last accepted document), "first" (none existed) or "none" (the release
+	// had no document).
+	Baseline      string           `json:"baseline"`
+	Widened       []intent.Change  `json:"widened"`
+	NewOperations []string         `json:"new_operations"`
+	Undeclared    []string         `json:"undeclared"`
+	ApprovedBy    string           `json:"approved_by,omitempty"`
+	Floor         []FloorViolation `json:"floor_violations"`
+	// Accepted says this document may become the next baseline.
+	Accepted bool `json:"accepted"`
+}
+
+// Decision is the gate's answer for one run.
+type Decision struct {
+	Decision string `json:"decision"`
+	Mode     string `json:"mode"`
+	// BlocksRelease is true when the mode is enforce and the decision is
+	// anything but a pass.
+	BlocksRelease bool     `json:"blocks_release"`
+	Reasons       []string `json:"reasons"`
+	// Blocking flaws are at or above the blocking severity and confirmed.
+	Blocking []Flaw `json:"blocking"`
+	// Warnings are below the blocking severity, or unconfirmed.
+	Warnings   []Flaw       `json:"warnings"`
+	Suppressed []Suppressed `json:"suppressed"`
+	// ExpiredSuppressions no longer apply; their findings count again.
+	ExpiredSuppressions []Suppression `json:"expired_suppressions"`
+	Intent              IntentResult  `json:"intent"`
+}
+
+// Input is everything the gate looks at.
+type Input struct {
+	// RunStatus is the run's own status: complete, partial or error.
+	RunStatus  string
+	RunProblem string
+	Findings   []Finding
+	// Document is the release's OpenAPI document, or nil.
+	Document []byte
+	// Baseline is the last accepted OpenAPI document for this app and
+	// environment, or nil when there is none.
+	Baseline []byte
+	Now      time.Time
+}
+
+// Evaluate applies a policy to a run.
+func Evaluate(p Policy, in Input) Decision {
+	d := Decision{Mode: p.Mode, Reasons: []string{}, Blocking: []Flaw{}, Warnings: []Flaw{},
+		Suppressed: []Suppressed{}, ExpiredSuppressions: []Suppression{},
+		Intent: IntentResult{Baseline: "none", Widened: []intent.Change{}, NewOperations: []string{}, Undeclared: []string{}, Floor: []FloorViolation{}}}
+	threshold := p.BlockSeverity
+	if threshold == 0 {
+		threshold = 4
+	}
+	if in.Now.IsZero() {
+		in.Now = time.Now()
+	}
+
+	// 1. Can the scan be trusted at all?
+	untrusted := ""
+	switch {
+	case in.RunStatus == "complete":
+	case in.RunStatus == "partial" && p.AllowPartial:
+		d.Reasons = append(d.Reasons, "the scan stopped early; it is judged on what it covered")
+	case in.RunStatus == "partial":
+		untrusted = "the scan stopped early, so its coverage is incomplete"
+	default:
+		untrusted = "the scan did not complete"
+		if in.RunProblem != "" {
+			untrusted += ": " + in.RunProblem
+		}
+	}
+
+	// 2. Findings, after suppressions.
+	active := map[string]Suppression{}
+	for _, s := range p.Suppressions {
+		expires, err := time.Parse("2006-01-02", s.Expires)
+		switch {
+		case err != nil || !in.Now.Before(expires.Add(24*time.Hour)):
+			d.ExpiredSuppressions = append(d.ExpiredSuppressions, s)
+		case expires.Sub(in.Now) > MaxSuppressionDays*24*time.Hour:
+			// A suppression that runs too long is treated as not there.
+			d.ExpiredSuppressions = append(d.ExpiredSuppressions, s)
+			d.Reasons = append(d.Reasons, fmt.Sprintf("suppression %s is ignored: it runs more than %d days", s.Fingerprint, MaxSuppressionDays))
+		default:
+			active[s.Fingerprint] = s
+		}
+	}
+	flaws := map[string]*Flaw{}
+	for _, f := range in.Findings {
+		if s, ok := active[f.Fingerprint]; ok {
+			d.Suppressed = append(d.Suppressed, Suppressed{Finding: f, Reason: s.Reason, ApprovedBy: s.ApprovedBy, Expires: s.Expires})
+			continue
+		}
+		key := f.Correlation
+		if key == "" {
+			key = f.Fingerprint
+		}
+		fl := flaws[key]
+		if fl == nil {
+			fl = &Flaw{Correlation: key, Title: f.Title}
+			flaws[key] = fl
+		}
+		// One flaw seen by several plugins takes the worst view of it.
+		if f.Severity > fl.Severity {
+			fl.Severity, fl.Title = f.Severity, f.Title
+		}
+		fl.Confirmed = fl.Confirmed || f.Confirmed
+		if !contains(fl.Plugins, f.Plugin) {
+			fl.Plugins = append(fl.Plugins, f.Plugin)
+		}
+		fl.Fingerprints = append(fl.Fingerprints, f.Fingerprint)
+	}
+	keys := make([]string, 0, len(flaws))
+	for k := range flaws {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		fl := *flaws[k]
+		sort.Strings(fl.Plugins)
+		if fl.Severity >= threshold && fl.Confirmed {
+			d.Blocking = append(d.Blocking, fl)
+		} else {
+			d.Warnings = append(d.Warnings, fl)
+		}
+	}
+
+	// 3. Declared access: floor rules, then widening.
+	intentProblem := ""
+	if in.Document != nil {
+		doc, err := intent.Parse(in.Document)
+		if err != nil {
+			intentProblem = err.Error()
+		} else {
+			d.Intent.DocumentSHA256 = doc.SHA256
+			d.Intent.Undeclared = append(d.Intent.Undeclared, doc.Undeclared()...)
+			d.Intent.Floor = append(d.Intent.Floor, floorViolations(p.Floor, doc)...)
+			d.Intent.Baseline = "first"
+			if in.Baseline != nil {
+				base, err := intent.Parse(in.Baseline)
+				if err != nil {
+					intentProblem = "the stored baseline cannot be read: " + err.Error()
+				} else {
+					d.Intent.Baseline, d.Intent.BaselineSHA256 = "previous", base.SHA256
+					diff := intent.Compare(base, doc)
+					d.Intent.Widened, d.Intent.NewOperations = diff.Widened, diff.NewOperations
+				}
+			}
+			for _, a := range p.IntentApprovals {
+				if a.DocumentSHA256 == doc.SHA256 {
+					d.Intent.ApprovedBy = a.ApprovedBy
+				}
+			}
+		}
+	} else if len(p.Floor) > 0 {
+		intentProblem = "the policy has floor rules but the release came with no OpenAPI document to check them against"
+	}
+	unapproved := len(d.Intent.Widened) > 0 && d.Intent.ApprovedBy == ""
+	// An approval covers widening. It never covers a floor rule: only the
+	// harness can change the floor.
+	d.Intent.Accepted = in.Document != nil && intentProblem == "" && !unapproved && len(d.Intent.Floor) == 0
+
+	// 4. The decision: the worst of what was found.
+	switch {
+	case untrusted != "":
+		d.Decision = Error
+		d.Reasons = append(d.Reasons, untrusted)
+	case intentProblem != "":
+		d.Decision = Error
+		d.Reasons = append(d.Reasons, intentProblem)
+	case len(d.Intent.Floor) > 0 || len(d.Blocking) > 0:
+		d.Decision = Fail
+	case unapproved:
+		d.Decision = Review
+	default:
+		d.Decision = Pass
+	}
+	if n := len(d.Blocking); n > 0 {
+		d.Reasons = append(d.Reasons, fmt.Sprintf("%d confirmed flaw(s) at or above severity %d", n, threshold))
+	}
+	if n := len(d.Intent.Floor); n > 0 {
+		d.Reasons = append(d.Reasons, fmt.Sprintf("%d floor rule violation(s)", n))
+	}
+	switch {
+	case unapproved:
+		d.Reasons = append(d.Reasons, fmt.Sprintf("the release widens declared access in %d place(s); security must approve document %s", len(d.Intent.Widened), d.Intent.DocumentSHA256))
+	case len(d.Intent.Widened) > 0:
+		d.Reasons = append(d.Reasons, fmt.Sprintf("widened access in %d place(s), approved by %s", len(d.Intent.Widened), d.Intent.ApprovedBy))
+	}
+	if d.Intent.Baseline == "first" {
+		d.Reasons = append(d.Reasons, "first declaration seen for this app and environment; there was nothing to compare it with")
+	}
+	if n := len(d.ExpiredSuppressions); n > 0 {
+		d.Reasons = append(d.Reasons, fmt.Sprintf("%d suppression(s) no longer apply", n))
+	}
+	d.BlocksRelease = p.Mode == Enforce && d.Decision != Pass
+	return d
+}
+
+func floorViolations(rules []FloorRule, doc intent.Document) []FloorViolation {
+	var out []FloorViolation
+	names := make([]string, 0, len(doc.Operations))
+	for name := range doc.Operations {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, rule := range rules {
+		label := rule.PathPrefix
+		for _, name := range names {
+			op := doc.Operations[name]
+			path := name[strings.IndexByte(name, ' ')+1:]
+			if !underPrefix(path, rule.PathPrefix) {
+				continue
+			}
+			add := func(problem string) {
+				out = append(out, FloorViolation{Rule: label, Operation: name, Problem: problem})
+			}
+			if rule.RequireDeclared && op.Authenticated && !op.Declared {
+				add("does not declare who may call it")
+			}
+			if len(rule.Only) == 0 {
+				continue
+			}
+			switch {
+			case !op.Authenticated:
+				add("requires no sign-in")
+			case !op.Declared:
+				if !rule.RequireDeclared { // otherwise already reported above
+					add("does not declare who may call it")
+				}
+			default:
+				for _, persona := range op.Allowed {
+					if !contains(rule.Only, persona) {
+						add(fmt.Sprintf("allows %q; only %s may ever be allowed", persona, strings.Join(rule.Only, ", ")))
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// underPrefix matches on path segments, case-insensitively: "/admin" covers
+// "/admin" and "/admin/users" but not "/administrators".
+func underPrefix(path, prefix string) bool {
+	path, prefix = strings.ToLower(path), strings.ToLower(strings.TrimRight(prefix, "/"))
+	return prefix == "" || path == prefix || strings.HasPrefix(path, prefix+"/")
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+// ReadFindings reads the gate's view of each finding in a findings file.
+func ReadFindings(file string) ([]Finding, error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var out []Finding
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 0, 1<<16), 8<<20)
+	for sc.Scan() {
+		if len(bytes.TrimSpace(sc.Bytes())) == 0 {
+			continue
+		}
+		var doc struct {
+			Severity int `json:"severity_id"`
+			Info     struct {
+				UID   string `json:"uid"`
+				Title string `json:"title"`
+			} `json:"finding_info"`
+			Unmapped struct {
+				Seamline struct {
+					Correlation string `json:"correlation_key"`
+					Confirmed   bool   `json:"confirmed"`
+					Plugin      struct {
+						Name string `json:"name"`
+					} `json:"plugin"`
+				} `json:"seamline"`
+			} `json:"unmapped"`
+		}
+		if err := json.Unmarshal(sc.Bytes(), &doc); err != nil {
+			return nil, fmt.Errorf("findings file: %w", err)
+		}
+		s := doc.Unmapped.Seamline
+		out = append(out, Finding{Fingerprint: doc.Info.UID, Correlation: s.Correlation, Title: doc.Info.Title,
+			Severity: doc.Severity, Confirmed: s.Confirmed, Plugin: s.Plugin.Name})
+	}
+	return out, sc.Err()
+}
+
+// Store keeps the last accepted OpenAPI document per app and environment.
+// It belongs to the harness: a pipeline cannot choose what its release is
+// compared with by leaving a file out.
+type Store struct{ Dir string }
+
+func (s Store) file(app, env string) (string, error) {
+	for _, part := range []string{app, env} {
+		if part == "" || strings.ContainsAny(part, `/\`) || strings.HasPrefix(part, ".") {
+			return "", fmt.Errorf("%q cannot be used as a state directory name", part)
+		}
+	}
+	return filepath.Join(s.Dir, app, env, "intent-baseline.json"), nil
+}
+
+// Baseline returns the stored document, or nil when there is none.
+func (s Store) Baseline(app, env string) ([]byte, error) {
+	file, err := s.file(app, env)
+	if err != nil {
+		return nil, err
+	}
+	b, err := os.ReadFile(file)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return b, err
+}
+
+// Accept stores a document as the new baseline.
+func (s Store) Accept(app, env string, doc []byte) error {
+	file, err := s.file(app, env)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	tmp := file + ".tmp"
+	if err := os.WriteFile(tmp, doc, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, file)
+}

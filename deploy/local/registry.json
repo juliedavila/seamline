@@ -56,6 +56,22 @@
           "max_requests": 500,
           "max_minutes": 5
         }
+      },
+      "gate": {
+        "mode": "enforce",
+        "block_severity": 4,
+        "floor": [
+          {
+            "path_prefix": "/admin",
+            "only": [
+              "admin"
+            ]
+          },
+          {
+            "path_prefix": "/",
+            "require_declared": true
+          }
+        ]
       }
     }
   }

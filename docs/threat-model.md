@@ -43,7 +43,7 @@ Test identity credentials and live sessions; the scanning network's reach; the p
 | Threat | Covered by code today |
 | --- | --- |
 | T1 | Not covered: `seamline run` trusts whoever can run it and read the signing key. Binding a run to a pipeline's workload identity comes with the CI workflow |
-| T2 | Partly: targets, personas, plugins and budgets come from the harness registry, not the scanned repository. The gate itself is not built |
+| T2 | Partly: targets, personas, plugins, budgets and the gate's mode and policy come from the harness registry, not the scanned repository. A scan that failed, stopped early or could not sign in is an error, never a pass. Widened access declarations need an approval bound to the document's hash, and floor rules cannot be approved away. Not covered: proving the scanned build is the shipped build, and making the pipeline step mandatory |
 | T5 | Partly: per-job proxy credentials; an in-memory, name-constrained interception CA. Sessions are fetched at run time, held in process memory and renewed before expiry. Test identity passwords are read from the broker's environment. Proxy isolation and KMS-held keys are deployment work |
 | T6 | Issuer allowlist enforced in code in the broker (startup, every request, every token received) and again in the proxy before a session is attached; the broker refuses production environments; a negative test fails unless a production stand-in refuses test sessions, and CI runs it. Keeping the test realm in step with production is deployment work |
 | T7 | Host allowlist on every request, including each one a plugin makes after a redirect; the proxy resolves names and connects to the address it checked; link-local and metadata addresses blocked; inside intercepted TLS the Host header must match the tunnel |
@@ -52,6 +52,7 @@ Test identity credentials and live sessions; the scanning network's reach; the p
 | T11 | Partly: a new job ID, ticket and work directory per plugin per run; tickets expire shortly after the plugin's time limit |
 | T12 | A persona's session can be bound to specific hosts, and a job cannot use another job's personas. The broker gives sessions only to a caller holding its token and only for personas the policy allows; plugins have no network route to it |
 | T13 | Partly: sessions never reach the plugin; `Set-Cookie` is stripped from persona responses. Response bodies are not scrubbed |
+| T17 | Suppressions live in the harness registry, need a reason, an approver and an expiry date, apply to one fingerprint, lapse on their date, and are ignored if they run more than 180 days. Every run record lists what was suppressed and by whom. Not covered: who may edit the registry |
 
 Everything else is design, not code. Do not rely on a control this document lists unless the code or your own environment provides it.
 
