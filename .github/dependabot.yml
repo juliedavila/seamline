@@ -1,0 +1,19 @@
+# Pins go stale. Dependabot proposes each update as a pull request, which CI
+# then runs against the whole stack.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories: ["/", "/.github/actions/scan", "/examples/github-actions"]
+    schedule: { interval: weekly }
+  - package-ecosystem: docker
+    directories: ["/deploy/local", "/deploy/aws", "/plugins/nuclei", "/plugins/schemathesis"]
+    schedule: { interval: weekly }
+  - package-ecosystem: docker-compose
+    directory: /deploy/local
+    schedule: { interval: weekly }
+  - package-ecosystem: pip
+    directory: /plugins/schemathesis
+    schedule: { interval: weekly }
+  - package-ecosystem: terraform
+    directory: /deploy/aws
+    schedule: { interval: weekly }

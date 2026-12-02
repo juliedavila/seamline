@@ -13,8 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # Pin these actions to full commit SHAs before the first release.
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
       - name: Format
@@ -24,20 +24,30 @@ jobs:
       - name: Test
         run: go test -race ./...
 
+  # Everything this repository pulls is pinned to content, not to a name
+  # that can be moved: Actions by commit, images by digest, Python packages
+  # by hash. This job fails if something unpinned is added.
+  pins:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: scripts/check-pins.sh
+
   # The AWS target is not deployed from CI: there is no AWS account behind
   # this repository. This job checks what can be checked without one.
   aws-validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
           terraform_wrapper: false
       - name: Terraform formatting
         run: terraform -chdir=deploy/aws fmt -check -diff
       - name: Terraform validate
         run: |
-          terraform -chdir=deploy/aws init -backend=false -input=false
+          # The provider is locked by version and hash; init must not change it.
+          terraform -chdir=deploy/aws init -backend=false -input=false -lockfile=readonly
           terraform -chdir=deploy/aws validate
       - name: Build the images the AWS target adds
         run: |
@@ -63,8 +73,8 @@ jobs:
     env:
       COMPOSE_FILE: deploy/local/compose.yaml
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
       - name: Create the ticket signing key pair
