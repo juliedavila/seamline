@@ -1,0 +1,19 @@
+flowchart TB
+  P["Release pipeline<br/>holds a workload token only"]
+  H["Harness<br/>registry, signing key, release gate"]
+  ST[("Your stores")]
+  subgraph sandbox["Sandbox: no route to anything but the proxy"]
+    PL["Plugin containers<br/>hold a ticket only"]
+  end
+  X["Scope proxy<br/>holds the persona sessions"]
+  B["Identity broker<br/>policy engine and identity provider<br/>non-production only"]
+  APP["App under test<br/>pre-production"]
+
+  P -- "1 scan request" --> H
+  H -- "2 job and signed ticket" --> PL
+  PL -- "3 every request" --> X
+  X -- "4 session for this persona?" --> B
+  X -- "5 request with session attached" --> APP
+  PL -. "6 findings" .-> H
+  H -. "7 decision" .-> P
+  H -- "run, findings, decision" --> ST

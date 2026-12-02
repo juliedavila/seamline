@@ -22,6 +22,7 @@ CI runs all three. In `check.sh` output, a failing `guard` line means a security
 - **No new Go dependencies.** The Go code uses the standard library only. If you believe a dependency is justified, open an issue first.
 - **Pinned inputs.** Actions by commit SHA, images by digest, Python packages by hash. See [docs/supply-chain.md](docs/supply-chain.md).
 - **Formatted code.** `gofmt` and `go vet` are clean.
+- **Diagrams re-rendered.** The diagrams are images, because not every GitHub client renders Mermaid. Edit the source in `docs/diagrams/`, run `scripts/render-diagrams.py`, and commit the PNGs.
 - **Documents kept in step.** Each component is described once, on its page under `docs/`. Update that page, and the threat model if the change moves a trust boundary.
 
 ## Engineering guide
@@ -43,34 +44,11 @@ Seamline is one Go module with no third-party dependencies. `cmd/` holds one sma
 
 ### Package map
 
-An arrow means "imports". Leaf packages at the bottom import nothing else from the module. `configsrc`, a small helper that several packages use to read configuration, is left out to keep the picture readable.
+An arrow means "imports". The harness packages are drawn as one box; the table below lists them one by one. `configsrc`, a small helper that several packages use to read configuration, is left out to keep the picture readable.
 
-```mermaid
-flowchart TD
-  server --> orchestrator
-  server --> gate
-  server --> oidc
-  server --> releasesource
-  orchestrator --> gate
-  orchestrator --> sink
-  orchestrator --> ticket
-  orchestrator --> jobio
-  orchestrator --> sigv4
-  orchestrator --> spec
-  orchestrator --> releasesource
-  orchestrator --> envname
-  gate --> intent
-  proxy --> ticket
-  proxy --> oidc
-  proxy --> redact
-  proxy --> envname
-  broker --> oidc
-  broker --> envname
-  plugins["plugins/*"] --> pluginkit
-  plugins --> intent
-  plugins --> redact
-  pluginkit --> spec
-```
+![Package import map: server and orchestrator at the top, proxy and broker separate from them, plugins on pluginkit, leaf packages at the bottom.](docs/assets/package-map.png)
+
+<sub>Diagram source: [docs/diagrams/package-map.mmd](docs/diagrams/package-map.mmd)</sub>
 
 | Package | What it owns |
 | --- | --- |

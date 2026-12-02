@@ -14,41 +14,9 @@ Three diagrams, from the whole system down to a single request.
 
 ### The components and who trusts whom
 
-```mermaid
-flowchart LR
-  subgraph ci["Release pipeline (not trusted to choose targets)"]
-    P["Pipeline job"]
-  end
-  subgraph harness["Harness (trusted)"]
-    S["Harness service or CLI"]
-    R[("Registry")]
-    G["Release gate"]
-  end
-  subgraph sandbox["Sandbox (untrusted)"]
-    PL["Plugin containers"]
-  end
-  X["Scope proxy"]
-  subgraph identity["Identity (non-production only)"]
-    B["Identity broker"]
-    O["Policy engine"]
-    IDP["Identity provider"]
-  end
-  APP["App under test (pre-production)"]
-  ST[("Your stores")]
+![Components and trust zones: the pipeline asks the harness; the harness starts plugins in a sandbox; plugins reach the app only through the scope proxy, which gets persona sessions from the identity broker; findings go back to the harness, whose gate returns a decision.](docs/assets/components.png)
 
-  P -- "1 scan request and workload token" --> S
-  S -- "2 looks the app up" --> R
-  S -- "3 job and signed ticket" --> PL
-  PL -- "4 every request" --> X
-  X -- "5 asks for a persona session" --> B
-  B -- "may this job have it?" --> O
-  B -- "signs in" --> IDP
-  X -- "6 request with session attached" --> APP
-  PL -- "7 findings" --> S
-  S --> G
-  G -- "8 decision" --> P
-  S -- "run, findings, decision" --> ST
-```
+<sub>Diagram source: [docs/diagrams/components.mmd](docs/diagrams/components.mmd)</sub>
 
 Each box holds only what its job needs:
 
@@ -60,61 +28,17 @@ Each box holds only what its job needs:
 
 ### One release scan, step by step
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant P as Pipeline
-  participant H as Harness
-  participant PL as Plugin
-  participant X as Scope proxy
-  participant B as Identity broker
-  participant A as App under test
-  participant ST as Your stores
+![Sequence of one release scan: token check, sign-in check for every persona, each plugin in turn, findings validated, gate decision, run recorded, decision returned.](docs/assets/release-scan.png)
 
-  P->>H: Scan this release (workload token)
-  H->>H: Verify token against the app's binding
-  H->>PL: Start the sign-in check with a ticket
-  PL->>X: Request as each persona
-  X->>B: Session for this persona?
-  B-->>X: Session (held by the proxy only)
-  X->>A: Request with session attached
-  A-->>PL: Response, through the proxy
-  Note over H,PL: If any persona cannot sign in, the run is an error and no attack plugin starts
-  loop Each plugin in the profile
-    H->>PL: Start with its own job and ticket
-    PL->>X: Attack requests, by persona name
-    X->>A: In-scope requests only
-    PL-->>H: Findings and summary
-    H->>H: Validate findings against the spec
-  end
-  H->>H: Gate decides pass, review, fail or error
-  H->>ST: Record the run
-  H-->>P: Decision
-```
+<sub>Diagram source: [docs/diagrams/release-scan.mmd](docs/diagrams/release-scan.mmd)</sub>
 
 A run that cannot be recorded in a required store becomes an error. A failed, partial or unauthenticated scan is never reported as a pass.
 
 ### What the scope proxy checks on every request
 
-```mermaid
-flowchart TD
-  IN["Request from a plugin"] --> T{"Ticket signed by the harness, unexpired, within this proxy's ceiling for the app?"}
-  T -- no --> DENY["Blocked, with a reason the plugin can read"]
-  T -- yes --> H{"Host in the job's scope?"}
-  H -- no --> DENY
-  H -- yes --> M{"Method allowed and path not denied?"}
-  M -- no --> DENY
-  M -- yes --> PN{"Persona named?"}
-  PN -- no --> BUD
-  PN -- yes --> SES{"Broker issues a session from an allowed non-production issuer?"}
-  SES -- no --> DENY
-  SES -- yes --> BUD{"Request budget left?"}
-  BUD -- no --> DENY
-  BUD -- yes --> DIAL{"Name resolves to an address that is not link-local or metadata?"}
-  DIAL -- no --> DENY
-  DIAL -- yes --> OUT["Forward, connecting to the address that was checked"]
-  OUT --> RESP["Response to the plugin, with session cookies stripped"]
-```
+![Decision flow in the scope proxy: ticket, host, method and path, persona session, budget, then address check before a request is forwarded.](docs/assets/proxy-checks.png)
+
+<sub>Diagram source: [docs/diagrams/proxy-checks.mmd](docs/diagrams/proxy-checks.mmd)</sub>
 
 The plugin names a persona in a header; it never sees the session. A request that cannot be authenticated is not sent at all, so it cannot reach the app bare. Each check and its block reason are listed in [docs/proxy.md](docs/proxy.md).
 
