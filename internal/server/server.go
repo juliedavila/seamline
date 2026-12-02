@@ -191,88 +191,18 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 	}
 	binding := s.Orch.Registry.Apps[req.App].Pipeline
 
-	// The commit is never the request's own word. A pipeline cannot have
-	// one commit scanned while it runs at, and ships, another.
-	fromRecord := binding.CommitFrom == orchestrator.CommitFromReleaseSource
-	if fromRecord {
-		// This token names no commit, so the harness reads the release
-		// record itself.
-		if err := s.fromReleaseRecord(r.Context(), &req, binding); err != nil {
-			fail(w, err)
-			return
-		}
-	} else {
-		req.ReleaseID = ""
-		commitClaim := binding.CommitClaim
-		if commitClaim == "" {
-			commitClaim = "sha"
-		}
-		tokenCommit := claimString(claims[commitClaim])
-		if tokenCommit == "" || req.Commit != tokenCommit {
-			fail(w, &httpError{http.StatusForbidden, "the commit in the request is not the commit this pipeline is running at"})
-			return
-		}
+	if err := s.resolveCommit(r.Context(), &req, binding, claims); err != nil {
+		fail(w, err)
+		return
 	}
-
 	runID, err := orchestrator.NewRunID()
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	s.mu.Lock()
-	now := time.Now()
-	for id, exp := range s.seen {
-		if now.After(exp) {
-			delete(s.seen, id)
-		}
-	}
-	// Finished runs stay in memory for a few hours; after that their record
-	// is read from disk.
-	for id, rn := range s.runs {
-		select {
-		case <-rn.done:
-			if now.Sub(rn.record.Finished) > 6*time.Hour {
-				delete(s.runs, id)
-			}
-		default:
-		}
-	}
-	// One token, one run: a captured token cannot be replayed to start more.
-	// That rule needs a token minted per job. A binding that reads the
-	// release record has a longer-lived token shared by many jobs, so it
-	// relies on the other limits: the record decides what is scanned, and
-	// one scan runs per app and environment at a time.
-	jti := claimString(claims["jti"])
-	if jti == "" {
-		jti = claimString(claims["iat"]) + "/" + req.Commit + "/" + claimString(claims["sub"])
-	}
-	replay := false
-	if _, used := s.seen[binding.Issuer+"\x00"+jti]; used && !fromRecord {
-		replay = true
-	}
 	slot := req.App + "/" + req.Env
-	inProgress := s.busy[slot]
-	full := len(s.busy) >= s.MaxConcurrent
-	if !replay && inProgress == "" && !full {
-		exp := now.Add(time.Hour)
-		if e, ok := claims["exp"].(float64); ok {
-			exp = time.Unix(int64(e), 0).Add(time.Minute)
-		}
-		s.seen[binding.Issuer+"\x00"+jti] = exp
-		s.busy[slot] = runID
-		s.runs[runID] = &run{app: req.App, done: make(chan struct{})}
-	}
-	s.mu.Unlock()
-	switch {
-	case replay:
-		fail(w, &httpError{http.StatusConflict, "this workload token has already been used to request a run"})
-		return
-	case inProgress != "":
-		fail(w, &httpError{http.StatusConflict, "a scan of this app and environment is already running: " + inProgress})
-		return
-	case full:
-		w.Header().Set("Retry-After", "60")
-		fail(w, &httpError{http.StatusTooManyRequests, "the harness is at its limit of concurrent scans"})
+	if err := s.reserve(runID, slot, req, binding, claims); err != nil {
+		fail(w, err)
 		return
 	}
 
@@ -307,6 +237,79 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 		s.Log.Info("run", "event", "finished", "run", runID, "status", rec.Status)
 	}()
 	writeJSON(w, http.StatusAccepted, Status{RunID: runID, State: "running"})
+}
+
+// resolveCommit settles which commit is scanned. It is never the request's
+// own word: a pipeline cannot have one commit scanned while it runs at, and
+// ships, another.
+func (s *Server) resolveCommit(ctx context.Context, req *Request, binding *orchestrator.Pipeline, claims map[string]any) error {
+	if binding.CommitFrom == orchestrator.CommitFromReleaseSource {
+		// This token names no commit, so the harness reads the release
+		// record itself.
+		return s.fromReleaseRecord(ctx, req, binding)
+	}
+	req.ReleaseID = ""
+	commitClaim := binding.CommitClaim
+	if commitClaim == "" {
+		commitClaim = "sha"
+	}
+	tokenCommit := claimString(claims[commitClaim])
+	if tokenCommit == "" || req.Commit != tokenCommit {
+		return &httpError{http.StatusForbidden, "the commit in the request is not the commit this pipeline is running at"}
+	}
+	return nil
+}
+
+// reserve gives the run its place, or says why it cannot have one: the
+// token was already used, the app and environment are being scanned, or the
+// harness is at its limit.
+func (s *Server) reserve(runID, slot string, req Request, binding *orchestrator.Pipeline, claims map[string]any) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for id, exp := range s.seen {
+		if now.After(exp) {
+			delete(s.seen, id)
+		}
+	}
+	// Finished runs stay in memory for a few hours; after that their record
+	// is read from disk.
+	for id, rn := range s.runs {
+		select {
+		case <-rn.done:
+			if now.Sub(rn.record.Finished) > 6*time.Hour {
+				delete(s.runs, id)
+			}
+		default:
+		}
+	}
+	// One token, one run: a captured token cannot be replayed to start more.
+	// That rule needs a token minted per job. A binding that reads the
+	// release record has a longer-lived token shared by many jobs, so it
+	// relies on the other limits: the record decides what is scanned, and
+	// one scan runs per app and environment at a time.
+	jti := claimString(claims["jti"])
+	if jti == "" {
+		jti = claimString(claims["iat"]) + "/" + req.Commit + "/" + claimString(claims["sub"])
+	}
+	used := binding.Issuer + "\x00" + jti
+	if _, replay := s.seen[used]; replay && binding.CommitFrom != orchestrator.CommitFromReleaseSource {
+		return &httpError{http.StatusConflict, "this workload token has already been used to request a run"}
+	}
+	if inProgress := s.busy[slot]; inProgress != "" {
+		return &httpError{http.StatusConflict, "a scan of this app and environment is already running: " + inProgress}
+	}
+	if len(s.busy) >= s.MaxConcurrent {
+		return &httpError{http.StatusTooManyRequests, "the harness is at its limit of concurrent scans"}
+	}
+	exp := now.Add(time.Hour)
+	if e, ok := claims["exp"].(float64); ok {
+		exp = time.Unix(int64(e), 0).Add(time.Minute)
+	}
+	s.seen[used] = exp
+	s.busy[slot] = runID
+	s.runs[runID] = &run{app: req.App, done: make(chan struct{})}
+	return nil
 }
 
 // fromReleaseRecord replaces what the request says about the release with
@@ -428,6 +431,9 @@ func decisionOnly(rec orchestrator.Record) *orchestrator.Record {
 func fail(w http.ResponseWriter, err error) {
 	var he *httpError
 	if errors.As(err, &he) {
+		if he.status == http.StatusTooManyRequests {
+			w.Header().Set("Retry-After", "60")
+		}
 		writeJSON(w, he.status, map[string]string{"error": he.msg})
 		return
 	}

@@ -1,5 +1,7 @@
 # Identity broker
 
+The identity broker signs test identities in through the identity provider's real login flow and hands the resulting sessions to the scope proxy. It works only against issuers on its non-production allowlist. This page covers its configuration and its limits.
+
 ```json
 {
   "listen": ":8090",

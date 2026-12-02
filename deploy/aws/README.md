@@ -2,7 +2,7 @@
 
 Terraform for running Seamline on ECS Fargate: the harness service, the scope proxy, and one task per plugin per scan.
 
-> **Not yet run on AWS.** CI checks that this Terraform is valid, builds the images, and exercises the task layout under Docker. Nobody has applied it to an account. Treat the first deployment as a test and work through [First deployment checks](#first-deployment-checks).
+> **Not yet run on AWS.** CI checks that this Terraform is valid, builds the images, and exercises the task layout under Docker. Nobody has applied it to an account. Treat the first deployment as a test and work through [First deployment checks](#first-deployment-checks). A separate, opt-in workflow (`aws-emulator-spike.yml`) probes AWS's local emulator with the same AWS calls; an emulator does not evaluate IAM policies, so it is not a substitute for those checks.
 
 ## What it builds
 

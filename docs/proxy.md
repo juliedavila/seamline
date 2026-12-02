@@ -43,7 +43,7 @@ Without `intercept_tls`, `CONNECT` is refused unless a job sets `allow_tunnel`, 
 
 **Authentication coverage.** `GET http://proxy:8080/.seamline/stats`, sent with the job's proxy credentials, returns per-persona counts of authenticated and rejected responses. A scan whose personas show no authenticated responses never got past the login.
 
-Current limits, each on the roadmap:
+Current limits:
 
 - **Response bodies are not scrubbed.** If an app echoes a token in a response body, the plugin can read it. Keep token and login endpoints on the deny list.
 - **Budgets are counted per proxy.** With several proxy replicas, a job must stay on one replica or its budget becomes approximate.

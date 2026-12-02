@@ -2,11 +2,24 @@
 
 # Seamline
 
-Seamline is a small harness for running dynamic security tests at release time. A release triggers a job; the harness runs containerized attack plugins against the new build; every plugin emits the same finding objects. Scanners and AI agents are interchangeable plugins. Identity, scope and evidence belong to the harness, not to any plugin.
+Seamline is a small harness for running dynamic application security tests (DAST) at release time. A release triggers a job; the harness runs containerized attack plugins against the new build; every plugin emits the same finding objects. Scanners and AI agents are interchangeable plugins. Identity, scope and evidence belong to the harness, not to any plugin.
 
 > **Status: early (spec 0.1).** Everything below works and is verified locally under Docker and in CI. The AWS target (ECS Fargate, Terraform) is written and validated but has not been run on AWS. Interfaces may still change.
 
 > **This is an attack tool.** Use it only against systems you own or are authorized to test, and only in pre-production. Read [docs/responsible-use.md](docs/responsible-use.md).
+
+## Words used here
+
+| Word | Meaning |
+| --- | --- |
+| Plugin | One attack tool in a container: a scanner, a fuzzer or an AI agent |
+| Persona | A test identity, such as `customer_basic` or `admin`. Plugins refer to personas by name and never hold their credentials |
+| Scope proxy | The only network route from a plugin to the app. It enforces what a job may touch |
+| Ticket | A short-lived token the harness signs for one plugin job. It tells the proxy what that job may do |
+| Registry | The harness's own configuration: which apps exist, where they run, which plugins and personas apply |
+| Gate | The harness's release decision for a run: pass, review, fail or error |
+| Sink | A store the harness sends every finished run to |
+| Workload token | The signed identity a CI system gives a pipeline job (OIDC) |
 
 ## How it works
 
@@ -136,10 +149,11 @@ plugins/         plugin manifests and image inputs
 deploy/local/    Docker Compose stack and its checks
 deploy/aws/      Terraform for ECS Fargate
 .github/actions/scan  GitHub Action that requests a scan
-examples/        example release workflow
+examples/        example GitHub Actions workflow and Jenkins step
 demo/            seeded-flaw catalogue
 adapt/           tailoring kit for coding agents
-docs/            design, threat model, and one page per component
+scripts/         pin check, image release, diagram rendering
+docs/            design, threat model, one page per component, diagram sources
 ```
 
 ## What is not done
