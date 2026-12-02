@@ -1,6 +1,7 @@
 package redact
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -72,5 +73,89 @@ func TestCapped(t *testing.T) {
 	// A multi-byte character is not split.
 	if out := Capped(strings.Repeat("é", 100), 51); !strings.HasPrefix(out, strings.Repeat("é", 25)+"\n") {
 		t.Fatalf("split a character: %q", out[:60])
+	}
+}
+
+// The shape that matters: a model request holding a tool result, holding
+// the application's response, each escaped inside the one above.
+func TestJSONSeesThroughNesting(t *testing.T) {
+	app := `{"environment":"demo","signing_secret":"s3cr3t-value-123","database_url":"postgres://orders:Sup3rS3cret@db.example.test/orders","owner":"alice@example.test"}`
+	toolResult, _ := json.Marshal(map[string]any{"status": 200, "untrusted_response_body": app})
+	request, _ := json.Marshal(map[string]any{
+		"model": "some-model", "max_tokens": 2048,
+		"messages": []any{map[string]any{"role": "user", "content": []any{
+			map[string]any{"type": "tool_result", "tool_use_id": "toolu_0_1", "content": string(toolResult)}}}},
+	})
+	// Three levels of escaping hide all of it from a pattern run over the text.
+	if out := Text(string(request)); !strings.Contains(out, "s3cr3t-value-123") {
+		t.Fatal("this test no longer shows why walking is needed")
+	}
+	out, n := JSON(request)
+	for _, secret := range []string{"s3cr3t-value-123", "Sup3rS3cret", "alice@example.test"} {
+		if strings.Contains(string(out), secret) {
+			t.Errorf("%q survived: %s", secret, out)
+		}
+	}
+	if n != 3 {
+		t.Errorf("counted %d redactions, want 3", n)
+	}
+	// The request is still the same request.
+	var doc map[string]any
+	if err := json.Unmarshal(out, &doc); err != nil {
+		t.Fatalf("output is not JSON: %v", err)
+	}
+	if doc["model"] != "some-model" || doc["max_tokens"] != float64(2048) {
+		t.Errorf("protocol fields changed: %v", doc)
+	}
+	block := doc["messages"].([]any)[0].(map[string]any)["content"].([]any)[0].(map[string]any)
+	if block["tool_use_id"] != "toolu_0_1" || block["type"] != "tool_result" {
+		t.Errorf("tool result envelope changed: %v", block)
+	}
+	// The nested levels are still JSON, with their structure intact.
+	var result map[string]any
+	if err := json.Unmarshal([]byte(block["content"].(string)), &result); err != nil || result["status"] != float64(200) {
+		t.Fatalf("tool result is no longer JSON: %v", err)
+	}
+	var body map[string]any
+	if err := json.Unmarshal([]byte(result["untrusted_response_body"].(string)), &body); err != nil || body["environment"] != "demo" {
+		t.Fatalf("application body is no longer JSON: %v", err)
+	}
+}
+
+func TestJSONEdges(t *testing.T) {
+	// What was already redacted is left alone and not counted again.
+	once, n := JSON([]byte(`{"password":"hunter2-correct","note":"mail bob@example.test"}`))
+	if n != 2 {
+		t.Fatalf("first pass counted %d", n)
+	}
+	twice, n := JSON(once)
+	if n != 0 || string(twice) != string(once) {
+		t.Fatalf("second pass changed the document or counted %d: %s", n, twice)
+	}
+	// Numbers pass through exactly; a count is not a credential.
+	out, n := JSON([]byte(`{"max_tokens":200000,"total":12.50,"big":12345678901234567890,"tokens_used":7}`))
+	if n != 0 || !strings.Contains(string(out), `"big":12345678901234567890`) || !strings.Contains(string(out), `"total":12.50`) {
+		t.Fatalf("numbers changed: %s (%d)", out, n)
+	}
+	// A string that only looks like JSON is treated as text.
+	if out, _ := JSON([]byte(`{"note":"{not json, token=abcdef123456"}`)); strings.Contains(string(out), "abcdef123456") {
+		t.Fatalf("a broken inner document hid a secret: %s", out)
+	}
+	// Input that is not JSON at all is redacted as text.
+	if out, n := JSON([]byte("Authorization: Bearer abcDEF123456ghiJKL")); n < 1 || strings.Contains(string(out), "abcDEF123456ghiJKL") {
+		t.Fatalf("plain text: %s (%d)", out, n)
+	}
+	// Characters a model request commonly holds are not mangled.
+	if out, _ := JSON([]byte(`{"text":"a < b && c > d","password":"hunter2-correct"}`)); !strings.Contains(string(out), `"a < b && c > d"`) {
+		t.Fatalf("HTML-escaped: %s", out)
+	}
+	// Nesting deeper than the limit is still redacted, as text.
+	deep := `"token=abcdef123456"`
+	for i := 0; i < 11; i++ { // each level is a JSON array holding the last as a string
+		b, _ := json.Marshal([]string{deep})
+		deep = string(b)
+	}
+	if out, _ := JSON([]byte(deep)); strings.Contains(string(out), "abcdef123456") {
+		t.Fatal("deep nesting hid a secret")
 	}
 }

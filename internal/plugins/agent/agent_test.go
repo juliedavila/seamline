@@ -172,6 +172,10 @@ func TestAgentAgainstTheDemoAPI(t *testing.T) {
 			t.Errorf("%s: model calls %d, proxy counted %d, summary %d", api, r.model.Calls(), s.ServiceRequests, sum.ModelCalls)
 		}
 
+		// The plugin's own redaction left nothing for the proxy's to catch.
+		if sum.ProxyRedactions != 0 {
+			t.Errorf("%s: the proxy had to remove %d items the plugin let through", api, sum.ProxyRedactions)
+		}
 		// The model saw the debug endpoint's shape, not its secrets.
 		seen := r.model.Seen()
 		if !strings.Contains(seen, "signing_secret") || !strings.Contains(seen, "untrusted_response_body") {

@@ -192,3 +192,111 @@ func TestServiceConfigIsValidated(t *testing.T) {
 		t.Error("proxy started without the service credential")
 	}
 }
+
+// bodyStub records the bodies a service receives, and whether each one's
+// length matched what its headers said.
+type bodyStub struct {
+	mu     sync.Mutex
+	bodies []string
+	sizeOK []bool
+}
+
+func (b *bodyStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	b.mu.Lock()
+	b.bodies = append(b.bodies, string(body))
+	b.sizeOK = append(b.sizeOK, r.ContentLength == int64(len(body)))
+	b.mu.Unlock()
+	_, _ = w.Write([]byte(`{"ok":true}`))
+}
+
+func redactionRig(t *testing.T, noRedaction bool) (*bodyStub, *Proxy, *http.Client, string) {
+	t.Helper()
+	stub := &bodyStub{}
+	model := httptest.NewServer(stub)
+	t.Cleanup(model.Close)
+	cfg := Config{
+		Services: map[string]Service{"model": {Host: hostOf(t, model.URL), Header: "x-api-key", ValueEnv: "MODEL_KEY",
+			PathPrefixes: []string{"/v1/messages"}, AllowLoopback: true, NoRedaction: noRedaction}},
+		Jobs: []Policy{{JobID: "j1", TokenSHA256: hashToken("t1"), AllowedHosts: []string{"app.example.test:443"},
+			Services: []string{"model"}, ServiceRequests: 20}},
+	}
+	p, err := NewWithOptions(cfg, nil, Options{LookupEnv: env(map[string]string{"MODEL_KEY": "sk-model-secret"})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(p)
+	t.Cleanup(srv.Close)
+	return stub, p, clientFor(t, srv.URL, "j1", "t1"), model.URL
+}
+
+func post(t *testing.T, c *http.Client, url, body string) *http.Response {
+	t.Helper()
+	resp, err := c.Post(url, "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	return resp
+}
+
+// A plugin that does no redaction at all still cannot send a secret to the
+// model: the proxy removes it on the way out.
+func TestTheProxyRedactsWhatLeavesForAService(t *testing.T) {
+	stub, p, c, model := redactionRig(t, false)
+	// An app response, inside a tool result, inside a model request.
+	leaky := `{"model":"m","max_tokens":100,"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1",` +
+		`"content":"{\"status\":200,\"untrusted_response_body\":\"{\\\"signing_secret\\\":\\\"s3cr3t-value-123\\\",\\\"owner\\\":\\\"alice@example.test\\\",\\\"item\\\":\\\"keyboard\\\"}\"}"}]}]}`
+	if resp := post(t, c, model+"/v1/messages", leaky); resp.StatusCode != 200 {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	got := stub.bodies[0]
+	for _, secret := range []string{"s3cr3t-value-123", "alice@example.test"} {
+		if strings.Contains(got, secret) {
+			t.Errorf("the service received %q: %s", secret, got)
+		}
+	}
+	// What is not sensitive, and the request's own shape, arrive intact.
+	for _, kept := range []string{"keyboard", `"max_tokens":100`, `"tool_use_id":"toolu_1"`, `"model":"m"`} {
+		if !strings.Contains(got, kept) {
+			t.Errorf("the service did not receive %q: %s", kept, got)
+		}
+	}
+	if !stub.sizeOK[0] {
+		t.Error("the body's length did not match its headers after redaction")
+	}
+	if s, _ := p.Stats("j1"); s.ServiceRedactions != 2 || s.ServiceRequests != 1 {
+		t.Errorf("stats %+v", s)
+	}
+
+	// A request that is already clean passes through and counts nothing.
+	clean := `{"model":"m","max_tokens":100,"messages":[{"role":"user","content":"Begin."}]}`
+	post(t, c, model+"/v1/messages", clean)
+	if stub.bodies[1] != clean {
+		t.Errorf("a clean request was changed: %s", stub.bodies[1])
+	}
+	if s, _ := p.Stats("j1"); s.ServiceRedactions != 2 {
+		t.Errorf("a clean request was counted: %+v", s)
+	}
+}
+
+func TestServiceBodyLimitsAndOptOut(t *testing.T) {
+	stub, _, c, model := redactionRig(t, false)
+	big := `{"x":"` + strings.Repeat("a", MaxServiceBody) + `"}`
+	resp := post(t, c, model+"/v1/messages", big)
+	wantBlocked(t, resp, http.StatusRequestEntityTooLarge, ReasonServiceBody)
+	if len(stub.bodies) != 0 {
+		t.Fatal("an oversized body reached the service")
+	}
+	// A service configured without redaction gets the body as sent.
+	stub, p, c, model := redactionRig(t, true)
+	body := `{"password":"hunter2-correct"}`
+	post(t, c, model+"/v1/messages", body)
+	if stub.bodies[0] != body {
+		t.Fatalf("no_redaction still changed the body: %s", stub.bodies[0])
+	}
+	if s, _ := p.Stats("j1"); s.ServiceRedactions != 0 {
+		t.Fatalf("stats %+v", s)
+	}
+}

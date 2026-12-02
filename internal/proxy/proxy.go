@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/juliedavila/seamline/internal/oidc"
+	"github.com/juliedavila/seamline/internal/redact"
 	"github.com/juliedavila/seamline/internal/ticket"
 )
 
@@ -79,6 +80,10 @@ type Stats struct {
 	Personas map[string]PersonaStats `json:"personas"`
 	// ServiceRequests counts calls to services, such as a model API.
 	ServiceRequests int64 `json:"service_requests,omitempty"`
+	// ServiceRedactions counts the secrets and personal data the proxy
+	// itself removed from service requests. A plugin that redacts properly
+	// leaves this at zero; anything else means the plugin let data through.
+	ServiceRedactions int64 `json:"service_redactions,omitempty"`
 }
 
 // service is a configured service as one job may use it.
@@ -89,6 +94,7 @@ type service struct {
 	methods  map[string]bool
 	prefixes []string
 	loopback bool
+	redact   bool
 }
 
 type job struct {
@@ -100,6 +106,7 @@ type job struct {
 	used           atomic.Int64
 	services       map[string]*service // by host:port
 	serviceUsed    atomic.Int64
+	redactions     atomic.Int64
 	transport      *http.Transport
 
 	mu    sync.Mutex
@@ -289,7 +296,7 @@ func (p *Proxy) newJob(pol Policy) (*job, error) {
 			return nil, fmt.Errorf("job %q: service %q is also one of the job's targets", pol.JobID, name)
 		}
 		svc := &service{name: name, header: http.CanonicalHeaderKey(cfg.Header), value: cfg.Prefix + value,
-			methods: map[string]bool{}, prefixes: cfg.PathPrefixes, loopback: cfg.AllowLoopback}
+			methods: map[string]bool{}, prefixes: cfg.PathPrefixes, loopback: cfg.AllowLoopback, redact: !cfg.NoRedaction}
 		methods := cfg.Methods
 		if len(methods) == 0 {
 			methods = []string{http.MethodPost}
@@ -542,7 +549,7 @@ func (p *Proxy) Stats(jobID string) (Stats, bool) {
 func (j *job) snapshot() Stats {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	out := Stats{JobID: j.policy.JobID, Requests: j.used.Load(), Personas: map[string]PersonaStats{}, ServiceRequests: j.serviceUsed.Load()}
+	out := Stats{JobID: j.policy.JobID, Requests: j.used.Load(), Personas: map[string]PersonaStats{}, ServiceRequests: j.serviceUsed.Load(), ServiceRedactions: j.redactions.Load()}
 	for name, s := range j.stats {
 		out.Personas[name] = *s
 	}
@@ -851,8 +858,25 @@ func (p *Proxy) forwardService(w http.ResponseWriter, r *http.Request, j *job, s
 		p.block(w, r, j, http.StatusTooManyRequests, ReasonBudgetExhausted)
 		return
 	}
+	// The body is read whole, so it can be redacted before it leaves.
+	body, err := io.ReadAll(io.LimitReader(r.Body, MaxServiceBody+1))
+	if err != nil || len(body) > MaxServiceBody {
+		p.block(w, r, j, http.StatusRequestEntityTooLarge, ReasonServiceBody)
+		return
+	}
+	removed := 0
+	if svc.redact && len(body) > 0 {
+		// This is where data leaves the harness, so it is checked here
+		// whatever the plugin did or did not do.
+		body, removed = redact.JSON(body)
+		j.redactions.Add(int64(removed))
+	}
 	out := r.Clone(r.Context())
 	out.RequestURI = ""
+	out.Body = io.NopCloser(bytes.NewReader(body))
+	out.ContentLength = int64(len(body))
+	out.Header.Del("Content-Length")
+	out.TransferEncoding = nil
 	stripHopHeaders(out.Header)
 	stripReserved(out.Header)
 	// The plugin supplies no credential of its own, in any of the usual places.
@@ -883,7 +907,7 @@ func (p *Proxy) forwardService(w http.ResponseWriter, r *http.Request, j *job, s
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
 	p.log.Info("service", "decision", "allow", "job", j.policy.JobID, "service", svc.name, "method", r.Method,
-		"path", r.URL.Path, "status", resp.StatusCode)
+		"path", r.URL.Path, "status", resp.StatusCode, "redactions", removed)
 }
 
 func (j *job) spend() bool {

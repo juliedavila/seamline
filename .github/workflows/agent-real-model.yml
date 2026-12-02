@@ -23,7 +23,9 @@ on:
     paths:
       - .github/workflows/agent-real-model.yml
       - internal/plugins/agent/**
-      - "!internal/plugins/agent/**_test.go"
+      - internal/redact/**
+      - internal/proxy/proxy.go
+      - "!**_test.go"
 
 permissions:
   contents: read
@@ -92,7 +94,7 @@ jobs:
           echo "--- findings"
           jq -r '"\(.unmapped.seamline.correlation_key)  confirmed=\(.unmapped.seamline.confirmed)  severity=\(.severity_id)  \(.finding_info.title)"' "$dir/findings.jsonl" || true
           echo "--- coverage"
-          jq '.plugins[0].summary | {operations_tested, operations_total, untested_operations}' run.json
+          jq '.plugins[0].summary | {operations_tested, operations_total, untested_operations, proxy_redactions}' run.json
           # The transcript is already redacted; this is a digest of it.
           echo "--- transcript"
           jq -r 'if .kind == "model" then "[\(.step)] model (\(.tool_calls) tool calls): \(.text | gsub("\\s+"; " ") | .[0:300])"

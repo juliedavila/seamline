@@ -79,10 +79,15 @@ type Summary struct {
 	OperationsTested int      `json:"operations_tested"`
 	OperationsTotal  int      `json:"operations_total"`
 	Untested         []string `json:"untested_operations"`
-	Stopped          string   `json:"stopped"`
-	Partial          bool     `json:"partial"`
-	Problem          string   `json:"problem,omitempty"`
-	Note             string   `json:"note"`
+	// ProxyRedactions is how many secrets or personal data items the scope
+	// proxy removed from what this plugin sent to the model, after the
+	// plugin's own redaction. It should be zero; anything else means the
+	// plugin's redaction missed something the proxy's caught.
+	ProxyRedactions int64  `json:"proxy_redactions"`
+	Stopped         string `json:"stopped"`
+	Partial         bool   `json:"partial"`
+	Problem         string `json:"problem,omitempty"`
+	Note            string `json:"note"`
 }
 
 // Next is the part of a model client the agent uses.
@@ -253,6 +258,9 @@ func (r *runner) stop(reason string) (Summary, error) {
 	r.sum.Untested = r.untested()
 	r.sum.OperationsTotal = len(r.doc.Operations)
 	r.sum.OperationsTested = r.sum.OperationsTotal - len(r.sum.Untested)
+	if stats, err := r.k.ProxyStats(context.Background()); err == nil {
+		r.sum.ProxyRedactions = stats.ServiceRedactions
+	}
 	r.sum.Stopped = reason
 	r.sum.Partial = reason != StopDone
 	if reason == StopNoAction {
