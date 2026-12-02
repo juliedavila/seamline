@@ -99,7 +99,12 @@ func (r *rig) token(overrides map[string]any) string {
 func (r *rig) submit(token string, req server.Request) (int, map[string]any) {
 	r.t.Helper()
 	body, _ := json.Marshal(req)
-	return r.do(http.MethodPost, "/v1/runs", token, body)
+	status, out := r.do(http.MethodPost, "/v1/runs", token, body)
+	if id, ok := out["run_id"].(string); ok && status == http.StatusAccepted {
+		// Let every accepted run finish before the test's directories go.
+		r.t.Cleanup(func() { r.wait(id) })
+	}
+	return status, out
 }
 
 func (r *rig) do(method, path, token string, body []byte) (int, map[string]any) {
