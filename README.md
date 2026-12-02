@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/assets/seamline-mark.svg" width="140" alt="Seamline logo: two panels joined by a stitched seam, with one stitch marked"></p>
+
 # Seamline
 
 Seamline is a small harness for running dynamic security tests at release time. A release triggers a job; the harness runs containerized attack plugins against the new build; every plugin emits the same finding objects. Scanners and AI agents are interchangeable plugins. Identity, scope and evidence belong to the harness, not to any plugin.
@@ -8,18 +10,115 @@ Seamline is a small harness for running dynamic security tests at release time. 
 
 ## How it works
 
-```
-release pipeline -> harness -> plugin runners -> scope proxy -> app under test
-                       |                             ^
-                identity broker ------ sessions -----+
-                       |
-                 gate decision, findings and evidence -> your stores
+Three diagrams, from the whole system down to a single request.
+
+### The components and who trusts whom
+
+```mermaid
+flowchart LR
+  subgraph ci["Release pipeline (not trusted to choose targets)"]
+    P["Pipeline job"]
+  end
+  subgraph harness["Harness (trusted)"]
+    S["Harness service or CLI"]
+    R[("Registry")]
+    G["Release gate"]
+  end
+  subgraph sandbox["Sandbox (untrusted)"]
+    PL["Plugin containers"]
+  end
+  X["Scope proxy"]
+  subgraph identity["Identity (non-production only)"]
+    B["Identity broker"]
+    O["Policy engine"]
+    IDP["Identity provider"]
+  end
+  APP["App under test (pre-production)"]
+  ST[("Your stores")]
+
+  P -- "1 scan request and workload token" --> S
+  S -- "2 looks the app up" --> R
+  S -- "3 job and signed ticket" --> PL
+  PL -- "4 every request" --> X
+  X -- "5 asks for a persona session" --> B
+  B -- "may this job have it?" --> O
+  B -- "signs in" --> IDP
+  X -- "6 request with session attached" --> APP
+  PL -- "7 findings" --> S
+  S --> G
+  G -- "8 decision" --> P
+  S -- "run, findings, decision" --> ST
 ```
 
-1. A pipeline asks the harness to scan a release and proves which pipeline it is with its workload token.
-2. The harness looks the app up in its own registry, checks that every test persona can sign in, and starts each plugin in a container with a signed, short-lived ticket.
-3. Plugins reach the app only through the scope proxy, which enforces the ticket and attaches persona sessions. Plugins hold no credentials.
-4. The harness validates the findings, records the run in a central store, and the gate returns pass, review, fail or error.
+Each box holds only what its job needs:
+
+- **The pipeline** holds a workload token that proves which pipeline it is. It does not hold the signing key and cannot choose the target, the plugins or the gate policy.
+- **The harness** holds the registry and the ticket signing key. It decides what a release is scanned with.
+- **Plugins** hold a ticket and nothing else. Their only network neighbour is the scope proxy.
+- **The scope proxy** holds the persona sessions and the ticket verification key. It is the only component with a route to the app.
+- **The identity broker** holds the test identities' passwords and signs them in through the identity provider's real login flow, for non-production issuers only.
+
+### One release scan, step by step
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant P as Pipeline
+  participant H as Harness
+  participant PL as Plugin
+  participant X as Scope proxy
+  participant B as Identity broker
+  participant A as App under test
+  participant ST as Your stores
+
+  P->>H: Scan this release (workload token)
+  H->>H: Verify token against the app's binding
+  H->>PL: Start the sign-in check with a ticket
+  PL->>X: Request as each persona
+  X->>B: Session for this persona?
+  B-->>X: Session (held by the proxy only)
+  X->>A: Request with session attached
+  A-->>PL: Response, through the proxy
+  Note over H,PL: If any persona cannot sign in, the run is an error and no attack plugin starts
+  loop Each plugin in the profile
+    H->>PL: Start with its own job and ticket
+    PL->>X: Attack requests, by persona name
+    X->>A: In-scope requests only
+    PL-->>H: Findings and summary
+    H->>H: Validate findings against the spec
+  end
+  H->>H: Gate decides pass, review, fail or error
+  H->>ST: Record the run
+  H-->>P: Decision
+```
+
+A run that cannot be recorded in a required store becomes an error. A failed, partial or unauthenticated scan is never reported as a pass.
+
+### What the scope proxy checks on every request
+
+```mermaid
+flowchart TD
+  IN["Request from a plugin"] --> T{"Ticket signed by the harness, unexpired, within this proxy's ceiling for the app?"}
+  T -- no --> DENY["Blocked, with a reason the plugin can read"]
+  T -- yes --> H{"Host in the job's scope?"}
+  H -- no --> DENY
+  H -- yes --> M{"Method allowed and path not denied?"}
+  M -- no --> DENY
+  M -- yes --> PN{"Persona named?"}
+  PN -- no --> BUD
+  PN -- yes --> SES{"Broker issues a session from an allowed non-production issuer?"}
+  SES -- no --> DENY
+  SES -- yes --> BUD{"Request budget left?"}
+  BUD -- no --> DENY
+  BUD -- yes --> DIAL{"Name resolves to an address that is not link-local or metadata?"}
+  DIAL -- no --> DENY
+  DIAL -- yes --> OUT["Forward, connecting to the address that was checked"]
+  OUT --> RESP["Response to the plugin, with session cookies stripped"]
+```
+
+The plugin names a persona in a header; it never sees the session. A request that cannot be authenticated is not sent at all, so it cannot reach the app bare. Each check and its block reason are listed in [docs/proxy.md](docs/proxy.md).
+
+For how the code is organized, see the [engineering guide](CONTRIBUTING.md#engineering-guide).
 
 ## Design rules
 
