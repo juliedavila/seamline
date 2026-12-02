@@ -10,7 +10,7 @@ COPY internal ./internal
 COPY spec ./spec
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/seamline ./cmd/seamline
 
-FROM public.ecr.aws/aws-cli/aws-cli:2.17.0@sha256:643507c10ada7964ca6157b3d799f030b90577643da9955d319a77399ed80d73
+FROM public.ecr.aws/aws-cli/aws-cli:2.43.1@sha256:2de590534d04800079d89d571cd7721f7e4b17112e8775e4f7f1fc68609de6cc
 COPY --from=build /out/seamline /usr/local/bin/seamline
 ENV HOME=/tmp
 USER 65532:65532
