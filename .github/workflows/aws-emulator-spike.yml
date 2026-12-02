@@ -10,6 +10,7 @@ on:
     paths:
       - .github/workflows/aws-emulator-spike.yml
       - deploy/aws/test/emulator-probe.sh
+      - deploy/aws/test/emulator/**
       - internal/sigv4/**
 
 permissions:
@@ -18,7 +19,7 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
       # Keep any real credentials out of this job.
       AWS_EC2_METADATA_DISABLED: "true"
@@ -62,6 +63,13 @@ jobs:
         run: test "$(aws sts get-caller-identity --query Account --output text)" = 000000000000
       - name: Probe every AWS call Seamline makes
         run: deploy/aws/test/emulator-probe.sh
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        if: always()
+        with:
+          terraform_wrapper: false
+      - name: Apply the real Terraform to the emulator
+        if: always()
+        run: deploy/aws/test/emulator/apply.sh
       - name: Does the emulator accept the presigned URLs Seamline signs?
         if: always()
         run: go test -count=1 -v -run PresignedURLsAgainstAnEmulator ./internal/sigv4
