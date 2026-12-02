@@ -104,3 +104,41 @@ func TestCompare(t *testing.T) {
 		}
 	}
 }
+
+// TestSignInRules pins OpenAPI's rule for when an operation needs a session.
+// Every component that reads intent goes through Parse, so this is the one
+// place the rule is decided.
+func TestSignInRules(t *testing.T) {
+	cases := []struct {
+		name          string
+		root, op      string // JSON for the document's and the operation's "security"; "" leaves it out
+		authenticated bool
+	}{
+		{"nothing declared", "", "", false},
+		{"document requires a session", `[{"bearer":[]}]`, "", true},
+		{"operation requires a session", "", `[{"bearer":[]}]`, true},
+		{"operation opts out with an empty list", `[{"bearer":[]}]`, `[]`, false},
+		{"an empty requirement makes the session optional", "", `[{"bearer":[]},{}]`, false},
+		{"a malformed requirement does not make it optional", "", `[{"bearer":[]},"none"]`, true},
+		{"security that is not a list requires nothing", "", `"bearer"`, false},
+	}
+	for _, c := range cases {
+		op := `{`
+		if c.op != "" {
+			op += `"security":` + c.op
+		}
+		op += `}`
+		raw := `{"paths":{"/orders":{"get":` + op + `}}`
+		if c.root != "" {
+			raw += `,"security":` + c.root
+		}
+		raw += `}`
+		d, err := Parse([]byte(raw))
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := d.Operations["GET /orders"].Authenticated; got != c.authenticated {
+			t.Errorf("%s: authenticated = %v, want %v", c.name, got, c.authenticated)
+		}
+	}
+}

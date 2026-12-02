@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/juliedavila/seamline/internal/configsrc"
+	"github.com/juliedavila/seamline/internal/envname"
 	"html"
 	"io"
 	"log/slog"
@@ -224,8 +225,7 @@ func (b *Broker) SessionFor(ctx context.Context, req Request) (Session, error) {
 	if !b.allowed[app.Issuer] {
 		return Session{}, &DeniedError{"issuer is not on the non-production allowlist"}
 	}
-	switch strings.ToLower(req.Env) {
-	case "prod", "production", "live":
+	if envname.Production(req.Env) {
 		return Session{}, &DeniedError{"test identities are never used in production"}
 	}
 	if err := b.policyAllows(ctx, req, app.Issuer); err != nil {

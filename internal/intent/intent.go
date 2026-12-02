@@ -81,7 +81,10 @@ func requiresAuth(doc, op map[string]any) bool {
 		return false
 	}
 	for _, req := range list {
-		if m, _ := req.(map[string]any); len(m) == 0 {
+		// Only an empty requirement object makes the session optional. A
+		// malformed entry does not: reading it as "no session needed" would
+		// take the operation out of every authorization check.
+		if m, isObject := req.(map[string]any); isObject && len(m) == 0 {
 			return false
 		}
 	}

@@ -1,8 +1,0 @@
-{
-  "format_version": 1,
-  "schemathesis_version": "4.34.4",
-  "schema_location": "../../../../../../../../../../tmp/TestSchemathesisIsQuietOnAFixedApp2810535384/001/openapi.json",
-  "base_url": "http://127.0.0.1:40751",
-  "created_at": "2026-12-02T12:38:33.116195+00:00",
-  "tls_verify": true
-}

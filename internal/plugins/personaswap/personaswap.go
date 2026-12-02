@@ -29,15 +29,13 @@ package personaswap
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"sort"
 	"strings"
 
+	"github.com/juliedavila/seamline/internal/intent"
 	"github.com/juliedavila/seamline/internal/pluginkit"
 	"github.com/juliedavila/seamline/internal/plugins/resourceids"
 )
@@ -80,7 +78,7 @@ type operation struct {
 // anyPersona reports a ["*"] declaration: every persona may call it.
 func (o operation) anyPersona() bool {
 	for _, p := range o.allowed {
-		if p == "*" {
+		if p == intent.Any {
 			return true
 		}
 	}
@@ -103,11 +101,11 @@ func Run(ctx context.Context, k *pluginkit.Kit) (Summary, error) {
 		r.sum.AuthenticatedPersona[p] = 0
 	}
 
-	doc, err := r.loadOpenAPI()
+	doc, err := r.loadIntent()
 	if err != nil {
 		return r.finish(), err
 	}
-	for _, p := range stringList(doc["x-seamline-privileged-personas"]) {
+	for _, p := range doc.Privileged {
 		r.privileged[p] = true
 	}
 	ops, notGET := operations(doc)
@@ -157,74 +155,44 @@ func (r *runner) finish() Summary {
 	return r.sum
 }
 
-func (r *runner) loadOpenAPI() (map[string]any, error) {
+// loadIntent reads the declared intent with the same reader the gate uses,
+// so the plugin and the gate cannot judge one declaration differently.
+func (r *runner) loadIntent() (intent.Document, error) {
 	src := r.k.Job.Target.OpenAPI
 	if src == "" {
-		return nil, errors.New("this plugin needs target.openapi in the job")
+		return intent.Document{}, errors.New("this plugin needs target.openapi in the job")
 	}
 	if strings.Contains(src, "://") {
-		return nil, errors.New("target.openapi must be a file from the repository at the released commit, not a URL: the running app is not a trusted source for its own authorization intent")
+		return intent.Document{}, errors.New("target.openapi must be a file from the repository at the released commit, not a URL: the running app is not a trusted source for its own authorization intent")
 	}
 	raw, err := os.ReadFile(src)
 	if err != nil {
-		return nil, fmt.Errorf("read OpenAPI document: %w", err)
+		return intent.Document{}, fmt.Errorf("read OpenAPI document: %w", err)
 	}
-	sum := sha256.Sum256(raw)
-	r.sum.IntentDocumentSHA256 = hex.EncodeToString(sum[:])
-	var doc map[string]any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, fmt.Errorf("OpenAPI document is not JSON: %w", err)
-	}
-	return doc, nil
+	doc, err := intent.Parse(raw)
+	r.sum.IntentDocumentSHA256 = doc.SHA256
+	return doc, err
 }
 
 // operations lists the GET operations in path order, and names the
 // operations with other methods, which this plugin does not test.
-func operations(doc map[string]any) (gets []operation, notGET []string) {
-	paths, _ := doc["paths"].(map[string]any)
-	for path, item := range paths {
-		methods, _ := item.(map[string]any)
-		for _, m := range []string{"post", "put", "patch", "delete"} {
-			if _, ok := methods[m].(map[string]any); ok {
-				notGET = append(notGET, strings.ToUpper(m)+" "+path)
-			}
-		}
-		get, ok := methods["get"].(map[string]any)
-		if !ok {
+func operations(doc intent.Document) (gets []operation, notGET []string) {
+	for name, declared := range doc.Operations {
+		method, path, _ := strings.Cut(name, " ")
+		if method != "GET" {
+			notGET = append(notGET, name)
 			continue
 		}
-		op := operation{path: path, public: !requiresAuth(doc, get)}
-		if v, declared := get["x-seamline-allowed-personas"]; declared {
-			op.allowed = stringList(v)
-			if op.allowed == nil {
-				op.allowed = []string{}
-			}
+		op := operation{path: path, public: !declared.Authenticated}
+		if declared.Declared {
+			// Declared with nobody on the list is still a declaration.
+			op.allowed = append([]string{}, declared.Allowed...)
 		}
 		gets = append(gets, op)
 	}
 	sort.Slice(gets, func(i, j int) bool { return gets[i].path < gets[j].path })
 	sort.Strings(notGET)
 	return gets, notGET
-}
-
-// requiresAuth applies OpenAPI's rule: an operation's own security list
-// wins over the document's, and an empty list or an empty requirement means
-// no authentication is needed.
-func requiresAuth(doc, op map[string]any) bool {
-	sec, ok := op["security"]
-	if !ok {
-		sec, ok = doc["security"]
-	}
-	list, isList := sec.([]any)
-	if !ok || !isList || len(list) == 0 {
-		return false
-	}
-	for _, req := range list {
-		if m, isMap := req.(map[string]any); isMap && len(m) == 0 {
-			return false // {} makes authentication optional
-		}
-	}
-	return true
 }
 
 func (r *runner) checkAll(ops []operation, byPath map[string]operation) error {
@@ -459,20 +427,6 @@ func pathParams(path string) []string {
 	for _, seg := range strings.Split(path, "/") {
 		if strings.HasPrefix(seg, "{") && strings.HasSuffix(seg, "}") && len(seg) > 2 {
 			out = append(out, seg[1:len(seg)-1])
-		}
-	}
-	return out
-}
-
-func stringList(v any) []string {
-	arr, ok := v.([]any)
-	if !ok {
-		return nil
-	}
-	var out []string
-	for _, item := range arr {
-		if s, ok := item.(string); ok {
-			out = append(out, s)
 		}
 	}
 	return out

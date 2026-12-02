@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/juliedavila/seamline/internal/configsrc"
+	"github.com/juliedavila/seamline/internal/envname"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -139,14 +140,6 @@ func LoadRegistry(file string) (Registry, error) {
 	return r, r.Validate()
 }
 
-func production(env string) bool {
-	switch strings.ToLower(env) {
-	case "prod", "production", "live":
-		return true
-	}
-	return false
-}
-
 // Validate reports the first problem in the registry.
 func (r Registry) Validate() error {
 	u, err := url.Parse(r.ProxyURL)
@@ -185,7 +178,7 @@ func (r Registry) Validate() error {
 			return fmt.Errorf("registry: app %q needs environments and profiles", name)
 		}
 		for envName, env := range app.Environments {
-			if production(envName) {
+			if envname.Production(envName) {
 				return fmt.Errorf("registry: app %q lists a production environment; Seamline scans pre-production only", name)
 			}
 			if !strings.HasPrefix(env.BaseURL, "http://") && !strings.HasPrefix(env.BaseURL, "https://") {
@@ -409,7 +402,7 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 	if !ok {
 		return rec, fmt.Errorf("app %q is not in the registry", rel.App)
 	}
-	if production(rel.Env) {
+	if envname.Production(rel.Env) {
 		return rec, errors.New("Seamline does not scan production")
 	}
 	env, ok := app.Environments[rel.Env]
