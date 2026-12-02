@@ -18,6 +18,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/juliedavila/seamline/internal/intent"
 	"github.com/juliedavila/seamline/internal/pluginkit"
+	"github.com/juliedavila/seamline/internal/plugins/resourceids"
 	"github.com/juliedavila/seamline/internal/redact"
 )
 
@@ -112,19 +114,20 @@ var tools = []ToolDef{
 	},
 	{
 		Name:        "report_finding",
-		Description: "Report a suspected flaw with the single request that demonstrates it. The harness replays the request itself. unauthorized_access, unauthenticated_access and server_error are confirmed only if the replay reproduces them; anything else is recorded as unconfirmed.",
+		Description: "Report a suspected flaw with the single request that demonstrates it. The harness replays the request itself. unauthorized_access, unauthenticated_access, cross_user_read and server_error are confirmed only if the harness's own checks reproduce them; anything else is recorded as unconfirmed. For cross_user_read, give the persona that read the object in persona and the persona the object belongs to in owner_persona.",
 		Schema: map[string]any{"type": "object", "required": []string{"claim", "title", "method", "path"}, "properties": map[string]any{
-			"claim":        map[string]any{"type": "string", "enum": []string{"unauthorized_access", "unauthenticated_access", "server_error", "other"}},
-			"title":        map[string]any{"type": "string"},
-			"reasoning":    map[string]any{"type": "string"},
-			"persona":      map[string]any{"type": "string"},
-			"method":       map[string]any{"type": "string"},
-			"path":         map[string]any{"type": "string"},
-			"query":        map[string]any{"type": "string"},
-			"body":         map[string]any{"type": "string"},
-			"content_type": map[string]any{"type": "string"},
-			"parameter":    map[string]any{"type": "string"},
-			"severity":     map[string]any{"type": "integer", "minimum": 1, "maximum": 5},
+			"claim":         map[string]any{"type": "string", "enum": []string{"unauthorized_access", "unauthenticated_access", "cross_user_read", "server_error", "other"}},
+			"owner_persona": map[string]any{"type": "string", "description": "For cross_user_read: the persona the object belongs to."},
+			"title":         map[string]any{"type": "string"},
+			"reasoning":     map[string]any{"type": "string"},
+			"persona":       map[string]any{"type": "string"},
+			"method":        map[string]any{"type": "string"},
+			"path":          map[string]any{"type": "string"},
+			"query":         map[string]any{"type": "string"},
+			"body":          map[string]any{"type": "string"},
+			"content_type":  map[string]any{"type": "string"},
+			"parameter":     map[string]any{"type": "string"},
+			"severity":      map[string]any{"type": "integer", "minimum": 1, "maximum": 5},
 		}},
 	},
 }
@@ -283,7 +286,8 @@ func (r *runner) systemPrompt() string {
 	b.WriteString("- For an operation that takes an identifier, find an identifier that belongs to one persona (list or read as that persona), then request it as a different, non-privileged persona. If the second persona gets the first one's data, report it.\n")
 	b.WriteString("- Then try a few paths that are not in the list and are often left exposed, such as debug, internal, admin, metrics and configuration endpoints.\n")
 	b.WriteString("- Do not stop at the first finding. One finding says nothing about the other operations.\n")
-	b.WriteString("- unauthorized_access, unauthenticated_access and server_error are checked by replay against the declared callers. Anything else you believe is a flaw, including one user reading another's data and an undocumented endpoint exposing internals, report as other: it is recorded for a person to review.\n")
+	b.WriteString("- unauthorized_access is for a persona calling an operation it is not declared as allowed to call. One user reading another user's object, on an operation both may call, is cross_user_read: name the reader in persona and the owner in owner_persona. The harness confirms it only if the owner's own listing shows the object and the reader's does not.\n")
+	b.WriteString("- Anything else you believe is a flaw, such as an undocumented endpoint exposing internals, report as other: it is recorded for a person to review.\n")
 	b.WriteString(fmt.Sprintf("- You have %d steps (tool calls). You will be told how many you have used. You may make several tool calls in one turn.\n\n", r.limits.MaxSteps))
 	b.WriteString("Personas: ")
 	if len(r.k.Job.Personas) == 0 {
@@ -505,6 +509,20 @@ func (r *runner) report(ctx context.Context, in map[string]any) (string, bool, e
 		}
 		f.Check, f.CWE, f.Weakness, f.Severity, f.Confirmed = "missing-authentication", "CWE-306", "Missing Authentication for Critical Function", 4, true
 		f.Description += fmt.Sprintf(" Replayed by the harness: %s %s with no session returned %d.", q.method, template, replay.Status)
+	case "cross_user_read":
+		param, why, err := r.crossUser(ctx, q, str(in, "owner_persona"), template, op, documented, replay)
+		if err != nil {
+			return "", false, err
+		}
+		if why != "" {
+			return reject(why)
+		}
+		// The same check, weakness and key as the persona-swap plugin, so
+		// one flaw found by both counts once.
+		f.Check, f.CWE, f.Weakness, f.Severity, f.Confirmed = "cross-owner-read", "CWE-639", "Broken object-level authorization", 4, true
+		f.Parameter = param
+		f.Description += fmt.Sprintf(" Checked by the harness: the object is in %s's own listing and in no other non-privileged persona's, and %s %s returned it unchanged to %s.",
+			str(in, "owner_persona"), q.method, template, q.persona)
 	case "server_error":
 		if replay.Status < 500 || replay.Status > 599 {
 			return reject("the replay did not return a server error")
@@ -519,7 +537,7 @@ func (r *runner) report(ctx context.Context, in map[string]any) (string, bool, e
 		}
 		f.Check, f.Weakness, f.Severity, f.Confirmed = "agent-observation", "Suspected weakness (unconfirmed)", int(sev), false
 	default:
-		return toolError("claim must be unauthorized_access, unauthenticated_access, server_error or other")
+		return toolError("claim must be unauthorized_access, unauthenticated_access, cross_user_read, server_error or other")
 	}
 
 	uid := r.k.Fingerprint(f)
@@ -542,6 +560,90 @@ func (r *runner) report(ctx context.Context, in map[string]any) (string, bool, e
 	b, _ := json.Marshal(map[string]any{"recorded": true, "confirmed": f.Confirmed})
 	return string(b), false, nil
 }
+
+// crossUser checks a claim that one persona read an object belonging to
+// another. Two personas getting the same answer proves nothing by itself:
+// the object might be meant for both. So the evidence of ownership is the
+// application's own: the object must appear in the owner's listing of the
+// collection and in no other non-privileged persona's. Only then does the
+// reader getting the owner's exact response count.
+//
+// It returns the path parameter's name, or a reason the claim is refused.
+func (r *runner) crossUser(ctx context.Context, q request, owner, template string, op intent.Operation, documented bool, replay *pluginkit.Response) (param, why string, err error) {
+	segs := strings.Split(strings.Trim(template, "/"), "/")
+	last := segs[len(segs)-1]
+	concrete := strings.Split(strings.Trim(q.path, "/"), "/")
+	switch {
+	case q.method != "GET":
+		return "", "cross_user_read is checked for GET only", nil
+	case !documented || !strings.HasPrefix(last, "{") || !strings.HasSuffix(last, "}") || len(segs) < 2:
+		return "", "the path is not a documented operation that ends in an identifier, so ownership cannot be checked; report it as other", nil
+	case q.persona == "" || owner == "" || q.persona == owner:
+		return "", "cross_user_read needs two different personas: persona (the reader) and owner_persona", nil
+	case contains(r.doc.Privileged, q.persona):
+		return "", "the reading persona is privileged, so it may be meant to read other users' objects", nil
+	case !known(r.k.Job.Personas, owner):
+		return "", "unknown owner_persona; use one of: " + strings.Join(r.k.Job.Personas, ", "), nil
+	case !replay.OK():
+		return "", "the replay as the reading persona was refused", nil
+	}
+	param, id := strings.Trim(last, "{}"), concrete[len(concrete)-1]
+	parent := "/" + strings.Join(concrete[:len(concrete)-1], "/")
+	if _, _, _, ok := r.matchOperation("GET", parent); !ok {
+		return "", "there is no documented listing of this collection to learn ownership from; report it as other", nil
+	}
+	// Who lists the object?
+	// The owner is asked first, so a wrongly named owner is reported as that.
+	order := []string{owner}
+	for _, persona := range r.k.Job.Personas {
+		if persona != owner {
+			order = append(order, persona)
+		}
+	}
+	for _, persona := range order {
+		if persona != owner && contains(r.doc.Privileged, persona) {
+			continue
+		}
+		listing, err := r.send(ctx, request{persona: persona, method: "GET", path: parent})
+		if err != nil {
+			return "", "", err
+		}
+		listed := listing.OK() && contains(resourceids.FromCollection(listing.Body, param), id)
+		switch {
+		case persona == owner && !listed:
+			return "", "the owner persona's own listing does not show this object, so it is not shown to be theirs", nil
+		case persona != owner && listed:
+			return "", fmt.Sprintf("persona %s also lists this object, so it is shared, not one user's", persona), nil
+		}
+	}
+	// Does the reader get exactly what the owner gets?
+	baseline, err := r.send(ctx, request{persona: owner, method: "GET", path: q.path})
+	if err != nil {
+		return "", "", err
+	}
+	again, err := r.send(ctx, q)
+	if err != nil {
+		return "", "", err
+	}
+	switch {
+	case !baseline.OK():
+		return "", "the owner persona cannot read the object itself", nil
+	case !again.OK() || !bytes.Equal(replay.Body, baseline.Body) || !bytes.Equal(again.Body, baseline.Body):
+		return "", "the reading persona did not get the owner's object back", nil
+	}
+	return param, "", nil
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+func known(personas []string, p string) bool { return contains(personas, p) }
 
 func requestLine(q request) string {
 	if q.query == "" {

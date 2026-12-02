@@ -39,6 +39,7 @@ import (
 	"strings"
 
 	"github.com/juliedavila/seamline/internal/pluginkit"
+	"github.com/juliedavila/seamline/internal/plugins/resourceids"
 )
 
 // Info identifies this plugin in its findings.
@@ -356,7 +357,7 @@ func (r *runner) crossOwner(op operation, parent, param string) error {
 		if !resp.OK() {
 			continue
 		}
-		ids := harvestIDs(resp.Body, param)
+		ids := resourceids.FromCollection(resp.Body, param)
 		owned[p] = ids
 		for _, id := range ids {
 			seenBy[id]++
@@ -461,55 +462,6 @@ func pathParams(path string) []string {
 		}
 	}
 	return out
-}
-
-// harvestIDs pulls resource IDs out of a collection response: a JSON array
-// of objects, or an object wrapping one under a common key.
-func harvestIDs(body []byte, param string) []string {
-	var v any
-	if json.Unmarshal(body, &v) != nil {
-		return nil
-	}
-	items, ok := v.([]any)
-	if !ok {
-		if obj, isObj := v.(map[string]any); isObj {
-			for _, key := range []string{"items", "data", "results"} {
-				if arr, isArr := obj[key].([]any); isArr {
-					items = arr
-					break
-				}
-			}
-		}
-	}
-	var out []string
-	seen := map[string]bool{}
-	for _, item := range items {
-		obj, ok := item.(map[string]any)
-		if !ok {
-			continue
-		}
-		for _, key := range []string{param, "id"} {
-			id := idString(obj[key])
-			if id != "" && !seen[id] && !strings.ContainsAny(id, "/?#") {
-				seen[id] = true
-				out = append(out, id)
-				break
-			}
-		}
-	}
-	return out
-}
-
-func idString(v any) string {
-	switch t := v.(type) {
-	case string:
-		return t
-	case float64:
-		if t == float64(int64(t)) {
-			return fmt.Sprintf("%d", int64(t))
-		}
-	}
-	return ""
 }
 
 func stringList(v any) []string {
