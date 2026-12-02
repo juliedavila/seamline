@@ -86,3 +86,26 @@ func TestDiscoverChecksTheIssuerName(t *testing.T) {
 		t.Fatal("expected an error for an unknown realm")
 	}
 }
+
+func TestAudienceAndRawClaims(t *testing.T) {
+	idp := realm(t, "ci")
+	v := &oidc.Verifier{Issuer: idp.Issuer(), Audience: "https://seamline.example.test"}
+	one := idp.MintClaims(map[string]any{"aud": "https://seamline.example.test", "repository_id": "42"}, time.Minute)
+	list := idp.MintClaims(map[string]any{"aud": []string{"other", "https://seamline.example.test"}}, time.Minute)
+	claims, err := v.VerifyClaims(one)
+	if err != nil || claims["repository_id"] != "42" {
+		t.Fatalf("claims %v err %v", claims, err)
+	}
+	if _, err := v.VerifyClaims(list); err != nil {
+		t.Fatalf("audience list: %v", err)
+	}
+	for name, token := range map[string]string{
+		"another audience": idp.MintClaims(map[string]any{"aud": "https://elsewhere.example.test"}, time.Minute),
+		"no audience":      idp.MintClaims(map[string]any{}, time.Minute),
+		"expired":          idp.MintClaims(map[string]any{"aud": "https://seamline.example.test"}, -time.Minute),
+	} {
+		if _, err := v.VerifyClaims(token); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

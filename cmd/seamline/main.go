@@ -10,6 +10,11 @@
 //	    apply the gate policy again to a finished run, for example after
 //	    security approved widened access or a suppression was added
 //
+//	seamline serve -registry FILE -key FILE [-listen ADDR] [-tls-cert FILE -tls-key FILE] [-out DIR] [-state DIR]
+//	    run the harness service that pipelines call at release time. A
+//	    pipeline authenticates with its CI system's workload token, and may
+//	    only request scans of the app the registry binds it to.
+//
 // Exit codes, when the app's gate is in enforce mode:
 //
 //	0  pass
@@ -26,13 +31,17 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/juliedavila/seamline/internal/gate"
 	"github.com/juliedavila/seamline/internal/orchestrator"
+	"github.com/juliedavila/seamline/internal/server"
 	"github.com/juliedavila/seamline/internal/ticket"
 )
 
@@ -47,13 +56,15 @@ func main() {
 		run(os.Args[2:])
 	case "gate":
 		regate(os.Args[2:])
+	case "serve":
+		serve(os.Args[2:])
 	default:
 		usage()
 	}
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: seamline keygen -out DIR\n       seamline run -registry FILE -key FILE -app NAME -version V -commit SHA -env ENV [-openapi FILE] [-profile NAME] [-out DIR] [-state DIR]\n       seamline gate -registry FILE -run DIR [-state DIR]")
+	fmt.Fprintln(os.Stderr, "usage: seamline keygen -out DIR\n       seamline run -registry FILE -key FILE -app NAME -version V -commit SHA -env ENV [-openapi FILE] [-profile NAME] [-out DIR] [-state DIR]\n       seamline gate -registry FILE -run DIR [-state DIR]\n       seamline serve -registry FILE -key FILE [-listen ADDR] [-tls-cert FILE -tls-key FILE] [-out DIR] [-state DIR]")
 	os.Exit(1)
 }
 
@@ -156,6 +167,58 @@ func exitCode(status string, d *gate.Decision) int {
 		return 2
 	}
 	return 1
+}
+
+func serve(args []string) {
+	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	registry := fs.String("registry", "", "the harness registry file")
+	keyFile := fs.String("key", os.Getenv("SEAMLINE_TICKET_KEY_FILE"), "the ticket signing key (default $SEAMLINE_TICKET_KEY_FILE)")
+	listen := fs.String("listen", "127.0.0.1:8070", "address to listen on")
+	cert := fs.String("tls-cert", "", "TLS certificate file; with -tls-key, serve HTTPS")
+	tlsKey := fs.String("tls-key", "", "TLS private key file")
+	out := fs.String("out", "seamline-runs", "directory for run output")
+	state := fs.String("state", "seamline-state", "directory for what the harness remembers between runs")
+	maxRuns := fs.Int("max-concurrent", 4, "most scans in progress at once")
+	_ = fs.Parse(args)
+	if *registry == "" || *keyFile == "" {
+		usage()
+	}
+	reg, err := orchestrator.LoadRegistry(*registry)
+	if err != nil {
+		die(err)
+	}
+	bound := 0
+	for _, app := range reg.Apps {
+		if app.Pipeline != nil {
+			bound++
+		}
+	}
+	if bound == 0 {
+		die(fmt.Errorf("no app in the registry has a pipeline binding, so the service would refuse every request"))
+	}
+	key, err := ticket.LoadPrivate(*keyFile)
+	if err != nil {
+		die(fmt.Errorf("ticket signing key: %w", err))
+	}
+	runner, err := orchestrator.NewRunner(reg.Runner)
+	if err != nil {
+		die(err)
+	}
+	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	srv := &http.Server{
+		Addr: *listen,
+		Handler: &server.Server{Log: log, MaxConcurrent: *maxRuns,
+			Orch: &orchestrator.Orchestrator{Registry: reg, Key: key, Runner: runner, OutDir: *out, StateDir: *state}},
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	log.Info("startup", "listen", *listen, "apps_with_pipeline", bound, "tls", *cert != "")
+	if *cert != "" || *tlsKey != "" {
+		err = srv.ListenAndServeTLS(*cert, *tlsKey)
+	} else {
+		// Plain HTTP is for a loopback address or behind a TLS terminator.
+		err = srv.ListenAndServe()
+	}
+	die(err)
 }
 
 func regate(args []string) {

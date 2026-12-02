@@ -164,6 +164,26 @@ func (s *Server) Mint(username string, ttl time.Duration) string {
 	return signed + "." + b64(sig)
 }
 
+// MintClaims signs a token carrying the given claims, valid for ttl. The
+// issuer, issue time and expiry are filled in. It lets a test realm stand in
+// for an issuer with its own claims, such as a CI system's workload tokens.
+func (s *Server) MintClaims(claims map[string]any, ttl time.Duration) string {
+	now := time.Now()
+	all := map[string]any{"iss": s.issuer, "iat": now.Unix(), "exp": now.Add(ttl).Unix()}
+	for k, v := range claims {
+		all[k] = v
+	}
+	head := b64([]byte(`{"alg":"RS256","typ":"JWT","kid":"test-key"}`))
+	payload, _ := json.Marshal(all)
+	signed := head + "." + b64(payload)
+	sum := sha256.Sum256([]byte(signed))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, s.key, crypto.SHA256, sum[:])
+	if err != nil {
+		panic(err)
+	}
+	return signed + "." + b64(sig)
+}
+
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
 func random() string {
