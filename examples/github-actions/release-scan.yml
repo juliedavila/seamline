@@ -30,7 +30,7 @@ jobs:
       id-token: write # lets the job prove which repository and ref it is
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: juliedavila/seamline/.github/actions/scan@0000000000000000000000000000000000000000 # replace with the commit of the release you use
         with:
           harness-url: https://seamline.example.test
