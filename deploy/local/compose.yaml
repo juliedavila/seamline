@@ -76,7 +76,7 @@ services:
   # The identity provider, with two realms: seamline-demo holds the test
   # identities; seamline-prodlike stands in for production and holds none.
   keycloak:
-    image: quay.io/keycloak/keycloak:26.0 # pin to a digest before relying on this
+    image: quay.io/keycloak/keycloak:26.0@sha256:09a381c715ab0b111835b70f2905955274843a219c6f27efb348e4d9f4086858
     command: ["start-dev", "--import-realm"]
     volumes:
       - ./keycloak:/opt/keycloak/data/import:ro
@@ -86,7 +86,7 @@ services:
 
   # The policy engine: which job may have which persona.
   opa:
-    image: openpolicyagent/opa:1.0.0 # pin to a digest before relying on this
+    image: openpolicyagent/opa:1.0.0@sha256:c0609fecc0924743f8648dc4a035d2f57ca163dc723ed1d13f3197ba5bd122b3
     command: ["run", "--server", "--addr=:8181", "/policy"]
     volumes:
       - ./opa:/policy:ro
@@ -141,7 +141,7 @@ services:
   # Stands in for a plugin: it sits in the sandbox and can only use the proxy.
   smoke:
     profiles: [smoke]
-    image: curlimages/curl:latest # pin to a digest before relying on this
+    image: curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
     depends_on: [proxy, demo-api, broker]
     networks: [sandbox]
     volumes:

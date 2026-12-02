@@ -13,8 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # Pin these actions to full commit SHAs before the first release.
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
       - name: Format
@@ -24,23 +24,22 @@ jobs:
       - name: Test
         run: go test -race ./...
 
-  resolve-digests:
+  # Everything this repository pulls is pinned to content, not to a name
+  # that can be moved: Actions by commit, images by digest, Python packages
+  # by hash. This job fails if something unpinned is added.
+  pins:
     runs-on: ubuntu-latest
     steps:
-      - run: |
-          for image in golang:1.24 gcr.io/distroless/static-debian12:nonroot public.ecr.aws/aws-cli/aws-cli:2.17.0 \
-            projectdiscovery/nuclei:v3.11.1 python:3.13-slim quay.io/keycloak/keycloak:26.0 openpolicyagent/opa:1.0.0 curlimages/curl:latest; do
-            echo "DIGEST $image $(docker buildx imagetools inspect "$image" --format '{{json .Manifest.Digest}}')"
-          done
-          docker run --rm curlimages/curl:latest --version | head -1 | sed 's/^/CURLVERSION /'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: scripts/check-pins.sh
 
   # The AWS target is not deployed from CI: there is no AWS account behind
   # this repository. This job checks what can be checked without one.
   aws-validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
           terraform_wrapper: false
       - name: Terraform formatting
@@ -49,6 +48,8 @@ jobs:
         run: |
           terraform -chdir=deploy/aws init -backend=false -input=false
           terraform -chdir=deploy/aws validate
+          terraform -chdir=deploy/aws providers lock -platform=linux_amd64 -platform=linux_arm64 -platform=darwin_amd64 -platform=darwin_arm64 > /dev/null
+          echo "LOCKFILE-BEGIN"; cat deploy/aws/.terraform.lock.hcl; echo "LOCKFILE-END"
       - name: Build the images the AWS target adds
         run: |
           docker build -q -f deploy/aws/Dockerfile.harness -t seamline-harness:ci .
@@ -73,8 +74,8 @@ jobs:
     env:
       COMPOSE_FILE: deploy/local/compose.yaml
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: go.mod
       - name: Create the ticket signing key pair
