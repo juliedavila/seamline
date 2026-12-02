@@ -26,7 +26,8 @@ locals {
         read_only       = p.read_only
       } if name != var.canary_plugin
     }
-    apps = var.apps
+    apps  = var.apps
+    sinks = var.sinks
   }
 
   proxy_config = merge(

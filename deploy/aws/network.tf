@@ -199,7 +199,7 @@ resource "aws_vpc_endpoint" "s3" {
 
   policy = jsonencode({
     Version = "2012-10-17"
-    Statement = [
+    Statement = concat([
       {
         Sid       = "TransitBucket"
         Effect    = "Allow"
@@ -214,12 +214,20 @@ resource "aws_vpc_endpoint" "s3" {
         Action    = "s3:GetObject"
         Resource  = "arn:aws:s3:::prod-${data.aws_region.current.name}-starport-layer-bucket/*"
       },
-    ]
+      ], var.findings_bucket_arn == "" ? [] : [
+      {
+        Sid       = "FindingsBucket"
+        Effect    = "Allow"
+        Principal = "*"
+        Action    = ["s3:PutObject"]
+        Resource  = "${var.findings_bucket_arn}/*"
+      },
+    ])
   })
 }
 
 resource "aws_vpc_endpoint" "interface" {
-  for_each = toset(["ecr.api", "ecr.dkr", "logs", "secretsmanager", "ecs"])
+  for_each = toset(concat(["ecr.api", "ecr.dkr", "logs", "secretsmanager", "ecs"], var.findings_queue_arn == "" ? [] : ["sqs"]))
 
   vpc_id              = aws_vpc.this.id
   service_name        = "com.amazonaws.${data.aws_region.current.name}.${each.value}"

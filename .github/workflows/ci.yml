@@ -103,10 +103,16 @@ jobs:
         run: |
           docker compose --profile plugins build
           go build -o "$RUNNER_TEMP/seamline" ./cmd/seamline
+          # The run is also sent to a webhook, standing in for a findings store.
+          mkdir -p "$RUNNER_TEMP/hook"
+          python3 deploy/local/test/webhook-receiver.py "$RUNNER_TEMP/hook" 18200 &
+          export SEAMLINE_SINK_SECRET="ci-webhook-signing-secret"
+          jq '.sinks = [{kind: "webhook", url: "http://127.0.0.1:18200/seamline", secret_env: "SEAMLINE_SINK_SECRET"}]' \
+            deploy/local/registry.json > "$RUNNER_TEMP/registry-sinks.json"
           # Fresh jobs and signed tickets; no job is configured in the proxy.
           code=0
           "$RUNNER_TEMP/seamline" run \
-            -registry deploy/local/registry.json -key deploy/local/keys/ticket.key \
+            -registry "$RUNNER_TEMP/registry-sinks.json" -key deploy/local/keys/ticket.key \
             -app orders-api -version 0.1.0 -commit "$GITHUB_SHA" -env local \
             -openapi internal/demoapi/openapi.json \
             -out "$RUNNER_TEMP/runs" -state "$RUNNER_TEMP/state" > run.json || code=$?
@@ -118,6 +124,11 @@ jobs:
           # on the confirmed high-severity flaws, and the command exits 3.
           jq -e '.gate.decision == "fail" and .gate.blocks_release and (.gate.blocking | length) >= 2 and (.gate.intent.floor_violations | length) == 0 and .gate.intent.accepted' run.json
           test "$code" = 3
+          # The run reached the sink, as a signed event a receiver can verify.
+          jq -e '.deliveries | length == 1 and .[0].ok' run.json
+          jq -e --arg id "$(jq -r .run_id run.json)" '.type == "seamline.run.finished" and .run_id == $id and .gate.decision == "fail" and .findings == 4' "$RUNNER_TEMP/hook/body.json"
+          want="sha256=$( { printf '%s.' "$(cat "$RUNNER_TEMP/hook/timestamp")"; cat "$RUNNER_TEMP/hook/body.json"; } | openssl dgst -sha256 -hmac "$SEAMLINE_SINK_SECRET" -r | cut -d' ' -f1)"
+          test "$want" = "$(cat "$RUNNER_TEMP/hook/signature")"
           # Judging the same run again gives the same answer.
           code=0
           "$RUNNER_TEMP/seamline" gate -registry deploy/local/registry.json \
