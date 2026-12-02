@@ -39,6 +39,8 @@ const (
 	ReasonSessionIssuer = "session_issuer_not_allowed"
 	// A request to a service outside its listed methods or paths.
 	ReasonServicePath = "service_path_not_allowed"
+	// A request body to a service over the size limit.
+	ReasonServiceBody = "service_body_too_large"
 )
 
 // PersonaHeader selects which persona's session the proxy attaches.
@@ -124,7 +126,15 @@ type Service struct {
 	PathPrefixes []string `json:"path_prefixes"`
 	// AllowLoopback permits a loopback address. For local testing only.
 	AllowLoopback bool `json:"allow_loopback,omitempty"`
+	// NoRedaction turns off redaction of request bodies. By default the
+	// proxy removes secrets and personal data from everything a job sends
+	// to a service, whether or not the plugin already did, because the
+	// service is where data leaves the harness.
+	NoRedaction bool `json:"no_redaction,omitempty"`
 }
+
+// MaxServiceBody is the largest request body a job may send to a service.
+const MaxServiceBody = 8 << 20
 
 // BrokerConfig says where the identity broker is.
 type BrokerConfig struct {

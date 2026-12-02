@@ -8,6 +8,8 @@
 package redact
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -102,4 +104,91 @@ func luhn(s string) bool {
 		n++
 	}
 	return n >= 13 && n <= 19 && sum%10 == 0
+}
+
+// sensitiveKey matches the name of a JSON field whose value is a secret or
+// a personal identifier whatever it looks like.
+var sensitiveKey = regexp.MustCompile(`(?i)(passw(or)?d|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|authorization|session[_-]?id|cookie|credential|ssn|cvv|card[_-]?number|iban|account[_-]?number)`)
+
+// JSON redacts a JSON document and reports how many redactions it made.
+//
+// It walks the document instead of matching on its text, because the text
+// that matters is usually nested: a model request carries a tool result,
+// which is a string holding JSON, which holds the application's response,
+// which is again a string holding JSON. Each level is escaped inside the
+// one above, and a pattern run over the outer text would not see through
+// it. So every string that itself holds a JSON object or array is opened,
+// redacted and closed again; every other string is redacted as text; and a
+// string under a field with a sensitive name is replaced whole.
+//
+// Markers left by an earlier redaction are not counted, so the count says
+// how much reached this point unredacted. Input that is not JSON is
+// redacted as text.
+func JSON(raw []byte) ([]byte, int) {
+	before := strings.Count(string(raw), "[redacted:")
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber() // numbers pass through exactly as written
+	var doc any
+	if err := dec.Decode(&doc); err != nil || dec.More() {
+		out := Text(string(raw))
+		return []byte(out), strings.Count(out, "[redacted:") - before
+	}
+	out, err := marshal(walk(doc, 0))
+	if err != nil {
+		text := Text(string(raw))
+		return []byte(text), strings.Count(text, "[redacted:") - before
+	}
+	added := strings.Count(string(out), "[redacted:") - before
+	if added <= 0 {
+		// Nothing was removed, so the document is returned exactly as it
+		// came: a clean request is not rewritten on its way through.
+		return raw, 0
+	}
+	return out, added
+}
+
+func marshal(v any) ([]byte, error) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(buf.Bytes(), "\n"), nil
+}
+
+// maxDepth bounds how far JSON-inside-a-string is followed.
+const maxDepth = 8
+
+func walk(v any, depth int) any {
+	switch t := v.(type) {
+	case map[string]any:
+		for key, value := range t {
+			if s, isString := value.(string); isString && sensitiveKey.MatchString(key) && len(s) >= 3 && !strings.HasPrefix(s, "[redacted:") {
+				t[key] = "[redacted:secret]"
+				continue
+			}
+			t[key] = walk(value, depth)
+		}
+		return t
+	case []any:
+		for i, value := range t {
+			t[i] = walk(value, depth)
+		}
+		return t
+	case string:
+		trimmed := strings.TrimSpace(t)
+		if depth < maxDepth && len(trimmed) > 1 && (trimmed[0] == '{' || trimmed[0] == '[') {
+			dec := json.NewDecoder(strings.NewReader(trimmed))
+			dec.UseNumber()
+			var inner any
+			if dec.Decode(&inner) == nil && !dec.More() {
+				if out, err := marshal(walk(inner, depth+1)); err == nil {
+					return string(out)
+				}
+			}
+		}
+		return Text(t)
+	}
+	return v
 }

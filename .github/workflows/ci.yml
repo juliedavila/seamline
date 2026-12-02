@@ -158,6 +158,9 @@ jobs:
           jq -e '.status == "complete" and .plugins[0].plugin == "agent" and .plugins[0].summary.stopped == "done"' agent.json
           # One claim confirmed by replay, one recorded as opinion, one thrown out.
           jq -e '.plugins[0].findings == 2 and .plugins[0].summary.unconfirmed == 1 and .plugins[0].summary.rejected_findings == 1' agent.json
+          # The proxy redacts what goes to the model too, and found nothing
+          # the plugin had missed.
+          jq -e '.plugins[0].summary.proxy_redactions == 0' agent.json
           # Only the confirmed flaw blocks; the opinion is a warning.
           jq -e '.gate.decision == "fail" and (.gate.blocking | length) == 1 and (.gate.warnings | length) == 1' agent.json
           test "$code" = 3

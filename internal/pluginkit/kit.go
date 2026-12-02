@@ -266,6 +266,10 @@ type ProxyStats struct {
 		Rejected      int64 `json:"rejected"`
 		Other         int64 `json:"other"`
 	} `json:"personas"`
+	// ServiceRequests counts calls to services such as a model API, and
+	// ServiceRedactions what the proxy itself had to remove from them.
+	ServiceRequests   int64 `json:"service_requests"`
+	ServiceRedactions int64 `json:"service_redactions"`
 }
 
 // ProxyStats asks the scope proxy how many requests this job has made and
