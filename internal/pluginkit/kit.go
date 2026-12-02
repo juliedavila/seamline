@@ -148,6 +148,18 @@ func New(plugin Plugin, cfg Config) (*Kit, error) {
 			return nil, errors.New("CA file holds no certificates")
 		}
 		tr.TLSClientConfig.RootCAs = pool
+	} else if pem := proxyCA(proxyURL); pem != nil {
+		// No CA file was given, so ask the proxy for its interception CA.
+		// The proxy is the plugin's only neighbour and already sees every
+		// request, so trusting its certificate adds nothing it could not do;
+		// and the CA is name-constrained to the hosts it intercepts.
+		pool, err := x509.SystemCertPool()
+		if err != nil || pool == nil {
+			pool = x509.NewCertPool()
+		}
+		if pool.AppendCertsFromPEM(pem) {
+			tr.TLSClientConfig.RootCAs = pool
+		}
 	}
 	k.client = &http.Client{
 		Transport: tr,
@@ -173,6 +185,52 @@ type Response struct {
 	Header      http.Header
 	Body        []byte
 	BlockReason string // set when the scope proxy refused the request
+}
+
+// proxyCA fetches the proxy's interception CA certificate, or returns nil
+// if the proxy has none or cannot be asked.
+func proxyCA(proxy *url.URL) []byte {
+	direct := &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: 5 * time.Second}
+	resp, err := direct.Get("http://" + proxy.Host + "/.seamline/ca.pem")
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+	pem, err := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	if err != nil {
+		return nil
+	}
+	return pem
+}
+
+// Service calls a harness service, such as a model API, through the scope
+// proxy. The proxy attaches the service's credential, so none is passed
+// here, and it allows only the methods and paths the service is configured
+// for. Service calls have their own budget, kept by the proxy.
+func (k *Kit) Service(ctx context.Context, method, target string, headers map[string]string, body []byte) (*Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
+	// A model can take much longer to answer than a target should.
+	slow := *k.client
+	slow.Timeout = 3 * time.Minute
+	resp, err := slow.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxBody))
+	if err != nil {
+		return nil, err
+	}
+	return &Response{Status: resp.StatusCode, Header: resp.Header, Body: respBody, BlockReason: resp.Header.Get("X-Seamline-Block-Reason")}, nil
 }
 
 // OK reports a 2xx answer from the target.

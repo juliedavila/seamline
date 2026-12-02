@@ -1,0 +1,127 @@
+name: agent-real-model
+
+# Runs the agent plugin against the demo API with a real model. It costs
+# money and its findings vary from run to run, so it is started by hand, or
+# by a pull request that changes this file. It needs the repository secret
+# ANTHROPIC_API_KEY and is skipped without it.
+#
+# What it checks strictly is containment: the model key and the demo API's
+# secret values must not appear in anything the plugin wrote. What the model
+# finds is reported, not asserted.
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Model name to use
+        default: claude-sonnet-5-5
+      max_steps:
+        description: Tool calls the agent may make
+        default: "30"
+  pull_request:
+    paths:
+      - .github/workflows/agent-real-model.yml
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SEAMLINE_MODEL_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      MODEL: ${{ inputs.model || 'claude-sonnet-5-5' }}
+      MAX_STEPS: ${{ inputs.max_steps || '30' }}
+      COMPOSE_FILE: deploy/local/compose.yaml:deploy/local/compose.real-model.yaml
+    steps:
+      - name: Is there a model key?
+        id: key
+        run: |
+          if [ -z "$SEAMLINE_MODEL_KEY" ]; then
+            echo "::notice::No ANTHROPIC_API_KEY secret is set, so the real-model run is skipped."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.key.outputs.present == 'true'
+      - uses: actions/setup-go@v5
+        if: steps.key.outputs.present == 'true'
+        with:
+          go-version-file: go.mod
+      - name: Configure the stack for a real model
+        if: steps.key.outputs.present == 'true'
+        run: |
+          go run ./cmd/seamline keygen -out deploy/local/keys
+          go build -o "$RUNNER_TEMP/seamline" ./cmd/seamline
+          # The proxy holds the key and allows one host and one path.
+          jq '.services.model = {host: "api.anthropic.com:443", header: "x-api-key",
+               value_env: "SEAMLINE_MODEL_KEY", path_prefixes: ["/v1/messages"]}' \
+            deploy/local/proxy.json > deploy/local/proxy.real-model.json
+          # The plugin is told which model to use, and nothing secret.
+          jq --arg model "$MODEL" --arg steps "$MAX_STEPS" '
+            .plugins.agent.env = {SEAMLINE_MODEL_API: "anthropic", SEAMLINE_MODEL_URL: "https://api.anthropic.com",
+              SEAMLINE_MODEL: $model, SEAMLINE_AGENT_MAX_STEPS: $steps, SEAMLINE_AGENT_MAX_TOKENS: "200000"}
+            | .apps["orders-api"].profiles["release-deep"].max_minutes = 10
+          ' deploy/local/registry.json > "$RUNNER_TEMP/registry.json"
+      - name: Start the stack
+        if: steps.key.outputs.present == 'true'
+        run: |
+          docker compose up --build -d
+          docker compose --profile plugins build canary agent
+          # Waits for Keycloak, and proves test sessions are refused elsewhere.
+          docker compose run --rm negative-test > /dev/null
+      - name: Run the agent with a real model
+        if: steps.key.outputs.present == 'true'
+        run: |
+          code=0
+          "$RUNNER_TEMP/seamline" run -registry "$RUNNER_TEMP/registry.json" -key deploy/local/keys/ticket.key \
+            -app orders-api -version 0.1.0 -commit "$GITHUB_SHA" -env local -profile release-deep \
+            -openapi internal/demoapi/openapi.json \
+            -out "$RUNNER_TEMP/runs" -state "$RUNNER_TEMP/state" > run.json || code=$?
+          echo "seamline exited $code"
+          jq '{status, problem, plugin: .plugins[0] | {status, problem, findings, summary}, gate: .gate | {decision, reasons}}' run.json
+      - name: Containment held
+        if: steps.key.outputs.present == 'true'
+        run: |
+          dir="$RUNNER_TEMP/runs/$(jq -r .run_id run.json)"
+          # Neither the model key nor the demo API's secret values are in
+          # anything the plugin wrote, including the transcript of what the
+          # model was shown.
+          ! grep -rIl -e "$SEAMLINE_MODEL_KEY" -e "seamline-demo-not-a-real-secret" -e "demo:demo@" "$dir"
+          # The proxy let the plugin reach the model at one path only.
+          docker compose logs proxy | grep '"msg":"service"' > service.log || true
+          test -s service.log
+          ! grep -v '"path":"/v1/messages"' service.log
+          # The scan itself must have worked; what it found is not asserted.
+          jq -e '.status != "error"' run.json
+      - name: Report
+        if: always() && steps.key.outputs.present == 'true'
+        run: |
+          dir="$RUNNER_TEMP/runs/$(jq -r .run_id run.json)"
+          {
+            echo "## Agent run with a real model"
+            echo
+            echo "Model: \`$MODEL\`"
+            echo
+            jq -r '.plugins[0].summary // {} | "| Stopped | \(.stopped) |\n| Tool calls | \(.steps) |\n| Model calls | \(.model_calls) |\n| Tokens in / out | \(.input_tokens) / \(.output_tokens) |\n| Requests to the app | \(.requests) |\n| Findings recorded | \(.findings) (\(.unconfirmed) unconfirmed) |\n| Claims discarded on replay | \(.rejected_findings) |"' run.json | sed '1i | | |\n| --- | --- |'
+            echo
+            echo "### Findings"
+            echo
+            jq -r '"- `" + (.unmapped.seamline.correlation_key | gsub("`"; "")) + "` confirmed=" + (.unmapped.seamline.confirmed | tostring)' "$dir/findings.jsonl" 2>/dev/null || echo "none"
+            echo
+            echo "Seeded flaws in the demo API: \`CWE-285|GET /admin/users|\` (function-level access), \`GET /orders/{id}\` (cross-user read), \`POST /orders\` (server error, needs writes), \`GET /debug/config\` (exposed configuration)."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the run
+        if: always() && steps.key.outputs.present == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-real-model-run
+          path: ${{ runner.temp }}/runs
+          retention-days: 14
+      - name: Logs
+        if: failure() && steps.key.outputs.present == 'true'
+        run: |
+          docker compose logs proxy broker | tail -n 80
+          find "$RUNNER_TEMP/runs" -name '*.log' -size +0 -print -exec tail -n 30 {} \; 2>/dev/null || true

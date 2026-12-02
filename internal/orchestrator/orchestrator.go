@@ -42,6 +42,14 @@ type Plugin struct {
 	// ReadOnly plugins get a ticket that allows only GET, HEAD and OPTIONS,
 	// whatever the app's own method list says.
 	ReadOnly bool `json:"read_only,omitempty"`
+	// Services are proxy services the plugin needs, such as "model" for an
+	// agent plugin, and ServiceRequests is its budget for calling them. A
+	// plugin gets a service only for apps that allow it.
+	Services        []string `json:"services,omitempty"`
+	ServiceRequests int64    `json:"service_requests,omitempty"`
+	// Env is extra, non-secret configuration for the plugin, such as which
+	// model to use. Secrets never go here: a plugin holds none.
+	Env map[string]string `json:"env,omitempty"`
 }
 
 // Environment is one deployed, pre-production copy of an app.
@@ -69,6 +77,10 @@ type App struct {
 	Methods    []string           `json:"methods,omitempty"`
 	DenyPaths  []string           `json:"deny_paths,omitempty"`
 	Profiles   map[string]Profile `json:"profiles"`
+	// AllowServices lists the proxy services plugins may use while scanning
+	// this app. Listing "model" is the decision that an AI agent may see
+	// this app's (redacted) responses.
+	AllowServices []string `json:"allow_services,omitempty"`
 	// Gate is the release gate policy. Without one a run reports findings
 	// and decides nothing.
 	Gate *gate.Policy `json:"gate,omitempty"`
@@ -150,6 +162,16 @@ func (r Registry) Validate() error {
 	if len(r.Apps) == 0 {
 		return errors.New("registry: at least one app is required")
 	}
+	for name, p := range r.Plugins {
+		if len(p.Services) > 0 && p.ServiceRequests <= 0 {
+			return fmt.Errorf("registry: plugin %q uses services, so it needs service_requests", name)
+		}
+		for key := range p.Env {
+			if strings.HasPrefix(key, "SEAMLINE_PROXY") || key == "SEAMLINE_JOB" || key == "SEAMLINE_WORK" {
+				return fmt.Errorf("registry: plugin %q may not set %s", name, key)
+			}
+		}
+	}
 	for name, app := range r.Apps {
 		if len(app.Environments) == 0 || len(app.Profiles) == 0 {
 			return fmt.Errorf("registry: app %q needs environments and profiles", name)
@@ -183,8 +205,18 @@ func (r Registry) Validate() error {
 				return fmt.Errorf("registry: app %q profile %q needs plugins, max_requests and max_minutes", name, pname)
 			}
 			for _, plugin := range p.Plugins {
-				if _, ok := r.Plugins[plugin]; !ok {
+				def, ok := r.Plugins[plugin]
+				if !ok {
 					return fmt.Errorf("registry: app %q profile %q names unknown plugin %q", name, pname, plugin)
+				}
+				for _, svc := range def.Services {
+					allowed := false
+					for _, a := range app.AllowServices {
+						allowed = allowed || a == svc
+					}
+					if !allowed {
+						return fmt.Errorf("registry: app %q profile %q runs plugin %q, which needs the %q service the app does not allow", name, pname, plugin, svc)
+					}
 				}
 			}
 		}
@@ -548,7 +580,7 @@ func (o *Orchestrator) runJob(ctx context.Context, j jobParams, name string, plu
 	}
 	spec0 := Spec{
 		JobID: res.JobID, Plugin: plugin, JobFile: filepath.Join(res.Dir, "job.json"), WorkDir: workDir,
-		OpenAPI: j.rel.OpenAPIFile, Env: extraEnv,
+		OpenAPI: j.rel.OpenAPIFile, Env: mergeEnv(plugin.Env, extraEnv),
 		// The plugin gets its own time budget, then a short grace period.
 		Timeout: time.Duration(maxMinutes)*time.Minute + 30*time.Second,
 	}
@@ -592,6 +624,7 @@ func (o *Orchestrator) runJob(ctx context.Context, j jobParams, name string, plu
 	tok, err := ticket.Sign(o.Key, ticket.Claims{
 		JobID: res.JobID, App: j.rel.App, Env: j.rel.Env, Hosts: j.env.Hosts,
 		Methods: methods, DenyPaths: j.app.DenyPaths, MaxRequests: maxRequests, Personas: j.app.Personas,
+		Services: plugin.Services, ServiceRequests: plugin.ServiceRequests,
 		IssuedAt: now.Unix(),
 		// The ticket outlives the plugin's timeout by a minute and no more.
 		Expires: now.Add(spec0.Timeout + allowance + time.Minute).Unix(),
@@ -634,6 +667,16 @@ func (o *Orchestrator) runJob(ctx context.Context, j jobParams, name string, plu
 		}
 	}
 	return res
+}
+
+func mergeEnv(maps ...map[string]string) map[string]string {
+	out := map[string]string{}
+	for _, m := range maps {
+		for k, v := range m {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 func problemFrom(summary json.RawMessage) string {

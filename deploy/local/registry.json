@@ -19,6 +19,19 @@
     "nuclei": {
       "image": "seamline-plugin-nuclei:local",
       "read_only": true
+    },
+    "agent": {
+      "image": "seamline-plugin-agent:local",
+      "read_only": true,
+      "services": [
+        "model"
+      ],
+      "service_requests": 60,
+      "env": {
+        "SEAMLINE_MODEL_API": "anthropic",
+        "SEAMLINE_MODEL_URL": "http://scripted-model:9100",
+        "SEAMLINE_MODEL": "scripted"
+      }
     }
   },
   "apps": {
@@ -55,6 +68,13 @@
           ],
           "max_requests": 500,
           "max_minutes": 5
+        },
+        "release-deep": {
+          "plugins": [
+            "agent"
+          ],
+          "max_requests": 200,
+          "max_minutes": 3
         }
       },
       "gate": {
@@ -72,7 +92,10 @@
             "require_declared": true
           }
         ]
-      }
+      },
+      "allow_services": [
+        "model"
+      ]
     }
   }
 }

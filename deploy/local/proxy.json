@@ -7,6 +7,17 @@
   "allowed_issuers": [
     "http://keycloak:8080/realms/seamline-demo"
   ],
+  "services": {
+    "model": {
+      "host": "scripted-model:9100",
+      "header": "x-api-key",
+      "value_env": "SEAMLINE_MODEL_KEY",
+      "path_prefixes": [
+        "/v1/messages",
+        "/v1/chat/completions"
+      ]
+    }
+  },
   "tickets": {
     "public_key_files": [
       "/etc/seamline/ticket.pub"
@@ -28,9 +39,13 @@
         ],
         "deny_paths": [
           "/internal"
+        ],
+        "services": [
+          "model"
         ]
       }
-    ]
+    ],
+    "max_service_requests": 200
   },
   "jobs": [
     {

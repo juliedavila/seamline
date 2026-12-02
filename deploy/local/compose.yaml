@@ -8,6 +8,7 @@
 #              Keycloak's signing keys here.
 #   policy   - the broker asks OPA for decisions here.
 #   prodlike - a stand-in production API, reachable only by the negative test.
+#   model    - a stand-in model API, reachable only by the proxy.
 # A plugin sits on sandbox alone, so it cannot reach the broker, Keycloak or
 # OPA. No network has a route out, so nothing here can reach the internet.
 #
@@ -46,12 +47,28 @@ services:
       # The proxy's own token for the identity broker. Sessions themselves
       # are fetched at run time and held in memory.
       SEAMLINE_BROKER_TOKEN: demo-broker-caller-token
+      # The model API key. The agent plugin never has it; the proxy attaches it.
+      SEAMLINE_MODEL_KEY: demo-model-key
     volumes:
       - ./proxy.json:/etc/seamline/proxy.json:ro
       # The orchestrator's ticket verification key. Create the pair first:
       #   go run ./cmd/seamline keygen -out deploy/local/keys
       - ./keys/ticket.pub:/etc/seamline/ticket.pub:ro
-    networks: [sandbox, targets, control]
+    networks: [sandbox, targets, control, model]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # A stand-in for a model API. It plays a fixed script and does no
+  # reasoning; it exists so the agent plugin's containment can be exercised
+  # without a model or a key. Only the proxy can reach it.
+  scripted-model:
+    build:
+      context: ../..
+      dockerfile: deploy/local/Dockerfile
+      args: { CMD: scripted-model }
+    command: ["-listen", ":9100", "-require-key", "demo-model-key"]
+    networks: [model]
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
@@ -172,6 +189,19 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 
+  # The agent plugin: an AI model with two tools. `seamline run` starts it
+  # for profiles that include it; this entry exists so Compose builds it.
+  agent:
+    profiles: [plugins]
+    image: seamline-plugin-agent:local
+    build:
+      context: ../..
+      dockerfile: deploy/local/Dockerfile
+      args: { CMD: plugin-agent }
+    networks: [sandbox]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
   # The Schemathesis plugin: the upstream fuzzer behind the same contract.
   schemathesis:
     profiles: [plugins]
@@ -222,4 +252,6 @@ networks:
   policy:
     internal: true
   prodlike:
+    internal: true
+  model:
     internal: true

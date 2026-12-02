@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -76,6 +77,18 @@ type Stats struct {
 	JobID    string                  `json:"job_id"`
 	Requests int64                   `json:"requests"`
 	Personas map[string]PersonaStats `json:"personas"`
+	// ServiceRequests counts calls to services, such as a model API.
+	ServiceRequests int64 `json:"service_requests,omitempty"`
+}
+
+// service is a configured service as one job may use it.
+type service struct {
+	name     string
+	header   string
+	value    string
+	methods  map[string]bool
+	prefixes []string
+	loopback bool
 }
 
 type job struct {
@@ -85,6 +98,8 @@ type job struct {
 	sessions       map[string]session
 	sessionHeaders map[string]bool
 	used           atomic.Int64
+	services       map[string]*service // by host:port
+	serviceUsed    atomic.Int64
 	transport      *http.Transport
 
 	mu    sync.Mutex
@@ -115,6 +130,7 @@ type Proxy struct {
 	tickets    *TicketConfig
 	ticketKeys []ed25519.PublicKey
 	scopes     map[string]TicketScope // by app/env
+	services   map[string]Service
 }
 
 // New builds a Proxy from a validated configuration.
@@ -149,7 +165,7 @@ func NewWithOptions(cfg Config, log *slog.Logger, opts Options) (*Proxy, error) 
 		p.brokerHTTP = &http.Client{Timeout: 45 * time.Second, Transport: &http.Transport{Proxy: nil}}
 	}
 
-	p.roots, p.lookup = opts.UpstreamRoots, lookup
+	p.roots, p.lookup, p.services = opts.UpstreamRoots, lookup, cfg.Services
 
 	var intercepted []string
 	for _, pol := range cfg.Jobs {
@@ -190,6 +206,19 @@ func NewWithOptions(cfg Config, log *slog.Logger, opts Options) (*Proxy, error) 
 			}
 			p.scopes[sc.App+"/"+sc.Env] = sc
 		}
+	}
+	for name, svc := range cfg.Services {
+		// Fail at startup, not on first use, if a service's credential is missing.
+		if v, ok := lookup(svc.ValueEnv); !ok || v == "" {
+			return nil, fmt.Errorf("service %q: environment variable %s is not set", name, svc.ValueEnv)
+		}
+		// Service calls are always intercepted: the proxy has to see the
+		// request to attach the credential and check the path.
+		n, err := normalizeHostPort(svc.Host, "")
+		if err != nil {
+			return nil, err
+		}
+		intercepted = append(intercepted, n)
 	}
 	if len(intercepted) > 0 {
 		ca, err := newCA(intercepted)
@@ -244,6 +273,31 @@ func (p *Proxy) newJob(pol Policy) (*job, error) {
 		j.sessions[name] = s
 		j.sessionHeaders[s.header] = true
 		j.stats[name] = &PersonaStats{}
+	}
+	j.services = map[string]*service{}
+	for _, name := range pol.Services {
+		cfg, ok := p.services[name]
+		if !ok {
+			return nil, fmt.Errorf("job %q: service %q is not configured", pol.JobID, name)
+		}
+		value, _ := p.lookup(cfg.ValueEnv)
+		host, err := normalizeHostPort(cfg.Host, "")
+		if err != nil {
+			return nil, err
+		}
+		if j.hosts[host] {
+			return nil, fmt.Errorf("job %q: service %q is also one of the job's targets", pol.JobID, name)
+		}
+		svc := &service{name: name, header: http.CanonicalHeaderKey(cfg.Header), value: cfg.Prefix + value,
+			methods: map[string]bool{}, prefixes: cfg.PathPrefixes, loopback: cfg.AllowLoopback}
+		methods := cfg.Methods
+		if len(methods) == 0 {
+			methods = []string{http.MethodPost}
+		}
+		for _, m := range methods {
+			svc.methods[strings.ToUpper(m)] = true
+		}
+		j.services[host] = svc
 	}
 	j.transport = &http.Transport{
 		Proxy:                 nil, // never chain to another proxy
@@ -303,7 +357,20 @@ func (p *Proxy) jobFromTicket(user, token string) (*job, error) {
 			return nil, errors.New("ticket deny path must start with /")
 		}
 	}
+	allowedService := map[string]bool{}
+	for _, name := range sc.Services {
+		allowedService[name] = true
+	}
+	for _, name := range c.Services {
+		if !allowedService[name] {
+			return nil, fmt.Errorf("ticket asks for service %q, which the scope for %s/%s does not allow", name, c.App, c.Env)
+		}
+	}
+	if len(c.Services) > 0 && (c.ServiceRequests <= 0 || c.ServiceRequests > p.tickets.MaxServiceRequests) {
+		return nil, errors.New("ticket's service budget is missing or exceeds the proxy's limit")
+	}
 	pol := Policy{
+		Services: c.Services, ServiceRequests: c.ServiceRequests,
 		JobID: c.JobID, AllowedHosts: c.Hosts, Methods: c.Methods,
 		DenyPaths:   append(append([]string{}, sc.DenyPaths...), c.DenyPaths...),
 		MaxRequests: c.MaxRequests, InterceptTLS: sc.InterceptTLS, AllowLoopback: sc.AllowLoopback,
@@ -423,7 +490,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad target host", http.StatusBadRequest)
 		return
 	}
-	if !j.hosts[hostport] {
+	if !j.hosts[hostport] && j.services[hostport] == nil {
 		p.block(w, r, j, http.StatusForbidden, ReasonHostNotInScope)
 		return
 	}
@@ -475,7 +542,7 @@ func (p *Proxy) Stats(jobID string) (Stats, bool) {
 func (j *job) snapshot() Stats {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	out := Stats{JobID: j.policy.JobID, Requests: j.used.Load(), Personas: map[string]PersonaStats{}}
+	out := Stats{JobID: j.policy.JobID, Requests: j.used.Load(), Personas: map[string]PersonaStats{}, ServiceRequests: j.serviceUsed.Load()}
 	for name, s := range j.stats {
 		out.Personas[name] = *s
 	}
@@ -564,6 +631,10 @@ func (p *Proxy) admitTicket(key, user, token string) *job {
 // forward applies the job's request rules, attaches a persona's session and
 // relays the request. r.URL must be absolute and its host already in scope.
 func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, j *job, hostport string) {
+	if svc := j.services[hostport]; svc != nil {
+		p.forwardService(w, r, j, svc, hostport)
+		return
+	}
 	switch {
 	case !j.methods[r.Method]:
 		p.block(w, r, j, http.StatusForbidden, ReasonMethodNotAllowed)
@@ -656,6 +727,9 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request, j *job) {
 		return
 	}
 	switch {
+	case j.services[hostport] != nil:
+		// A service is never tunnelled blind.
+		p.intercept(w, r, j, hostport)
 	case !j.policy.InterceptTLS && !j.policy.AllowTunnel:
 		p.block(w, r, j, http.StatusForbidden, ReasonTunnelNotAllowed)
 	case !j.hosts[hostport]:
@@ -754,6 +828,64 @@ func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, j *job, hostport 
 }
 
 // spend takes one request from the job's budget.
+// forwardService sends a request to a service the job is allowed to call,
+// with the service's credential attached. Only the listed methods and path
+// prefixes pass, and the calls have their own budget.
+func (p *Proxy) forwardService(w http.ResponseWriter, r *http.Request, j *job, svc *service, hostport string) {
+	clean := path.Clean("/" + r.URL.Path)
+	allowed := false
+	for _, pre := range svc.prefixes {
+		pre = strings.TrimRight(pre, "/")
+		if clean == pre || strings.HasPrefix(clean, pre+"/") {
+			allowed = true
+		}
+	}
+	switch {
+	case !svc.methods[r.Method]:
+		p.block(w, r, j, http.StatusForbidden, ReasonMethodNotAllowed)
+		return
+	case !allowed || clean != r.URL.Path:
+		p.block(w, r, j, http.StatusForbidden, ReasonServicePath)
+		return
+	case j.serviceUsed.Add(1) > j.policy.ServiceRequests:
+		p.block(w, r, j, http.StatusTooManyRequests, ReasonBudgetExhausted)
+		return
+	}
+	out := r.Clone(r.Context())
+	out.RequestURI = ""
+	stripHopHeaders(out.Header)
+	stripReserved(out.Header)
+	// The plugin supplies no credential of its own, in any of the usual places.
+	for _, h := range []string{"Authorization", "X-Api-Key", "Api-Key", "Cookie", svc.header} {
+		out.Header.Del(h)
+	}
+	out.Header.Set(svc.header, svc.value)
+
+	resp, err := j.transport.RoundTrip(out)
+	if err != nil {
+		var be *blockError
+		if errors.As(err, &be) {
+			p.block(w, r, j, http.StatusForbidden, be.reason)
+			return
+		}
+		http.Error(w, "service error", http.StatusBadGateway)
+		p.log.Error("service", "decision", "error", "job", j.policy.JobID, "service", svc.name, "err", err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	stripHopHeaders(resp.Header)
+	resp.Header.Del("Set-Cookie")
+	for k, vv := range resp.Header {
+		for _, v := range vv {
+			w.Header().Add(k, v)
+		}
+	}
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, resp.Body)
+	p.log.Info("service", "decision", "allow", "job", j.policy.JobID, "service", svc.name, "method", r.Method,
+		"path", r.URL.Path, "status", resp.StatusCode)
+}
+
 func (j *job) spend() bool {
 	n := j.used.Add(1)
 	return j.policy.MaxRequests == 0 || n <= j.policy.MaxRequests
@@ -787,7 +919,8 @@ func (p *Proxy) safeDial(j *job) func(ctx context.Context, network, addr string)
 		}
 		for _, ip := range ips {
 			ip = ip.Unmap()
-			if !ipAllowed(ip, j.policy.AllowLoopback) {
+			svc := j.services[addr]
+			if !ipAllowed(ip, j.policy.AllowLoopback || (svc != nil && svc.loopback)) {
 				continue
 			}
 			d := net.Dialer{Timeout: 10 * time.Second}
