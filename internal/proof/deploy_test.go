@@ -3,6 +3,8 @@ package proof
 import (
 	"encoding/json"
 	"os"
+	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/juliedavila/seamline/internal/broker"
@@ -99,5 +101,34 @@ func TestLocalStackConfigurationIsConsistent(t *testing.T) {
 	}
 	if len(br.NegativeTests) == 0 {
 		t.Error("the local stack has no negative test")
+	}
+}
+
+// TestAWSSecurityGroupDescriptionsUseAllowedCharacters guards a rule that
+// terraform validate does not check: EC2 refuses a security group or rule
+// description holding a character outside a short allowed set, and the
+// apply fails at that rule. An apostrophe in the plugin-to-proxy rule did
+// exactly that the first time this Terraform was applied to an emulator.
+func TestAWSSecurityGroupDescriptionsUseAllowedCharacters(t *testing.T) {
+	raw, err := os.ReadFile("../../deploy/aws/network.tf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := regexp.MustCompile(`^[a-zA-Z0-9. _\-:/()#,@\[\]+=&;{}!$*]*$`)
+	interpolation := regexp.MustCompile(`\$\{[^}]*\}`)
+	found := 0
+	for i, line := range strings.Split(string(raw), "\n") {
+		m := regexp.MustCompile(`^\s*description\s*=\s*"(.*)"\s*$`).FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		found++
+		text := interpolation.ReplaceAllString(m[1], "x")
+		if !allowed.MatchString(text) || len(text) > 255 {
+			t.Errorf("deploy/aws/network.tf:%d: EC2 will refuse this description: %q", i+1, m[1])
+		}
+	}
+	if found == 0 {
+		t.Fatal("no descriptions found; the test would prove nothing")
 	}
 }

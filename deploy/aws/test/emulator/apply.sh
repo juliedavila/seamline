@@ -30,7 +30,7 @@ echo "== Resources created ($(terraform state list 2>/dev/null | wc -l))"
 terraform state list 2>/dev/null | sed 's/\[.*//' | sort | uniq -c
 echo
 echo "== Errors"
-grep -A6 -E "^│? ?Error:" apply.log | cut -c1-260 | head -120 || true
+awk '/Error:/{show=14} show>0{print substr($0,1,400); show--}' apply.log | head -160
 [ "$code" = 0 ] && echo "none"
 
 echo

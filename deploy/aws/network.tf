@@ -116,7 +116,7 @@ resource "aws_vpc_security_group_ingress_rule" "endpoints_from_tasks" {
 
 resource "aws_vpc_security_group_egress_rule" "plugins_to_proxy" {
   security_group_id            = aws_security_group.plugins.id
-  description                  = "The scope proxy: a plugin's only way to a target"
+  description                  = "The scope proxy: the only way from a plugin to a target"
   referenced_security_group_id = aws_security_group.proxy.id
   ip_protocol                  = "tcp"
   from_port                    = 8080
