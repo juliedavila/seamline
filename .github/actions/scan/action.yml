@@ -1,0 +1,63 @@
+name: Seamline release scan
+description: >
+  Ask a Seamline harness to scan the release this workflow just deployed,
+  wait for the result, and fail the job if the release gate blocks it.
+  The job needs `permissions: id-token: write`.
+
+inputs:
+  harness-url:
+    description: Base URL of the Seamline harness service.
+    required: true
+  audience:
+    description: Audience the harness expects in the workload token.
+    required: true
+  app:
+    description: Application name, as the harness registry knows it.
+    required: true
+  version:
+    description: Released version.
+    required: true
+  env:
+    description: Pre-production environment the release went to.
+    required: true
+  openapi:
+    description: Path to the app's OpenAPI document in this checkout.
+    required: false
+    default: ""
+  profile:
+    description: Scan profile. Empty means the harness default.
+    required: false
+    default: ""
+  timeout-minutes:
+    description: How long to wait for the scan.
+    required: false
+    default: "30"
+
+outputs:
+  run-id:
+    description: The harness's ID for the run.
+    value: ${{ steps.scan.outputs.run-id }}
+  decision:
+    description: "The gate's decision: pass, review, fail or error. Empty when the app has no gate."
+    value: ${{ steps.scan.outputs.decision }}
+  status:
+    description: "The scan's own status: complete, partial or error."
+    value: ${{ steps.scan.outputs.status }}
+
+runs:
+  using: composite
+  steps:
+    - id: scan
+      shell: bash
+      # Inputs reach the script as environment variables, never as text
+      # pasted into it, so an input cannot inject commands.
+      env:
+        SEAMLINE_URL: ${{ inputs.harness-url }}
+        SEAMLINE_AUDIENCE: ${{ inputs.audience }}
+        SEAMLINE_APP: ${{ inputs.app }}
+        SEAMLINE_VERSION: ${{ inputs.version }}
+        SEAMLINE_ENV: ${{ inputs.env }}
+        SEAMLINE_OPENAPI: ${{ inputs.openapi }}
+        SEAMLINE_PROFILE: ${{ inputs.profile }}
+        SEAMLINE_TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
+      run: bash "$GITHUB_ACTION_PATH/scan.sh"

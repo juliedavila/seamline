@@ -78,6 +78,7 @@ func Unverified(token string) (Claims, error) {
 type Verifier struct {
 	Issuer   string       // required: the only issuer accepted
 	ClientID string       // when set, the token's azp must match
+	Audience string       // when set, the token's aud must include it
 	HTTP     *http.Client // nil means a client with a 10 second timeout
 
 	mu      sync.Mutex
@@ -117,7 +118,53 @@ func (v *Verifier) Verify(token string) (Claims, error) {
 	if v.ClientID != "" && c.AuthorizedP != v.ClientID {
 		return c, fmt.Errorf("token was issued to %q, not this client", c.AuthorizedP)
 	}
+	if v.Audience != "" {
+		raw, err := rawClaims(token)
+		if err != nil || !audienceIncludes(raw["aud"], v.Audience) {
+			return c, errors.New("token is for another audience")
+		}
+	}
 	return c, nil
+}
+
+// VerifyClaims verifies a token like Verify and returns every claim, for
+// issuers whose claims go beyond the ones Claims names.
+func (v *Verifier) VerifyClaims(token string) (map[string]any, error) {
+	if _, err := v.Verify(token); err != nil {
+		return nil, err
+	}
+	return rawClaims(token)
+}
+
+func rawClaims(token string) (map[string]any, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return nil, errors.New("token is not a JWT")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return nil, errors.New("token is not valid base64url")
+	}
+	var claims map[string]any
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		return nil, errors.New("token claims are not JSON")
+	}
+	return claims, nil
+}
+
+// audienceIncludes handles both forms of the aud claim: one string or a list.
+func audienceIncludes(aud any, want string) bool {
+	switch a := aud.(type) {
+	case string:
+		return a == want
+	case []any:
+		for _, v := range a {
+			if s, ok := v.(string); ok && s == want {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (v *Verifier) client() *http.Client {

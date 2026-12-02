@@ -30,6 +30,9 @@ jobs:
   # plugin could reach.
   compose-smoke:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # the release-scan steps prove this job's identity to the harness
     env:
       COMPOSE_FILE: deploy/local/compose.yaml
     steps:
@@ -94,9 +97,68 @@ jobs:
             -run "$RUNNER_TEMP/runs/$(jq -r .run_id run.json)" -state "$RUNNER_TEMP/state" > gate.json || code=$?
           jq -e '.decision == "fail" and .intent.baseline == "previous" and (.intent.widened | length) == 0' gate.json
           test "$code" = 3
+      # The pipeline path, for real: the harness service is bound to this
+      # repository's ID and this ref, and the Action authenticates with the
+      # job's own GitHub workload token. Skipped for pull requests from
+      # forks, which get no token.
+      - name: Start the harness service, bound to this repository and ref
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          REPO_ID: ${{ github.repository_id }}
+          REF: ${{ github.ref }}
+        run: |
+          jq --arg id "$REPO_ID" --arg ref "$REF" '
+            .apps["orders-api"].pipeline = {
+              issuer: "https://token.actions.githubusercontent.com", audience: "seamline-ci",
+              match: {repository_id: [$id], ref: [$ref]}}
+            | .apps["someone-elses-api"] = (.apps["orders-api"] | .pipeline.match.repository_id = ["1"])
+          ' deploy/local/registry.json > "$RUNNER_TEMP/registry.json"
+          nohup "$RUNNER_TEMP/seamline" serve -registry "$RUNNER_TEMP/registry.json" \
+            -key deploy/local/keys/ticket.key -listen 127.0.0.1:8070 \
+            -out "$RUNNER_TEMP/service-runs" -state "$RUNNER_TEMP/service-state" > "$RUNNER_TEMP/serve.log" 2>&1 &
+          for i in $(seq 1 20); do curl -fsS http://127.0.0.1:8070/healthz && break; sleep 1; done
+      - name: Release scan through the Action
+        id: scan
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        continue-on-error: true # the demo release is supposed to be blocked
+        uses: ./.github/actions/scan
+        with:
+          harness-url: http://127.0.0.1:8070
+          audience: seamline-ci
+          app: orders-api
+          version: 0.1.0
+          env: local
+          openapi: internal/demoapi/openapi.json
+      - name: The gate blocked the job, and the run is tied to this pipeline
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          OUTCOME: ${{ steps.scan.outcome }}
+          DECISION: ${{ steps.scan.outputs.decision }}
+          STATUS: ${{ steps.scan.outputs.status }}
+          RUN_ID: ${{ steps.scan.outputs.run-id }}
+          REPO_ID: ${{ github.repository_id }}
+        run: |
+          test "$OUTCOME" = failure && test "$DECISION" = fail && test "$STATUS" = complete
+          jq -e --arg id "$REPO_ID" --arg sha "$GITHUB_SHA" \
+            '.release.requested_by.repository_id == $id and .release.commit == $sha and .findings == 4' \
+            "$RUNNER_TEMP/service-runs/$RUN_ID/run.json"
+          token() { curl -sS --fail -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$1" | jq -r .value; }
+          post() { curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8070/v1/runs -H "Authorization: Bearer $1" -d "$2"; }
+          mine='{"app":"orders-api","version":"1","commit":"'"$GITHUB_SHA"'","env":"local"}'
+          # An app bound to another repository: refused.
+          test "$(post "$(token seamline-ci)" '{"app":"someone-elses-api","version":"1","commit":"'"$GITHUB_SHA"'","env":"local"}')" = 403
+          # A token minted for a different service: refused.
+          test "$(post "$(token some-other-service)" "$mine")" = 401
+          # A commit this job is not running at: refused.
+          test "$(post "$(token seamline-ci)" '{"app":"orders-api","version":"1","commit":"0000000000000000000000000000000000000000","env":"local"}')" = 403
+          # No token: refused.
+          test "$(post "" "$mine")" = 401
+      - name: Harness service log
+        if: always()
+        run: cat "$RUNNER_TEMP/serve.log" 2>/dev/null || true
       - name: Orchestrator plugin output
         if: always()
-        run: find "$RUNNER_TEMP/runs" -name '*.log' -size +0 -print -exec tail -n 30 {} \; 2>/dev/null || true
+        run: find "$RUNNER_TEMP/runs" "$RUNNER_TEMP/service-runs" -name '*.log' -size +0 -print -exec tail -n 30 {} \; 2>/dev/null || true
       - name: Logs
         if: always()
         run: |

@@ -1,0 +1,47 @@
+# Example: scan a release with Seamline after deploying it to a
+# pre-production environment, and stop the pipeline if the gate blocks it.
+#
+# The harness registry binds the app to this repository's numeric ID and to
+# the refs or environments allowed to request scans, for example:
+#
+#   "pipeline": {
+#     "issuer": "https://token.actions.githubusercontent.com",
+#     "audience": "https://seamline.example.test",
+#     "match": { "repository_id": ["123456789"], "ref": ["refs/heads/main"] }
+#   }
+#
+# Find the ID with: gh api repos/OWNER/REPO --jq .id
+name: release
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  deploy-staging:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "deploy the build to staging here"
+
+  seamline:
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # lets the job prove which repository and ref it is
+      contents: read
+    steps:
+      - uses: actions/checkout@v4 # pin to a commit SHA
+      - uses: juliedavila/seamline/.github/actions/scan@main # pin to a commit SHA
+        with:
+          harness-url: https://seamline.example.test
+          audience: https://seamline.example.test
+          app: orders-api
+          version: ${{ github.sha }}
+          env: staging
+          openapi: api/openapi.json
+
+  deploy-production:
+    needs: seamline # runs only if the gate passed
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "promote the same build to production here"

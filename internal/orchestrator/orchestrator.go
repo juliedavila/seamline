@@ -68,6 +68,9 @@ type App struct {
 	// Gate is the release gate policy. Without one a run reports findings
 	// and decides nothing.
 	Gate *gate.Policy `json:"gate,omitempty"`
+	// Pipeline is the pipeline allowed to request scans of this app through
+	// the harness service. Without one the service refuses the app.
+	Pipeline *Pipeline `json:"pipeline,omitempty"`
 }
 
 // RunnerConfig says how plugins are started.
@@ -142,6 +145,11 @@ func (r Registry) Validate() error {
 				return fmt.Errorf("registry: app %q environment %q needs hosts", name, envName)
 			}
 		}
+		if app.Pipeline != nil {
+			if err := app.Pipeline.validate(); err != nil {
+				return fmt.Errorf("registry: app %q: %w", name, err)
+			}
+		}
 		if app.Gate != nil {
 			if err := app.Gate.Validate(); err != nil {
 				return fmt.Errorf("registry: app %q: %w", name, err)
@@ -174,6 +182,75 @@ type Release struct {
 	// OpenAPIFile is the app's OpenAPI document, checked out from the
 	// repository at the released commit.
 	OpenAPIFile string `json:"-"`
+	// RunID presets the run's ID. Empty means a new one.
+	RunID string `json:"-"`
+	// RequestedBy records which pipeline asked for the run, from its
+	// verified workload token.
+	RequestedBy map[string]string `json:"requested_by,omitempty"`
+}
+
+// Pipeline binds an app to the one pipeline allowed to request its scans.
+// The harness verifies the pipeline's workload token and compares its
+// claims with Match; nothing the pipeline merely says about itself counts.
+type Pipeline struct {
+	// Issuer is the OIDC issuer of the pipeline's workload tokens, for
+	// example https://token.actions.githubusercontent.com.
+	Issuer string `json:"issuer"`
+	// Audience is the audience the token must be issued for: this harness.
+	Audience string `json:"audience"`
+	// Match lists, per claim, the values that are accepted. Every claim
+	// listed must match. Bind to identifiers that cannot be renamed or
+	// reused, such as GitHub's repository_id, never to a name alone.
+	Match map[string][]string `json:"match"`
+	// CommitClaim names the claim holding the commit the pipeline runs at.
+	// The release's commit must equal it. Default "sha".
+	CommitClaim string `json:"commit_claim,omitempty"`
+}
+
+// GitHubIssuer is the issuer of GitHub Actions workload tokens.
+const GitHubIssuer = "https://token.actions.githubusercontent.com"
+
+func (p Pipeline) validate() error {
+	if !strings.HasPrefix(p.Issuer, "https://") && !strings.HasPrefix(p.Issuer, "http://") {
+		return errors.New("pipeline needs an issuer URL")
+	}
+	if p.Audience == "" {
+		return errors.New("pipeline needs an audience, so a token minted for another service is refused")
+	}
+	if len(p.Match) == 0 {
+		return errors.New("pipeline needs at least one claim to match")
+	}
+	for claim, values := range p.Match {
+		if len(values) == 0 {
+			return fmt.Errorf("pipeline claim %q lists no accepted values", claim)
+		}
+	}
+	if p.Issuer == GitHubIssuer {
+		// A repository name can be renamed or re-registered by someone
+		// else; its numeric ID cannot.
+		if len(p.Match["repository_id"]) == 0 {
+			return errors.New("a GitHub pipeline must match on repository_id")
+		}
+		if len(p.Match["ref"]) == 0 && len(p.Match["environment"]) == 0 {
+			return errors.New("a GitHub pipeline must match on ref or environment, or any branch and any pull request could request a scan")
+		}
+	}
+	return nil
+}
+
+var runIDPattern = regexp.MustCompile(`^r[0-9]{8}t[0-9]{6}-[0-9a-f]{12}$`)
+
+// ValidRunID reports whether s has the shape of a run ID. Run IDs name
+// directories, so anything else is refused.
+func ValidRunID(s string) bool { return runIDPattern.MatchString(s) }
+
+// NewRunID returns a fresh run ID.
+func NewRunID() (string, error) {
+	suffix := make([]byte, 6)
+	if _, err := rand.Read(suffix); err != nil {
+		return "", err
+	}
+	return "r" + time.Now().UTC().Format("20060102t150405") + "-" + hex.EncodeToString(suffix), nil
 }
 
 // Run statuses. Findings do not change the status: it says whether the scan
@@ -300,12 +377,17 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 		return rec, errors.New("no ticket signing key")
 	}
 
-	suffix := make([]byte, 6)
-	if _, err := rand.Read(suffix); err != nil {
-		return rec, err
-	}
 	rec.Started = time.Now().UTC()
-	rec.RunID = "r" + rec.Started.Format("20060102t150405") + "-" + hex.EncodeToString(suffix)
+	rec.RunID = rel.RunID
+	if rec.RunID == "" {
+		id, err := NewRunID()
+		if err != nil {
+			return rec, err
+		}
+		rec.RunID = id
+	} else if !runIDPattern.MatchString(rec.RunID) {
+		return rec, errors.New("run ID is malformed")
+	}
 	outAbs, err := filepath.Abs(o.OutDir)
 	if err != nil {
 		return rec, err
