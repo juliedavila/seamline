@@ -15,6 +15,7 @@ Seamline is a small harness for running dynamic security tests at release time. 
 | Orchestrator and CLI | `seamline run` turns a release into a run: a fresh job and a signed, short-lived ticket per plugin, a sign-in check before anything else, each plugin started in a container on the sandbox network, findings checked against the spec, and one run record | `cmd/seamline`, `internal/orchestrator`, `internal/ticket` |
 | AWS target | A runner that starts each plugin as a Fargate task with no IAM role, moving job files and output through S3 by presigned URL, and Terraform for the network, services and roles. Validated in CI, not yet run on AWS | `deploy/aws`, `internal/orchestrator/ecs.go`, `internal/jobio`, `internal/sigv4`, `cmd/seamline-io` |
 | Harness service and GitHub Action | `seamline serve` takes scan requests from pipelines. A pipeline authenticates with its CI system's workload token, and may only scan the app the registry binds it to, at the commit the token names. The Action requests the scan, waits, and fails the job if the gate blocks the release | `internal/server`, `.github/actions/scan`, `examples/github-actions` |
+| Sinks | Every finished run is sent to a central store: files to S3, and a signed summary event to a webhook or an SQS queue. A run that could not be recorded is an error | `internal/sink` |
 | Release gate | Turns a run into pass, review, fail or error, from the harness's policy: blocking severity, suppressions with an approver and an expiry, approval for widened access, and floor rules | `internal/gate`, `internal/intent` |
 | Identity broker | Signs test identities in through the identity provider's real login flow and hands the sessions to the proxy only. Signs in only against an allowlist of non-production issuers, asks OPA which personas a job may have, and ships a negative test that fails unless a production stand-in refuses those sessions | `cmd/seamline-broker`, `internal/broker`, `internal/oidc` |
 | Agent plugin | An AI model probing the app with two tools: send one request through the proxy, and report a finding. It holds no model key, sees redacted responses, and a finding is confirmed only when the plugin replays it and a fixed rule holds. Tested against a scripted stand-in model only | `internal/plugins/agent`, `cmd/plugin-agent`, `internal/redact`, `internal/modeltest` |
@@ -259,6 +260,32 @@ Three things must all agree before an agent runs against an app: the proxy's tic
 
 Current limits: redaction is a filter of known shapes, not a guarantee, so use pre-production data; redaction runs in the plugin, not yet in the proxy; and cross-user data access is not a claim the replay rule can confirm, so the agent reports it as unconfirmed and the persona-swap plugin remains the check for it.
 
+## Sinks: where results go
+
+A run directory on the harness is not somewhere other systems can look. List sinks in the registry and every finished run is sent to each.
+
+```json
+"sinks": [
+  { "kind": "s3", "bucket": "security-findings", "prefix": "seamline", "region": "eu-west-1" },
+  { "kind": "webhook", "url": "https://hooks.example.test/seamline", "secret_env": "SEAMLINE_SINK_SECRET" },
+  { "kind": "sqs", "queue_url": "https://sqs.eu-west-1.amazonaws.com/123456789012/seamline-runs", "region": "eu-west-1", "optional": true }
+]
+```
+
+| Sink | Receives |
+| --- | --- |
+| `s3` | `run.json`, `findings.jsonl`, the gate decision and the OpenAPI document, under `PREFIX/app=APP/env=ENV/date=YYYY-MM-DD/run=RUN_ID/`. That layout can be queried by app, environment and date. Evidence files are stored only with `"include_evidence": true`, because they hold requests and responses from the app |
+| `webhook` | A JSON event: run ID, release, status, finding count, the gate's decision with its blocking flaws, and where the files were stored |
+| `sqs` | The same event, as a message |
+
+**Findings are stable data.** Each finding is an OCSF Vulnerability Finding with a fingerprint (`finding_info.uid`) that is the same every time the same flaw is found, and a correlation key shared by every plugin that finds it. A consumer can upsert on either and track one flaw across releases.
+
+**Webhook events are signed.** `X-Seamline-Signature` is `sha256=` followed by the hex HMAC-SHA256 of `TIMESTAMP.BODY`, using the shared secret, where `TIMESTAMP` is the `X-Seamline-Timestamp` header. Check the signature and reject old timestamps. Server errors are retried twice; a refusal is not.
+
+**An unrecorded run is an error.** If a sink fails and is not marked `"optional": true`, the run's status and the gate's decision become `error`, whatever was found. A pass nobody can find later is not a pass.
+
+`seamline gate` sends its new decision to the same sinks as a `seamline.gate.decided` event. The S3 and SQS sinks use the AWS CLI and have been tested against a stand-in for it, not against AWS.
+
 ## Release gate
 
 An app's gate policy lives in the registry, so the scanned repository cannot set the mode, suppress a finding, approve its own change or relax a rule.
@@ -343,6 +370,7 @@ cmd/             seamline (CLI), seamline-proxy, seamline-broker, demo-api, plug
 internal/orchestrator  runs, registry, runners
 internal/ticket  signed job tickets
 internal/gate    release decision
+internal/sink    S3, webhook and SQS sinks for finished runs
 internal/server  harness service for pipelines
 .github/actions/scan  GitHub Action that requests a scan
 examples/        example release workflow
