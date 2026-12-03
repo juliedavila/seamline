@@ -4,7 +4,7 @@
 
 Seamline is a small harness for running dynamic application security tests (DAST) at release time. A release triggers a job; the harness runs containerized attack plugins against the new build; every plugin emits the same finding objects. Scanners and AI agents are interchangeable plugins. Identity, scope and evidence belong to the harness, not to any plugin.
 
-> **Status: early (spec 0.1).** Everything below works and is verified locally under Docker and in CI. The AWS target (ECS Fargate, Terraform) is written and validated but has not been run on AWS. Interfaces may still change.
+> **Status: early (spec 0.1).** Everything below works and is verified locally under Docker and in CI. The AWS target (ECS Fargate, Terraform) is validated in CI and has been applied twice to a test account, not yet in production use. Interfaces may still change.
 
 > **This is an attack tool.** Use it only against systems you own or are authorized to test, and only in pre-production. Read [docs/responsible-use.md](docs/responsible-use.md).
 
@@ -134,7 +134,7 @@ This takes about 10 minutes the first time, most of it building images and waiti
 | Spec 0.1 | JSON Schemas for the job, plugin manifest, finding and environment profile | `spec/` |
 | Demo API | A vulnerable orders API with four seeded, documented flaws | [demo/FLAWS.md](demo/FLAWS.md) |
 | Local stack | Docker Compose reference deployment | [docs/local-stack.md](docs/local-stack.md) |
-| AWS target | ECS Fargate runner and Terraform. Validated, not yet run on AWS | [deploy/aws/README.md](deploy/aws/README.md) |
+| AWS target | ECS Fargate runner and Terraform. Validated in CI; applied twice to a test account | [deploy/aws/README.md](deploy/aws/README.md) |
 | Tailoring kit | Instructions for a coding agent to adapt Seamline to a private environment | [adapt/AGENTS.md](adapt/AGENTS.md) |
 
 Dependencies are pinned to content: see [docs/supply-chain.md](docs/supply-chain.md).
@@ -158,10 +158,10 @@ docs/            design, threat model, one page per component, diagram sources
 
 ## What is not done
 
-- **AWS has not been deployed.** The target is validated in CI only. The first-deployment checks are in [deploy/aws/README.md](deploy/aws/README.md).
+- **AWS has only been run in a test account.** Two test runs passed, with the target, broker and identity provider inside the stack's own VPC. A pipeline on GitHub reaching the harness, and a target in another network, are not yet proven. [deploy/aws/README.md](deploy/aws/README.md#what-the-test-runs-covered) lists what was covered.
 - **The proxy authenticates to the broker with a shared token**, not a workload identity.
 - **Keys and test passwords come from files and the environment.** A deployment should use a key management service and a secret store.
-- **The S3 and SQS sinks are not run against AWS in CI.** There they are tested against a stand-in for the AWS CLI. An opt-in test (`TestS3AndSQSSinksAgainstAWS`) runs them against a real bucket and queue, and has passed once. The webhook sink runs in the end-to-end check.
+- **The S3 and SQS sinks are not run against AWS in CI.** There they are tested against a stand-in for the AWS CLI. An opt-in test (`TestS3AndSQSSinksAgainstAWS`) runs them against a real bucket and queue, and they delivered from inside the VPC on a test run. The webhook sink runs in the end-to-end check.
 - **Plugins run one after another.**
 - **Jenkins has not been run.** A request script and a shared-library step are in `examples/jenkins`, for CI systems with or without per-job tokens ([docs/pipelines.md](docs/pipelines.md#pipelines-that-cannot-prove-their-job)). The script is tested against the harness service; the Jenkins step itself has not been run on a Jenkins.
 
