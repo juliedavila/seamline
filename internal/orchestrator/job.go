@@ -209,6 +209,12 @@ func collectFindings(workDir, jobID string, all *os.File) (int, error) {
 		if problems, err := spec.ValidateNamed("finding", doc); err != nil || len(problems) > 0 {
 			return n, fmt.Errorf("findings line %d does not match the spec: %v %s", line, err, strings.Join(problems, "; "))
 		}
+		// Two keys that differ only in case read as one field to some
+		// readers and as two to others. Whoever reads the stored finding
+		// later must see what was validated here, so such a line is refused.
+		if key := caseCollision(doc); key != "" {
+			return n, fmt.Errorf("findings line %d has two fields named %q that differ only in case", line, key)
+		}
 		unmapped, _ := doc["unmapped"].(map[string]any)
 		seam, _ := unmapped["seamline"].(map[string]any)
 		if got, _ := seam["job_id"].(string); got != jobID {
@@ -222,4 +228,30 @@ func collectFindings(workDir, jobID string, all *os.File) (int, error) {
 		n++
 	}
 	return n, sc.Err()
+}
+
+// caseCollision returns a field name that appears twice in one object, at
+// any depth, when case is ignored. It returns "" when there is none.
+func caseCollision(v any) string {
+	switch t := v.(type) {
+	case map[string]any:
+		seen := map[string]bool{}
+		for k, child := range t {
+			folded := strings.ToLower(k)
+			if seen[folded] {
+				return folded
+			}
+			seen[folded] = true
+			if found := caseCollision(child); found != "" {
+				return found
+			}
+		}
+	case []any:
+		for _, child := range t {
+			if found := caseCollision(child); found != "" {
+				return found
+			}
+		}
+	}
+	return ""
 }
