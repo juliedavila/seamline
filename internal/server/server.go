@@ -40,6 +40,11 @@ type Server struct {
 	MaxConcurrent int
 	// HTTP fetches issuers' signing keys. Nil means a default client.
 	HTTP *http.Client
+	// Base is the context every run lives under. Cancelling it stops the
+	// runs in flight and their plugins. Nil means runs are never cancelled.
+	Base context.Context
+
+	inFlight sync.WaitGroup
 
 	mu        sync.Mutex
 	verifiers map[string]*oidc.Verifier // by issuer + audience
@@ -89,7 +94,10 @@ func (e *httpError) Error() string { return e.msg }
 func (s *Server) init() {
 	if s.verifiers == nil {
 		s.verifiers, s.runs, s.busy, s.seen = map[string]*oidc.Verifier{}, map[string]*run{}, map[string]string{}, map[string]time.Time{}
-		s.base = context.Background()
+		s.base = s.Base
+		if s.base == nil {
+			s.base = context.Background()
+		}
 		if s.Log == nil {
 			s.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 		}
@@ -229,8 +237,22 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.Log.Info("run", "event", "accepted", "run", runID, "app", req.App, "env", req.Env, "commit", req.Commit, "requested_by", rel.RequestedBy)
+	s.inFlight.Add(1)
 	go func() {
-		rec, err := s.Orch.Run(s.base, rel)
+		defer s.inFlight.Done()
+		var rec orchestrator.Record
+		var err error
+		func() {
+			// One run that panics ends as an error. It does not take the
+			// service, and every other run in flight, down with it.
+			defer func() {
+				if p := recover(); p != nil {
+					err = fmt.Errorf("the run stopped on an internal error: %v", p)
+					s.Log.Error("run", "event", "panic", "run", runID, "panic", fmt.Sprint(p))
+				}
+			}()
+			rec, err = s.Orch.Run(s.base, rel)
+		}()
 		if inbox != "" {
 			_ = os.RemoveAll(inbox)
 		}
@@ -405,6 +427,11 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request, runID string) {
 			fail(w, &httpError{http.StatusNotFound, "no such run"})
 			return
 		}
+		if saved.Status == orchestrator.StatusRunning {
+			// Not in memory and never finished: the harness restarted
+			// under it. It is an error, not a run still going.
+			saved.MarkError(orchestrator.Interrupted)
+		}
 		rec, app = &saved, saved.Release.App
 	}
 	// Only the pipeline bound to the run's app may read it.
@@ -452,4 +479,17 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// Wait blocks until every run in flight has finished, or ctx is done. It
+// reports whether they all finished.
+func (s *Server) Wait(ctx context.Context) bool {
+	done := make(chan struct{})
+	go func() { s.inFlight.Wait(); close(done) }()
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return false
+	}
 }

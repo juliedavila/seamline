@@ -206,20 +206,44 @@ func serve(args []string) {
 		die(err)
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	srv := &http.Server{
-		Addr: *listen,
-		Handler: &server.Server{Log: log, MaxConcurrent: *maxRuns,
-			Orch: &orchestrator.Orchestrator{Registry: reg, Key: key, Runner: runner, OutDir: *out, StateDir: *state}},
-		ReadHeaderTimeout: 10 * time.Second,
+	// SIGTERM and SIGINT cancel the runs in flight, which stops their
+	// plugins, and each run is then recorded as an error before exit.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	orch := &orchestrator.Orchestrator{Registry: reg, Key: key, Runner: runner, OutDir: *out, StateDir: *state}
+	// Runs cut off by the last stop are closed as errors before any new one.
+	closed, err := orch.RecoverInterrupted(ctx)
+	if err != nil {
+		die(fmt.Errorf("closing interrupted runs: %w", err))
 	}
+	for _, id := range closed {
+		log.Warn("run", "event", "interrupted", "run", id, "status", orchestrator.StatusError)
+	}
+	handler := &server.Server{Log: log, MaxConcurrent: *maxRuns, Orch: orch, Base: ctx}
+	srv := &http.Server{Addr: *listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	log.Info("startup", "listen", *listen, "apps_with_pipeline", bound, "tls", *cert != "")
-	if *cert != "" || *tlsKey != "" {
-		err = srv.ListenAndServeTLS(*cert, *tlsKey)
-	} else {
-		// Plain HTTP is for a loopback address or behind a TLS terminator.
-		err = srv.ListenAndServe()
+	served := make(chan error, 1)
+	go func() {
+		if *cert != "" || *tlsKey != "" {
+			served <- srv.ListenAndServeTLS(*cert, *tlsKey)
+		} else {
+			// Plain HTTP is for a loopback address or behind a TLS terminator.
+			served <- srv.ListenAndServe()
+		}
+	}()
+	select {
+	case err := <-served:
+		die(err)
+	case <-ctx.Done():
 	}
-	die(err)
+	log.Info("shutdown", "event", "signal")
+	grace, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(grace)
+	if !handler.Wait(grace) {
+		log.Error("shutdown", "event", "runs still in flight; they will be closed as errors at the next start")
+		os.Exit(1)
+	}
 }
 
 func regate(args []string) {
