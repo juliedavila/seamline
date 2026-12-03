@@ -57,7 +57,18 @@ echo "$images" | while IFS='|' read -r name dockerfile cmd; do
     --label "org.opencontainers.image.version=$version" \
     --label "org.opencontainers.image.licenses=MIT"
   [ -z "$cmd" ] || set -- "$@" --build-arg "CMD=$cmd"
+  if [ "$name" = seamline-harness ]; then
+    set -- "$@" --build-arg "VERSION=$version" --build-arg "REVISION=$revision"
+  fi
   docker build -q "$@" .
+  if [ "$name" = seamline-harness ]; then
+    # Run records carry this. An image that does not know its version is
+    # not published.
+    want="$version+$(printf %.12s "$revision")"
+    got="$(docker run --rm "$ref" version)"
+    [ "$got" = "$want" ] ||
+      { echo "$ref reports version \"$got\", expected \"$want\"" >&2; exit 1; }
+  fi
   [ "$push" = 1 ] || continue
 
   docker push -q "$ref"

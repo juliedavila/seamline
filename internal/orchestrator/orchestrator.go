@@ -384,9 +384,24 @@ func writeRecord(rec Record, runDir string) error {
 	return os.WriteFile(filepath.Join(runDir, "run.json"), append(data, '\n'), 0o644)
 }
 
-// HarnessVersion is the module version this binary was built from, with the
+// buildVersion and buildRevision are set by the linker when an image is
+// built (-ldflags "-X ..."). An image build has no Git checkout to read,
+// so without them a released harness would not know its own version.
+var buildVersion, buildRevision string
+
+// HarnessVersion is the version this binary was built from, with the
 // commit when the build recorded one. "unknown" when neither is available.
 func HarnessVersion() string {
+	return harnessVersion(buildVersion, buildRevision)
+}
+
+func harnessVersion(stamped, revision string) string {
+	if stamped != "" {
+		if len(revision) >= 12 {
+			return stamped + "+" + revision[:12]
+		}
+		return stamped
+	}
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		return "unknown"
