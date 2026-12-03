@@ -142,3 +142,44 @@ func TestSignInRules(t *testing.T) {
 		}
 	}
 }
+
+// A declaration that cannot be read is refused. Read as an empty list it
+// would say "nobody may call this", and nobody is then tested against it.
+func TestMalformedDeclarationsAreRefused(t *testing.T) {
+	secured := `"security":[{"bearer":[]}]`
+	for name, raw := range map[string]string{
+		"allowed is a string":       `{"paths":{"/admin/users":{"get":{` + secured + `,"x-seamline-allowed-personas":"*"}}}}`,
+		"allowed is an object":      `{"paths":{"/admin/users":{"get":{` + secured + `,"x-seamline-allowed-personas":{}}}}}`,
+		"allowed holds a number":    `{"paths":{"/admin/users":{"get":{` + secured + `,"x-seamline-allowed-personas":["admin",7]}}}}`,
+		"allowed holds an empty":    `{"paths":{"/admin/users":{"get":{` + secured + `,"x-seamline-allowed-personas":[""]}}}}`,
+		"privileged is a string":    `{"x-seamline-privileged-personas":"admin","paths":{}}`,
+		"paths is a list":           `{"paths":[]}`,
+		"a path is a string":        `{"paths":{"/admin/users":"get"}}`,
+		"an operation is not a map": `{"paths":{"/admin/users":{"get":true}}}`,
+	} {
+		if _, err := Parse([]byte(raw)); err == nil {
+			t.Errorf("%s: parsed without an error", name)
+		}
+	}
+}
+
+// An authenticated operation that no test persona may call cannot be shown
+// to work, so nobody else's access to it can be judged.
+func TestUntestable(t *testing.T) {
+	d := doc(nil, map[string][]string{
+		"get /admin/users": {},        // open to nobody
+		"get /admin/keys":  {"ghost"}, // open to a persona the harness does not have
+		"get /orders":      {"*"},     // everyone
+		"get /reports":     {"admin"}, // a real persona
+		"post /orders":     nil,       // undeclared: reported elsewhere
+		"get /healthz":     {},        // needs no session
+	}, "get /healthz")
+	personas := []string{"admin", "customer_basic"}
+	if got := d.Untestable(personas); !reflect.DeepEqual(got, []string{"GET /admin/keys", "GET /admin/users"}) {
+		t.Fatalf("untestable %v", got)
+	}
+	// Without the persona list only an empty declaration can be told apart.
+	if got := d.Untestable(nil); !reflect.DeepEqual(got, []string{"GET /admin/users"}) {
+		t.Fatalf("untestable, personas unknown: %v", got)
+	}
+}
