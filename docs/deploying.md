@@ -13,9 +13,9 @@ This page is for the security or platform engineer who will run Seamline. It des
 | Command | `deploy/local/check.sh` | `seamline run` | `seamline serve` and the GitHub Action | `seamline serve` on ECS |
 | Where plugins run | Docker on your machine | Docker on one host | Docker on one host | One Fargate task per plugin |
 | Where results go | A local directory | A local directory | S3, a signed webhook or SQS | S3, a signed webhook or SQS |
-| Sinks proven | Not used | Not used | The webhook, in CI. S3 and SQS against a stand-in only | Not yet run on AWS |
+| Sinks proven | Not used | Not used | The webhook, in CI. S3 and SQS against a stand-in in CI, and once against AWS by an opt-in test | Not run from inside the VPC |
 | Who holds the signing key | You | The host | The harness service only | The harness service only |
-| Proven in this repository | Yes, in CI on every change | The command is; your app's wiring is yours to check | Yes, in CI, with real GitHub workload tokens | Validated only. Not yet run on AWS |
+| Proven in this repository | Yes, in CI on every change | The command is; your app's wiring is yours to check | Yes, in CI, with real GitHub workload tokens | Validated in CI. Applied once to a test account, in part |
 
 ## What every level needs
 
@@ -95,7 +95,7 @@ With the demo profile (three plugins at 5 minutes each) a scan takes at most 18 
 
 **Use this when** scan volume or isolation requirements exceed one host.
 
-> **Not yet run on AWS.** The Terraform is validated in CI, the images build, and the three-container task layout is exercised under Docker. Nobody has applied it to an account. Work through the [first deployment checks](../deploy/aws/README.md#first-deployment-checks) before trusting a result from it.
+> **Run once on AWS, in part.** The Terraform is validated in CI, the images build, and the three-container task layout is exercised under Docker. Version 0.1.1 was also applied once to a test account, where it passed the first deployment checks without personas, TLS interception or the service's HTTP API: see [what the test run covered](../deploy/aws/README.md#what-the-test-run-covered). Work through the [first deployment checks](../deploy/aws/README.md#first-deployment-checks) before trusting a result from your own.
 
 **What changes.** The harness service and the proxy run as Fargate services in a VPC with no internet gateway and no NAT gateway. Each plugin runs as its own Fargate task with no IAM role, and gets its job file and returns its output through presigned S3 URLs. Run records go to EFS and to your sinks. The pipeline side is the same as level 3.
 

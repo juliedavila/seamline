@@ -161,7 +161,7 @@ docs/            design, threat model, one page per component, diagram sources
 - **AWS has not been deployed.** The target is validated in CI only. The first-deployment checks are in [deploy/aws/README.md](deploy/aws/README.md).
 - **The proxy authenticates to the broker with a shared token**, not a workload identity.
 - **Keys and test passwords come from files and the environment.** A deployment should use a key management service and a secret store.
-- **The S3 and SQS sinks have not been run against AWS.** They are tested against a stand-in for the AWS CLI. The webhook sink runs in the end-to-end check.
+- **The S3 and SQS sinks are not run against AWS in CI.** There they are tested against a stand-in for the AWS CLI. An opt-in test (`TestS3AndSQSSinksAgainstAWS`) runs them against a real bucket and queue, and has passed once. The webhook sink runs in the end-to-end check.
 - **TLS interception is unit-tested only.** The local stack's target is plain HTTP.
 - **Plugins run one after another.**
 - **Jenkins has not been run.** A request script and a shared-library step are in `examples/jenkins`, for CI systems with or without per-job tokens ([docs/pipelines.md](docs/pipelines.md#pipelines-that-cannot-prove-their-job)). The script is tested against the harness service; the Jenkins step itself has not been run on a Jenkins.
