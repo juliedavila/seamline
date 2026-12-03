@@ -163,6 +163,11 @@ func New(plugin Plugin, cfg Config) (*Kit, error) {
 			// certificate as a file. Without this, a tool that verifies
 			// TLS could not reach an intercepted target at all.
 			file := filepath.Join(cfg.WorkDir, "proxy-ca.pem")
+			// The work directory may not exist yet: it is created with
+			// the output directory, further down.
+			if err := os.MkdirAll(cfg.WorkDir, 0o755); err != nil {
+				return nil, fmt.Errorf("write the proxy's CA certificate: %w", err)
+			}
 			if err := os.WriteFile(file, pem, 0o644); err != nil {
 				return nil, fmt.Errorf("write the proxy's CA certificate: %w", err)
 			}

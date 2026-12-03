@@ -30,8 +30,10 @@ func TestTheProxyCAIsAFileForUpstreamTools(t *testing.T) {
 
 	newKit := func() *Kit {
 		t.Helper()
-		work := t.TempDir()
-		job := filepath.Join(work, "job.json")
+		// The job file lives elsewhere and the work directory does not
+		// exist yet, as in the local stack.
+		work := filepath.Join(t.TempDir(), "work")
+		job := filepath.Join(t.TempDir(), "job.json")
 		raw := `{"spec_version":"0.1","job_id":"job-1","release":{"app":"orders-api","version":"1","commit":"0000000","env":"staging"},` +
 			`"target":{"base_url":"https://orders.example.test"},"personas":[],"profile":"release-fast","budget":{"max_requests":10,"max_minutes":1}}`
 		if err := os.WriteFile(job, []byte(raw), 0o644); err != nil {
