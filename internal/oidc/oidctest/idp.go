@@ -34,6 +34,10 @@ type Server struct {
 	RedirectURI string
 	Users       map[string]User
 	TokenTTL    time.Duration
+	// TokenIssuer, when set, is written as the issuer of the tokens the
+	// sign-in flow returns, in place of this server's own. It stands in for
+	// an identity provider that hands back another issuer's token.
+	TokenIssuer string
 
 	key    *rsa.PrivateKey
 	issuer string
@@ -148,9 +152,13 @@ func (s *Server) Logins() int {
 // Mint signs an access token for a user, valid for ttl.
 func (s *Server) Mint(username string, ttl time.Duration) string {
 	now := time.Now()
+	iss := s.issuer
+	if s.TokenIssuer != "" {
+		iss = s.TokenIssuer
+	}
 	head := b64([]byte(`{"alg":"RS256","typ":"JWT","kid":"test-key"}`))
 	claims, _ := json.Marshal(map[string]any{
-		"iss": s.issuer, "sub": "user-" + username, "azp": s.ClientID,
+		"iss": iss, "sub": "user-" + username, "azp": s.ClientID,
 		"iat": now.Unix(), "exp": now.Add(ttl).Unix(),
 		"preferred_username": username,
 		"realm_access":       map[string]any{"roles": s.Users[username].Roles},
