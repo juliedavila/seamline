@@ -82,15 +82,18 @@ type PluginResult struct {
 
 // Record is the account of one run.
 type Record struct {
-	RunID    string         `json:"run_id"`
-	Release  Release        `json:"release"`
-	Status   string         `json:"status"`
-	Problem  string         `json:"problem,omitempty"`
-	Started  time.Time      `json:"started"`
-	Finished time.Time      `json:"finished"`
-	Canary   *PluginResult  `json:"canary,omitempty"`
-	Plugins  []PluginResult `json:"plugins"`
-	Findings int            `json:"findings"`
+	RunID    string        `json:"run_id"`
+	Release  Release       `json:"release"`
+	Status   string        `json:"status"`
+	Problem  string        `json:"problem,omitempty"`
+	Started  time.Time     `json:"started"`
+	Finished time.Time     `json:"finished"`
+	Canary   *PluginResult `json:"canary,omitempty"`
+	// CanaryAfter is the same sign-in check, run again once the plugins
+	// have finished.
+	CanaryAfter *PluginResult  `json:"canary_after,omitempty"`
+	Plugins     []PluginResult `json:"plugins"`
+	Findings    int            `json:"findings"`
 	// FindingsFile holds every valid finding from every plugin.
 	FindingsFile string `json:"findings_file"`
 	// Gate is the release decision, when the app has a gate policy.
@@ -228,11 +231,14 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 
 	// Sign-in check first. If a persona cannot sign in, the attack plugins
 	// would run unauthenticated and report nothing, which looks like a pass.
-	if len(app.Personas) > 0 {
-		res := o.runJob(ctx, j, pluginJob{
-			name: "canary", plugin: o.Registry.Canary, maxRequests: int64(len(app.Personas) + 3), maxMinutes: 1,
+	signInCheck := func(name string) PluginResult {
+		return o.runJob(ctx, j, pluginJob{
+			name: name, plugin: o.Registry.Canary, maxRequests: int64(len(app.Personas) + 3), maxMinutes: 1,
 			env: map[string]string{"SEAMLINE_CANARY_PATH": app.CanaryPath}, readOnly: true,
 		})
+	}
+	if len(app.Personas) > 0 {
+		res := signInCheck("canary")
 		rec.Canary = &res
 		if res.Status != StatusComplete {
 			rec.Status = StatusError
@@ -257,6 +263,17 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 			}
 		case res.Status == StatusPartial && rec.Status == StatusComplete:
 			rec.Status = StatusPartial
+		}
+	}
+	// Sign-in check again. A session that expired, was revoked or was
+	// logged out part-way leaves the later requests unauthenticated, and a
+	// plugin that then finds nothing has not shown there is nothing to find.
+	if len(app.Personas) > 0 && rec.Status != StatusError {
+		res := signInCheck("canary-after")
+		rec.CanaryAfter = &res
+		if res.Status != StatusComplete {
+			rec.Status = StatusError
+			rec.Problem = "the personas could no longer sign in once the plugins had run, so what the plugins found cannot be trusted: " + res.Problem
 		}
 	}
 	return o.finish(rec, runDir, app)

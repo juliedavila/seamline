@@ -53,7 +53,7 @@ Follow [Get started](../README.md#get-started) in the README. Nothing is configu
 
 1. Run the negative test against a real production URL: `seamline-broker -config <file> -negative-test`. It must report every session refused.
 2. Scan one release: `seamline run -registry <file> -key <ticket.key> -app <name> -version <v> -commit <sha> -env <env> -openapi <file>`.
-3. In the printed run record, confirm `canary.status` is `complete`. That is the proof every persona signed in. Then read `gate.decision`.
+3. In the printed run record, confirm `canary.status` and `canary_after.status` are both `complete`. That is the proof every persona could sign in before the plugins ran and still could afterwards. Then read `gate.decision`.
 
 **Limits at this level.** Results stay in a directory on the host. Whoever can run the command can scan any app in the registry. Steps 1 to 5 against an app other than the demo are not exercised by this repository's CI, so treat your first scan as the test of your wiring.
 
@@ -81,7 +81,7 @@ Follow [Get started](../README.md#get-started) in the README. Nothing is configu
 | --- | --- | --- |
 | Scans in progress at once | 4 by default | `seamline serve -max-concurrent` |
 | Scans in progress per app and environment | 1 | Fixed |
-| Longest a scan can take | 1.5 minutes for the sign-in check, then each plugin's `max_minutes` plus 30 seconds, added up | The profile. Plugins run one after another |
+| Longest a scan can take | 1.5 minutes for each of the two sign-in checks, plus each plugin's `max_minutes` plus 30 seconds, added up | The profile. Plugins run one after another |
 | Requests a plugin may send | The profile's `max_requests`, capped by the proxy's `tickets.max_requests` | Registry and proxy |
 
 With the demo profile (three plugins at 5 minutes each) a scan takes at most 18 minutes, so one host at the default setting finishes at least 13 scans an hour in the worst case. A request beyond the concurrent limit is answered 429, and a second request for an app and environment already being scanned is answered 409. In both cases the pipeline step fails; requests are not queued.
