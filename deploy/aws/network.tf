@@ -66,6 +66,15 @@ resource "aws_security_group" "endpoints" {
   vpc_id      = aws_vpc.this.id
 }
 
+# The endpoints a plugin task needs to start and to log, and no others. A
+# plugin has no business with Secrets Manager, ECS or SQS, so it cannot
+# reach their endpoints at all.
+resource "aws_security_group" "endpoints_plugins" {
+  name        = "${var.name}-endpoints-plugins"
+  description = "The interface endpoints plugin tasks may reach: image pull and logs"
+  vpc_id      = aws_vpc.this.id
+}
+
 resource "aws_security_group" "efs" {
   name        = "${var.name}-efs"
   description = "Harness state file system"
@@ -73,16 +82,41 @@ resource "aws_security_group" "efs" {
 }
 
 locals {
-  # Everything that runs as a Fargate task needs the endpoints and S3.
+  # Everything that runs as a Fargate task needs S3.
   task_groups = {
     plugins = aws_security_group.plugins.id
     proxy   = aws_security_group.proxy.id
     harness = aws_security_group.harness.id
   }
+  # Seamline's own tasks reach every interface endpoint. Plugins do not.
+  trusted_groups = {
+    proxy   = aws_security_group.proxy.id
+    harness = aws_security_group.harness.id
+  }
+  # What Fargate needs on a plugin task's behalf: pull the image, ship logs.
+  plugin_endpoints = ["ecr.api", "ecr.dkr", "logs"]
+}
+
+resource "aws_vpc_security_group_egress_rule" "plugins_to_endpoints" {
+  security_group_id            = aws_security_group.plugins.id
+  description                  = "Image pull and logs endpoints only"
+  referenced_security_group_id = aws_security_group.endpoints_plugins.id
+  ip_protocol                  = "tcp"
+  from_port                    = 443
+  to_port                      = 443
+}
+
+resource "aws_vpc_security_group_ingress_rule" "endpoints_from_plugins" {
+  security_group_id            = aws_security_group.endpoints_plugins.id
+  description                  = "HTTPS from plugin tasks"
+  referenced_security_group_id = aws_security_group.plugins.id
+  ip_protocol                  = "tcp"
+  from_port                    = 443
+  to_port                      = 443
 }
 
 resource "aws_vpc_security_group_egress_rule" "to_endpoints" {
-  for_each = local.task_groups
+  for_each = local.trusted_groups
 
   security_group_id            = each.value
   description                  = "AWS interface endpoints"
@@ -104,7 +138,7 @@ resource "aws_vpc_security_group_egress_rule" "to_s3" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "endpoints_from_tasks" {
-  for_each = local.task_groups
+  for_each = local.trusted_groups
 
   security_group_id            = aws_security_group.endpoints.id
   description                  = "HTTPS from ${each.key}"
@@ -229,10 +263,82 @@ resource "aws_vpc_endpoint" "s3" {
 resource "aws_vpc_endpoint" "interface" {
   for_each = toset(concat(["ecr.api", "ecr.dkr", "logs", "secretsmanager", "ecs"], var.findings_queue_arn == "" ? [] : ["sqs"]))
 
-  vpc_id              = aws_vpc.this.id
-  service_name        = "com.amazonaws.${data.aws_region.current.region}.${each.value}"
-  vpc_endpoint_type   = "Interface"
-  subnet_ids          = aws_subnet.private[*].id
-  security_group_ids  = [aws_security_group.endpoints.id]
+  vpc_id            = aws_vpc.this.id
+  service_name      = "com.amazonaws.${data.aws_region.current.region}.${each.value}"
+  vpc_endpoint_type = "Interface"
+  subnet_ids        = aws_subnet.private[*].id
+  security_group_ids = concat([aws_security_group.endpoints.id],
+  contains(local.plugin_endpoints, each.value) ? [aws_security_group.endpoints_plugins.id] : [])
   private_dns_enabled = true
+
+  # Only this account's principals may use the endpoint. Without a policy
+  # an endpoint serves any AWS account, so a plugin carrying credentials
+  # for someone else's account could send data out through it.
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "ThisAccountOnly"
+      Effect    = "Allow"
+      Principal = "*"
+      Action    = "*"
+      Resource  = "*"
+      Condition = {
+        StringEquals = { "aws:PrincipalAccount" = data.aws_caller_identity.current.account_id }
+      }
+    }]
+  })
+}
+
+# --- DNS ----------------------------------------------------------------
+
+# Tasks find the proxy and the AWS endpoints by name, so the VPC resolver
+# has to be on. Left alone it also answers for every public name, and a
+# lookup is a way to carry data out: the question itself reaches whoever
+# runs the name's servers. This firewall answers only for the names in use
+# and returns nothing for the rest.
+resource "aws_route53_resolver_firewall_domain_list" "allowed" {
+  name = "${var.name}-allowed"
+  domains = concat([
+    "*.${aws_service_discovery_private_dns_namespace.this.name}.",
+    "*.${data.aws_region.current.region}.amazonaws.com.",
+  ], [for d in var.resolvable_domains : "${trimsuffix(d, ".")}."])
+}
+
+resource "aws_route53_resolver_firewall_domain_list" "everything" {
+  name    = "${var.name}-everything"
+  domains = ["*."]
+}
+
+resource "aws_route53_resolver_firewall_rule_group" "this" {
+  name = var.name
+}
+
+resource "aws_route53_resolver_firewall_rule" "allow" {
+  name                    = "${var.name}-allow"
+  action                  = "ALLOW"
+  firewall_domain_list_id = aws_route53_resolver_firewall_domain_list.allowed.id
+  firewall_rule_group_id  = aws_route53_resolver_firewall_rule_group.this.id
+  priority                = 100
+}
+
+resource "aws_route53_resolver_firewall_rule" "block" {
+  name                    = "${var.name}-block"
+  action                  = "BLOCK"
+  block_response          = "NODATA"
+  firewall_domain_list_id = aws_route53_resolver_firewall_domain_list.everything.id
+  firewall_rule_group_id  = aws_route53_resolver_firewall_rule_group.this.id
+  priority                = 200
+}
+
+resource "aws_route53_resolver_firewall_rule_group_association" "this" {
+  name                   = var.name
+  firewall_rule_group_id = aws_route53_resolver_firewall_rule_group.this.id
+  priority               = 101
+  vpc_id                 = aws_vpc.this.id
+}
+
+# If the firewall itself cannot answer, lookups fail. They are not let through.
+resource "aws_route53_resolver_firewall_config" "this" {
+  resource_id        = aws_vpc.this.id
+  firewall_fail_open = "DISABLED"
 }

@@ -7,9 +7,9 @@ target_cidr_blocks          = ["10.20.0.0/16"]
 harness_ingress_cidr_blocks = ["10.30.0.0/24"]
 
 images = {
-  proxy   = "000000000000.dkr.ecr.us-east-1.amazonaws.com/seamline-proxy:0.1.0"
-  harness = "000000000000.dkr.ecr.us-east-1.amazonaws.com/seamline-harness:0.1.0"
-  io      = "000000000000.dkr.ecr.us-east-1.amazonaws.com/seamline-io:0.1.0"
+  proxy   = "000000000000.dkr.ecr.us-east-1.amazonaws.com/seamline-proxy@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  harness = "000000000000.dkr.ecr.us-east-1.amazonaws.com/seamline-harness@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  io      = "000000000000.dkr.ecr.us-east-1.amazonaws.com/seamline-io@sha256:0000000000000000000000000000000000000000000000000000000000000000"
 }
 
 plugins = {
