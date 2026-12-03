@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,6 +20,7 @@ import (
 	"github.com/juliedavila/seamline/internal/plugins/nuclei"
 	"github.com/juliedavila/seamline/internal/proxy"
 	"github.com/juliedavila/seamline/internal/spec"
+	"github.com/juliedavila/seamline/internal/testneed"
 )
 
 // fakeNuclei stands in for the Nuclei CLI. It takes the same flags the
@@ -54,9 +54,7 @@ esac
 //lint:ignore ST1008 the error is one of the things under test, read beside the summary
 func runNuclei(t *testing.T, app http.Handler) (nuclei.Summary, error, []map[string]any) {
 	t.Helper()
-	if _, err := exec.LookPath("curl"); err != nil {
-		t.Skip("curl is not installed")
-	}
+	testneed.Tools(t, "curl")
 	appSrv := httptest.NewServer(app)
 	t.Cleanup(appSrv.Close)
 	appURL, _ := url.Parse(appSrv.URL)

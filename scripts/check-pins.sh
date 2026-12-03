@@ -23,7 +23,7 @@ while IFS= read -r line; do
   ref="${line#*uses:}"; ref="${ref%%#*}"; ref="${ref%%[,\}]*}"; ref="$(echo "$ref" | unquote)"
   case "$ref" in
     ./*) ;;
-    *@*) echo "${ref##*@}" | grep -Eq '^[0-9a-f]{40}$' || report "$line" ;;
+    *@*) grep -Eq '^[0-9a-f]{40}$' <<<"${ref##*@}" || report "$line" ;;
     *) report "$line" ;;
   esac
 done < <(files | grep -E '^(\.github|examples)/.*\.ya?ml$' | xargs grep -HnE '(^|[[:space:]{,-])uses:' 2>/dev/null)
@@ -40,21 +40,21 @@ while IFS= read -r file; do
         image="$(echo "$ins" | awk '{for(i=2;i<=NF;i++) if($i !~ /^--/){print $i; exit}}')"
         stage="$(echo "$ins" | awk '{for(i=2;i<NF;i++) if(toupper($i)=="AS"){print $(i+1); exit}}')"
         case " $stages " in *" $image "*) ;; *)
-          [ "$image" = "scratch" ] || echo "$image" | grep -Eq "$digest" || report "$file: $ins" ;;
+          [ "$image" = "scratch" ] || grep -Eq "$digest" <<<"$image" || report "$file: $ins" ;;
         esac
         stages="$stages $stage" ;;
       COPY)
         src="$(echo "$ins" | grep -oE -- '--from=[^[:space:]]+' | head -1)"; src="${src#--from=}"
         if [ -n "$src" ]; then
           case " $stages " in *" $src "*) ;; *)
-            echo "$src" | grep -Eq '^[0-9]+$' || echo "$src" | grep -Eq "$digest" || report "$file: $ins" ;;
+            grep -Eq '^[0-9]+$' <<<"$src" || grep -Eq "$digest" <<<"$src" || report "$file: $ins" ;;
           esac
         fi ;;
       ADD)
-        if echo "$ins" | grep -Eq 'https?://' && ! echo "$ins" | grep -q -- '--checksum=sha256:'; then report "$file: $ins"; fi ;;
+        if grep -Eq 'https?://' <<<"$ins" && ! grep -q -- '--checksum=sha256:' <<<"$ins"; then report "$file: $ins"; fi ;;
     esac
-    if echo "$ins" | grep -Eq '(curl|wget)[^|]*\|[[:space:]]*(sudo[[:space:]]+)?(ba|z|da)?sh'; then report "$file: $ins"; fi
-    if echo "$ins" | grep -Eq 'pip3?[[:space:]]+install' && ! echo "$ins" | grep -q -- '--require-hashes'; then report "$file: $ins"; fi
+    if grep -Eq '(curl|wget)[^|]*\|[[:space:]]*(sudo[[:space:]]+)?(ba|z|da)?sh' <<<"$ins"; then report "$file: $ins"; fi
+    if grep -Eq 'pip3?[[:space:]]+install' <<<"$ins" && ! grep -q -- '--require-hashes' <<<"$ins"; then report "$file: $ins"; fi
   done < <(awk '/^[[:space:]]*#/{next} {if(sub(/\\[[:space:]]*$/,"")){buf=buf $0 " "; next} print buf $0; buf=""} END{if(buf!="")print buf}' "$file")
 done < <(files | grep -E '(^|/)Dockerfile[^/]*$')
 
@@ -64,14 +64,14 @@ while IFS= read -r line; do
   image="$(echo "${line#*image:}" | awk '{print $1}' | unquote)"
   case "$image" in
     *:local) ;;
-    *) echo "$image" | grep -Eq "$digest" || report "$line" ;;
+    *) grep -Eq "$digest" <<<"$image" || report "$line" ;;
   esac
 done < <(files | grep -E 'compose.*\.ya?ml$' | xargs grep -HnE '^\s*image:' 2>/dev/null)
 
 # Terraform variables: anything that reads as a registry image names a digest.
 while IFS= read -r line; do
   image="$(echo "$line" | grep -oE '"[^"]+"' | tail -1 | unquote)"
-  echo "$image" | grep -Eq "$digest" || report "$line"
+  grep -Eq "$digest" <<<"$image" || report "$line"
 done < <(files | grep -E '\.tfvars$' | xargs grep -HnE '"[^"/ ]*[A-Za-z][^"/ ]*\.[^"/ ]+/[^" ]+"' 2>/dev/null | grep -vE 'https?://|arn:')
 
 [ "$bad" = 0 ] && echo "everything is pinned"

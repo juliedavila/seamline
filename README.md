@@ -2,6 +2,8 @@
 
 # Seamline
 
+[![ci](https://github.com/juliedavila/seamline/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/juliedavila/seamline/actions/workflows/ci.yml)
+
 Seamline is a small harness for running dynamic application security tests (DAST) at release time. A release triggers a job; the harness runs containerized attack plugins against the new build; every plugin emits the same finding objects. Scanners and AI agents are interchangeable plugins. Identity, scope and evidence belong to the harness, not to any plugin.
 
 > **Status: early (spec 1.0, harness not yet 1.0).** Everything below works and is verified locally under Docker and in CI. The AWS target (ECS Fargate, Terraform) is validated in CI and has been applied three times to a test account, not yet in production use. Interfaces may still change.

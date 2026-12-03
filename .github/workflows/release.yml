@@ -2,39 +2,17 @@ name: release
 
 # Pushing a tag such as v0.1.0 builds every image, pushes it to this
 # repository's container registry, signs it, and lists the digests.
-# Nothing is published on any other event: a pull request that changes this
-# workflow or its script only builds the images, as a dry run.
+# Nothing is published on any other event. The build half of the script
+# runs on every pull request, in ci.yml's aws-validate job.
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
-  pull_request:
-    paths:
-      - .github/workflows/release.yml
-      - scripts/release-images.sh
-      - "**/Dockerfile*"
 
 permissions:
   contents: read
 
 jobs:
-  # A pull request that changes this workflow, its script or a Dockerfile
-  # builds every image and publishes nothing. It holds no permission to.
-  dry-run:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - name: Tests pass at this commit
-        run: go test ./...
-      - name: Build every image, publish nothing
-        run: scripts/release-images.sh 0.0.0
-
   images:
-    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # The release environment accepts only version tags and waits for a
@@ -42,6 +20,7 @@ jobs:
     environment: release
     permissions:
       contents: read
+      actions: read # look up this commit's ci run
       packages: write # push images to the registry
       id-token: write # sign them with this workflow's identity
       attestations: write # record how each image was built
@@ -60,11 +39,18 @@ jobs:
             echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main. Nothing is published."
             exit 1
           fi
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - name: Tests pass at this commit
-        run: go test ./...
+      - name: CI passed at this commit
+        # Every job in ci.yml, not a subset run again here: the race
+        # detector, the lint, the pin check, the stack and the Jenkins step.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          passed="$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)"
+          if [ "$passed" -lt 1 ]; then
+            echo "::error::no successful ci run for $GITHUB_SHA. Nothing is published."
+            exit 1
+          fi
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Build, push and sign
         id: publish

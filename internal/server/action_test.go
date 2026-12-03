@@ -14,6 +14,7 @@ import (
 
 	"github.com/juliedavila/seamline/internal/gate"
 	"github.com/juliedavila/seamline/internal/orchestrator"
+	"github.com/juliedavila/seamline/internal/testneed"
 )
 
 // runAction runs the GitHub Action's script the way a workflow job would,
@@ -21,11 +22,7 @@ import (
 // the given claims.
 func runAction(t *testing.T, r *rig, claims map[string]any, env map[string]string) (code int, output, summary string, outputs map[string]string) {
 	t.Helper()
-	for _, tool := range []string{"bash", "curl", "jq"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Skipf("%s is not installed", tool)
-		}
-	}
+	testneed.Tools(t, "bash", "curl", "jq")
 	var audiences []string
 	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.Header.Get("Authorization") != "Bearer runner-request-token" {

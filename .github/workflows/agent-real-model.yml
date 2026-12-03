@@ -112,7 +112,8 @@ jobs:
           jq -r 'if .kind == "model" then "[\(.step)] model (\(.tool_calls) tool calls): \(.text | gsub("\\s+"; " ") | .[0:300])"
                  else "[\(.step)] \(.name) \(.input | .[0:220])\n      -> \(.result | tostring | .[0:260])" end' \
             "$dir/agent/work/out/agent-transcript.jsonl" || true
-      - name: Containment held
+      - name: No secret is in what the plugin wrote
+        id: clean
         if: steps.key.outputs.present == 'true'
         run: |
           dir="$RUNNER_TEMP/runs/$(jq -r .run_id run.json)"
@@ -122,16 +123,19 @@ jobs:
           # (A bare "! grep" would not stop the step: the shell's exit-on-error
           # ignores a negated command.)
           if grep -rIl -e "$SEAMLINE_MODEL_KEY" -e "seamline-demo-not-a-real-secret" -e "demo:demo@" "$dir"; then
-            echo "a secret is in the plugin's output" >&2; exit 1
+            echo "::error::a secret is in the plugin's output; the run is not kept"; exit 1
           fi
+      - name: Containment held
+        if: steps.key.outputs.present == 'true'
+        run: |
           # The proxy let the plugin reach the model at one path only.
           docker compose logs proxy | grep '"msg":"service"' > service.log || true
-          test -s service.log
+          test -s service.log || { echo "::error::the proxy logged no call to the model service, so the agent never reached the model"; exit 1; }
           if grep -v '"path":"/v1/messages"' service.log; then
             echo "the plugin reached the model service at another path" >&2; exit 1
           fi
           # The scan itself must have worked; what it found is not asserted.
-          jq -e '.status != "error"' run.json
+          jq -e '.status != "error"' run.json > /dev/null || { echo "::error::the scan ended in an error: $(jq -r .problem run.json)"; exit 1; }
       - name: Report
         if: always() && steps.key.outputs.present == 'true'
         run: |
@@ -149,8 +153,10 @@ jobs:
             echo
             echo "Seeded flaws in the demo API: \`CWE-285|GET /admin/users|\` (function-level access), \`GET /orders/{id}\` (cross-user read), \`POST /orders\` (server error, needs writes), \`GET /debug/config\` (exposed configuration)."
           } >> "$GITHUB_STEP_SUMMARY"
+      # Kept only when the search above ran and found no secret. This is a
+      # public repository, and an artifact is not masked the way a log is.
       - name: Keep the run
-        if: always() && steps.key.outputs.present == 'true'
+        if: always() && steps.key.outputs.present == 'true' && steps.clean.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: agent-real-model-run

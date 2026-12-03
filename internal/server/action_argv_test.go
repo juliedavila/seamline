@@ -6,14 +6,17 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/juliedavila/seamline/internal/testneed"
 )
 
 // Claim: the Action never puts a bearer token on curl's command line,
 // where any process on a shared runner could read it.
 func TestTheActionKeepsTokensOffTheCommandLine(t *testing.T) {
+	testneed.Tools(t, "curl")
 	real, err := exec.LookPath("curl")
 	if err != nil {
-		t.Skip("curl is not installed")
+		t.Fatal(err)
 	}
 	r := newRig(t, false)
 	bin := t.TempDir()
