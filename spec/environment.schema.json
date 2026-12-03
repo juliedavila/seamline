@@ -56,7 +56,7 @@
       "additionalProperties": false,
       "required": ["runner"],
       "properties": {
-        "runner": { "enum": ["local", "lambda", "kubernetes"] }
+        "runner": { "enum": ["local", "docker", "ecs", "lambda", "kubernetes"] }
       }
     },
     "storage": {

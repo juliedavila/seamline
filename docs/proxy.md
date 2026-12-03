@@ -43,6 +43,21 @@ Without `intercept_tls`, `CONNECT` is refused unless a job sets `allow_tunnel`, 
 
 **Authentication coverage.** `GET http://proxy:8080/.seamline/stats`, sent with the job's proxy credentials, returns per-persona counts of authenticated and rejected responses. A scan whose personas show no authenticated responses never got past the login.
 
+**Why a request was blocked.** A blocked request gets the status below and the reason in an `X-Seamline-Block-Reason` response header. The same reason is in the proxy's log.
+
+| Check | Reason | Status |
+| --- | --- | --- |
+| The job's proxy credentials are missing or wrong | (none) | 407 |
+| The host is outside the job's scope | `host_not_in_scope` | 403 |
+| The address is private, loopback or a metadata address | `address_blocked` | 403 |
+| A tunnel to a host the proxy may not intercept | `tunnel_not_allowed` | 403 |
+| The method is not allowed | `method_not_allowed` | 403 |
+| The path is on the deny list | `path_denied` | 403 |
+| The persona is unknown, or not valid for this host | `persona_unknown`, `persona_not_valid_for_host` | 403 |
+| The broker gave no session, or one from an issuer off the allowlist | `session_unavailable`, `session_issuer_not_allowed` | 502 |
+| The job's request budget is spent | `budget_exhausted` | 429 |
+| A model service call outside its listed paths, or with too large a body | `service_path_not_allowed`, `service_body_too_large` | 403, 413 |
+
 Current limits:
 
 - **Response bodies are not scrubbed.** If an app echoes a token in a response body, the plugin can read it. Keep token and login endpoints on the deny list.
@@ -64,7 +79,7 @@ The proxy keeps no list of jobs. For each job the orchestrator signs a ticket th
 }
 ```
 
-**The proxy's scopes are a ceiling.** A ticket is refused if it names a host, method, budget or lifetime beyond the scope for its app and environment, and a production environment cannot be a scope. A stolen signing key therefore cannot aim a job at anything the proxy was not already configured to reach.
+**The proxy's scopes are a ceiling.** A ticket is refused if it names a host or method beyond the scope for its app and environment, or a budget or lifetime beyond the proxy-wide `max_requests` and `max_ttl_seconds`, and a production environment cannot be a scope. A stolen signing key therefore cannot aim a job at anything the proxy was not already configured to reach.
 
 **The proxy cannot mint jobs.** It holds only the public key and has no interface for adding jobs.
 

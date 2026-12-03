@@ -6,6 +6,23 @@ How a release pipeline asks for a scan, and why it cannot choose what the scan t
 
 `seamline run` takes the app's name, version, commit and environment from the pipeline, and everything else from the harness's registry (`deploy/local/registry.json`): the target and its hosts, personas, the sign-in check path, allowed methods, denied paths, which plugins run and their budgets. The scanned repository supplies none of it. Plugins marked `read_only` get a ticket that allows only GET, HEAD and OPTIONS.
 
+The registry's fields, with `deploy/local/registry.json` as the worked example:
+
+| Field | What it holds |
+| --- | --- |
+| `proxy_url` | Where plugins reach the scope proxy |
+| `runner` | How plugins are started: `kind` is `docker`, `ecs` or `exec`, with the Docker `network` or the ECS cluster, subnets, security groups and transit bucket |
+| `canary` | The plugin that runs the sign-in check |
+| `plugins` | Each plugin's `image` (or `task_definition` on ECS, or `command` for `exec`), whether it is `read_only`, and any model `services` it may call |
+| `apps.<name>.environments` | Per environment, the `base_url` and the `hosts` a plugin may reach |
+| `apps.<name>.personas`, `canary_path`, `methods`, `deny_paths` | Who the plugins test as, the path that proves a sign-in, and what they may and may not send |
+| `apps.<name>.profiles` | Named lists of `plugins` with `max_requests` and `max_minutes`. A release is scanned with `release-fast` unless another is named, so every app needs a profile with that name |
+| `apps.<name>.allow_services` | Model services this app's plugins may use |
+| `apps.<name>.gate` | The [release gate](gate.md) policy |
+| `apps.<name>.pipeline` | Which pipeline may request scans, described below |
+| `sinks` | Where finished runs are sent ([sinks](sinks.md)) |
+| `release_source` | The release record system, for pipelines that cannot prove their job |
+
 Before any plugin runs, the orchestrator runs a sign-in check as every persona. If one cannot sign in, the run is an error and no plugin is started: an unauthenticated scan that finds nothing is not a pass. The same check runs again after the last plugin, and the result is in the run record as `canary_after`. If a persona can no longer sign in by then, the run is an error: its sessions were lost part-way, so a plugin that found nothing may have been testing as nobody. A plugin's findings are accepted only if each one matches the spec and names the job that plugin was given.
 
 ## Pipelines
@@ -35,7 +52,7 @@ permissions:
   id-token: write
   contents: read
 steps:
-  - uses: actions/checkout@v4
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
   - uses: juliedavila/seamline/.github/actions/scan@main  # pin to a commit SHA
     with:
       harness-url: https://seamline.example.test
@@ -46,7 +63,17 @@ steps:
       openapi: api/openapi.json
 ```
 
-The step fails unless the gate passes, and it also fails if the harness is unreachable, refuses the request, or does not answer in time. Make the job a required check so it cannot be skipped.
+In `enforce` mode the step fails unless the gate passes. In `warn` mode, or with no gate policy, it fails only when the scan itself is partial or an error. In every mode it fails if the harness is unreachable, refuses the request, or does not answer in time. Make the job a required check so it cannot be skipped.
+
+**Calling the service from another CI system.** The Action is a thin wrapper over three endpoints. `seamline serve` listens on `127.0.0.1:8070` unless `-listen` says otherwise, so a service that pipelines must reach needs `-listen` set.
+
+| Request | Answer |
+| --- | --- |
+| `POST /v1/runs` with `Authorization: Bearer <workload token>` and a JSON body of `app`, `version`, `commit`, `env`, and optionally `profile`, `openapi` (the document as text) or `release_id` | `202` with `run_id` |
+| `GET /v1/runs/<run_id>` with a fresh token from the same pipeline | `200` with `state` of `running` or `finished`, and the `record` once finished |
+| `GET /healthz` | `200` |
+
+Refusals carry an `error` text: `400` a malformed request, `401` a token that does not verify, `403` a pipeline not bound to the app or naming another commit or profile, `404` an unknown run, `409` a token already used or a scan of that app already running, `429` the harness at its limit, `502` the release record system unreachable.
 
 **Profiles.** A profile is a named list of plugins and budgets in the registry. A release is scanned with the app's `release-fast` profile. A pipeline may ask for another one only if the app's binding lists it under `profiles`, for example `"profiles": ["release-deep"]` for a nightly job; any other name is refused with 403. This keeps the choice of plugins with the harness.
 
@@ -90,7 +117,7 @@ Then bind the app:
 | `release_source.require` | Values a record must have before it is scanned |
 | `commit_from` | `release_source` to take the commit from the record. The default, `token`, takes it from the workload token |
 | `release_component` | The app's name in the release system, when it differs from its name in the registry |
-| `reveal` | `decision` lets the caller read back the scan's status, the finding count and the gate's decision, and nothing else. The default, `record`, is the whole run record |
+| `reveal` | `decision` lets the caller read back the release it asked about, the scan's status and times, the finding count, and the gate's decision and mode. Findings, plugin results and reasons are left out. The default, `record`, is the whole run record |
 
 What the service does with a request under this binding:
 
@@ -105,7 +132,7 @@ If the release system cannot be read, the service answers 502. That is an error 
 
 **Where the decision is enforced.** With this binding the pipeline need not wait for the scan. Every finished run is sent to the sinks as a `seamline.run.finished` event that carries the gate's decision and the release ID (the webhook sink signs it), so the system that approves production releases can require a passing decision for that release. See [sinks](sinks.md).
 
-A job requests the scan with `examples/jenkins/resources/seamline/request-scan.sh`, which needs only `curl`:
+A job requests the scan with `examples/jenkins/resources/seamline/request-scan.sh`, which needs only `curl`, and `jq` when it waits:
 
 ```sh
 SEAMLINE_URL=https://seamline.example.test SEAMLINE_APP=orders-api SEAMLINE_ENV=qa \
