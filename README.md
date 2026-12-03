@@ -162,7 +162,7 @@ docs/            design, threat model, one page per component, diagram sources
 - **The proxy authenticates to the broker with a shared token**, not a workload identity.
 - **Keys and test passwords come from files and the environment.** A deployment should use a key management service and a secret store.
 - **The S3 and SQS sinks are not run against AWS in CI.** There they are tested against a stand-in for the AWS CLI. An opt-in test (`TestS3AndSQSSinksAgainstAWS`) runs them against a real bucket and queue, and they delivered from inside the VPC on a test run. The webhook sink runs in the end-to-end check.
-- **Plugins run one after another.**
+- **Plugins run one after another unless a profile sets `parallel`.** Running them together is opt-in, because their traffic then overlaps on the target.
 - **Jenkins has not been run.** A request script and a shared-library step are in `examples/jenkins`, for CI systems with or without per-job tokens ([docs/pipelines.md](docs/pipelines.md#pipelines-that-cannot-prove-their-job)). The script is tested against the harness service; the Jenkins step itself has not been run on a Jenkins.
 
 Each component's page lists its own current limits.
