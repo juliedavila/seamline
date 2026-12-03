@@ -72,8 +72,15 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, j *job, hostport
 	out.RequestURI = ""
 	stripHopHeaders(out.Header)
 	stripReserved(out.Header)
-	// A plugin never supplies credentials of its own for a header the
-	// harness manages.
+	// A plugin holds no credentials, so one it sends is one it should not
+	// have: a token baked into its image, or one it read from a response.
+	// They are dropped unless the scope lets that header through.
+	for _, h := range credentialHeaders {
+		if !j.passHeaders[h] {
+			out.Header.Del(h)
+		}
+	}
+	// And never for a header the harness manages, whatever the scope says.
 	for h := range j.sessionHeaders {
 		out.Header.Del(h)
 	}
@@ -263,6 +270,9 @@ var hopHeaders = []string{
 	"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate",
 	"Proxy-Authorization", "Te", "Trailer", "Transfer-Encoding", "Upgrade",
 }
+
+// credentialHeaders are the request headers that carry a credential.
+var credentialHeaders = []string{"Authorization", "Cookie", "X-Api-Key", "Api-Key"}
 
 func stripHopHeaders(h http.Header) {
 	for _, v := range h.Values("Connection") {

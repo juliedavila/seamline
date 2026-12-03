@@ -41,6 +41,8 @@ Without `intercept_tls`, `CONNECT` is refused unless a job sets `allow_tunnel`, 
 
 **Personas.** A plugin adds `X-Seamline-Persona: customer_basic` to a request. The proxy removes that header, attaches the persona's session, and strips any `Set-Cookie` from the response, along with any response header that echoes the session back. With `"broker": true` the proxy fetches the persona's session from the identity broker on first use, keeps it in memory and renews it before it expires. It attaches a session only if the token names an issuer in `allowed_issuers`; if no valid session is available the request is not sent at all. A persona can instead take a fixed value from the proxy's environment with `value_env`, for apps that have no login to drive. A credential the plugin supplies itself for a harness-managed header is dropped. A persona can be bound to specific hosts with `hosts`.
 
+**A plugin's own credentials.** A plugin holds none, so the proxy drops `Authorization`, `Cookie`, `X-Api-Key` and `Api-Key` from every request a plugin sends, with or without a persona. If an app needs a plugin to send one of these itself, such as a cookie the app sets before sign-in, list the header under `pass_headers` in that app's ticket scope. The header a persona's session travels in is dropped whatever the scope says.
+
 **Authentication coverage.** `GET http://proxy:8080/.seamline/stats`, sent with the job's proxy credentials, returns per-persona counts of authenticated and rejected responses. A scan whose personas show no authenticated responses never got past the login.
 
 **Why a request was blocked.** A blocked request gets the status below and the reason in an `X-Seamline-Block-Reason` response header. The same reason is in the proxy's log.
