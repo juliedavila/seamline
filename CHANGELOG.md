@@ -16,6 +16,18 @@ Notable changes to Seamline. Versions follow [semantic versioning](https://semve
 - **A session could return to the plugin in a response header.** Any response header that echoes the session or service key the proxy attached is now removed.
 - **Marker text could switch redaction off.** A secret that contained `[redacted:` text went to the model service unredacted. Redaction is now detected by comparing the document before and after.
 - **`allow_partial` is removed.** This undocumented gate setting let a scan that stopped early pass. A registry that still sets it will not load.
+- **A deny rule could be stepped around.** `/logout;x=1`, `/logout\x` and `/logout.json` were not treated as `/logout`. The matcher now cuts each path segment at a semicolon, treats a backslash as a separator and ignores a format suffix on the last segment.
+- **The gate and the validator read a finding two ways.** A line with `severity_id` 4 and `Severity_ID` 1 validated at 4 and was judged at 1. The gate now reads fields by exact name, and a finding with two fields that differ only in case is refused.
+- **A ticket was visible in ECS task overrides**, which CloudTrail records and `DescribeTasks` shows. The plugin's proxy address now reaches the task as a file. The harness and `seamline-io` images must be upgraded together.
+- **The AWS sandbox could resolve public names and use endpoints for any account.** The Terraform adds a DNS firewall, endpoint policies limited to this account, and a narrower endpoint group for plugins. Names the proxy must resolve go in `resolvable_domains`, and images must be named by digest.
+- **Smaller gaps.** A proxied connection ends when its ticket expires; a pipeline's signing keys are fetched again hourly; a webhook redirect is a failed delivery; a suppression can no longer outrun its 180-day cap by half a day.
+
+**Reliability.**
+
+- **A run survives a restart as an error, not as nothing.** A run is on disk as `running` from its start. `seamline serve` stops its runs on SIGTERM or SIGINT and records each; a run cut off without warning is recorded as an error at the next start and sent to the sinks. A panic in one run no longer ends the others.
+- **Every wait has a limit.** `docker kill`, each ECS status poll, the request body read, and every `curl` in the Action and the Jenkins script. A failed ECS poll is retried, and a task the runner gives up on is stopped first.
+- **One slow identity provider no longer fails other apps' sign-in checks.** The broker locks per app and persona.
+- **The run record names what produced it:** `harness_version`, and each plugin's `image` or `task_definition`.
 
 ## 0.1.0
 
