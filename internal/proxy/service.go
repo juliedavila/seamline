@@ -79,6 +79,15 @@ func (p *Proxy) forwardService(w http.ResponseWriter, r *http.Request, j *job, s
 	defer resp.Body.Close()
 	stripHopHeaders(resp.Header)
 	resp.Header.Del("Set-Cookie")
+	// The service's key stays in the proxy even if the service echoes it.
+	bare := svc.value
+	if _, after, ok := strings.Cut(svc.value, " "); ok {
+		bare = after // "Bearer <key>": look for the key on its own as well
+	}
+	if dropped := dropHeadersCarrying(resp.Header, svc.value, bare); len(dropped) > 0 {
+		p.log.Warn("service", "decision", "strip", "job", j.policy.JobID, "service", svc.name,
+			"reason", "the response echoed the service credential", "headers", dropped)
+	}
 	for k, vv := range resp.Header {
 		for _, v := range vv {
 			w.Header().Add(k, v)
