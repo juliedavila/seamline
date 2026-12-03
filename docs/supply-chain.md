@@ -46,7 +46,7 @@ Pushing a version tag runs `.github/workflows/release.yml`, which builds each im
 
 Each lives at `ghcr.io/juliedavila/seamline/<image>`.
 
-**Use an image by digest, not by tag.** The release run lists each image as `name@sha256:...`. Verify one before you use it:
+**Use an image by digest, not by tag.** Each release page carries `image-digests.txt`, one `name@sha256:...` line per image, attached by the release run. Verify one before you use it:
 
 ```sh
 cosign verify ghcr.io/juliedavila/seamline/seamline-proxy@sha256:<digest> \

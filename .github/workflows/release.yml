@@ -45,6 +45,8 @@ jobs:
       packages: write # push images to the registry
       id-token: write # sign them with this workflow's identity
       attestations: write # record how each image was built
+    outputs:
+      digests: ${{ steps.publish.outputs.digests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,6 +67,7 @@ jobs:
         run: go test ./...
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Build, push and sign
+        id: publish
         env:
           TOKEN: ${{ github.token }}
           ACTOR: ${{ github.actor }}
@@ -84,6 +87,12 @@ jobs:
             cat release-digests.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          # Handed to the next job, which puts them on the release page.
+          {
+            echo "digests<<SEAMLINE_DIGESTS_END"
+            cat release-digests.txt
+            echo "SEAMLINE_DIGESTS_END"
+          } >> "$GITHUB_OUTPUT"
           # "image@sha256:hex" lines become "hex  image" for the next step.
           sed -E 's/^(.*)@sha256:([0-9a-f]{64})$/\2  \1/' release-digests.txt > release-checksums.txt
       # Last, so a failure here leaves the images published and signed.
@@ -91,3 +100,42 @@ jobs:
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: release-checksums.txt
+
+  # Puts the digests on the tag's release page, as a file. A separate job,
+  # so the job that builds and signs holds no permission to write to the
+  # repository. The release is created as a draft if it does not exist yet;
+  # its notes and its publication stay with a person.
+  release-page:
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # create the draft release and attach the file
+    steps:
+      - name: Attach the image digests to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          DIGESTS: ${{ needs.images.outputs.digests }}
+        run: |
+          printf '%s\n' "$DIGESTS" > image-digests.txt
+          # Nothing is attached unless every line is an image named by digest.
+          test -s image-digests.txt
+          bad="$(grep -Evc '^ghcr\.io/[a-z0-9._/-]+@sha256:[0-9a-f]{64}
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" image-digests.txt --clobber
+          else
+            gh release create "$TAG" --draft --verify-tag --title "$TAG" \
+              --notes "Image digests are attached as image-digests.txt. See docs/supply-chain.md for how to verify an image." image-digests.txt
+          fi
+ image-digests.txt || true)"
+          if [ "$bad" != 0 ]; then
+            echo "::error::the digest list is not what was expected"; cat image-digests.txt; exit 1
+          fi
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" image-digests.txt --clobber
+          else
+            gh release create "$TAG" --draft --verify-tag --title "$TAG" \
+              --notes "Image digests are attached as image-digests.txt. See docs/supply-chain.md for how to verify an image." image-digests.txt
+          fi
