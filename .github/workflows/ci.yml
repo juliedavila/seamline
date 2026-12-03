@@ -35,6 +35,19 @@ jobs:
       # The checker itself is checked: each kind of unpinned reference must be caught.
       - run: scripts/check-pins-test.sh
 
+  # The Jenkins shared-library step, run on a real Jenkins in a container.
+  jenkins-step:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Run the step on Jenkins
+        env:
+          SEAMLINE_LIVE_JENKINS: "1"
+        run: go test -count=1 -v -run TestTheJenkinsStepOnARealJenkins -timeout 20m ./internal/server
+
   # The AWS target is not deployed from CI: there is no AWS account behind
   # this repository. This job checks what can be checked without one.
   aws-validate:

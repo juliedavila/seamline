@@ -2,8 +2,9 @@
 // release. It is a thin wrapper: all the logic is in the shell script it
 // carries, resources/seamline/request-scan.sh, which this repository tests.
 //
-// NOT YET RUN ON A JENKINS. Treat it as a starting point and run it once in
-// your own library's test job before relying on it.
+// CI runs this step on a real Jenkins (the image in examples/jenkins/test,
+// LTS 2.580 with pinned plugins). Your Jenkins has other versions and
+// plugins, so run it once in your own library's test job before relying on it.
 //
 //   seamlineScan url: 'https://seamline.example.test', app: 'orders-api',
 //                env: 'qa', releaseId: releaseId
