@@ -7,6 +7,15 @@ Notable changes to Seamline. Versions follow [semantic versioning](https://semve
 **Security fixes.** Each closes a way to break a rule the README states.
 
 - **A declaration could take an operation out of authorization testing.** An operation declared open to nobody (an empty `x-seamline-allowed-personas` list, a list naming only unknown personas, or a value of the wrong type) was skipped by persona-swap and passed by the gate. The gate now holds such a release for `review` until security approves the document, and refuses a declaration that is not a list of persona names. Run records gain an `untestable` list under `gate.intent`. A release whose document already has such an operation will need an approval.
+- **A pipeline could choose its plugins.** A scan request could name any of the app's profiles, and a profile is a list of plugins. A pipeline now gets `release-fast`, or a profile its binding lists under `profiles`; any other name is refused with 403.
+- **Plugin output was trusted.** A symbolic link left as `out/summary.json` copied one of the harness's own files into the run record, a named pipe hung the run, and a summary of `null` counted as a summary. Output files are now opened without following links or waiting on a pipe, must be plain files, and are capped in size. A summary must be a JSON object.
+- **A respelled ticket got a new request budget.** `ticket.Verify` accepted more than one spelling of the same signature, and the proxy keeps a job's budget under the ticket's text. Only the spelling `Sign` writes is now accepted.
+- **Sessions lost during a scan went unnoticed.** The sign-in check ran once, before the plugins. It now runs again after the last one, recorded as `canary_after`, and a failure makes the run an error.
+- **A run that became an error could leave a pass behind.** A failed scan stored its OpenAPI document as the baseline; a sink that had taken the result kept `pass` when another sink then failed; a failed final write left the gate decision at `pass`. The baseline now moves last and only for a good run, a run that turns into an error is sent to every sink again (recorded under `corrections`), the decision always follows the status, and the Action honours `pass` only for a completed scan.
+- **A missing baseline looked like a first scan.** A first OpenAPI document now needs security's approval in `intent_approvals`, so an install that loses its state directory stops at `review` where it used to pass. A new app needs one approval before its first pass.
+- **A session could return to the plugin in a response header.** Any response header that echoes the session or service key the proxy attached is now removed.
+- **Marker text could switch redaction off.** A secret that contained `[redacted:` text went to the model service unredacted. Redaction is now detected by comparing the document before and after.
+- **`allow_partial` is removed.** This undocumented gate setting let a scan that stopped early pass. A registry that still sets it will not load.
 
 ## 0.1.0
 
