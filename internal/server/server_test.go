@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -25,13 +26,23 @@ const sha = "0123456789abcdef0123456789abcdef01234567"
 // optionally waiting until the test lets it go.
 type fakeRunner struct{ hold chan struct{} }
 
+// panicNext makes the next plugin run panic, as a bug in a runner would.
+var panicNext atomic.Bool
+
 func (fakeRunner) Paths(s orchestrator.Spec) orchestrator.Paths {
 	return orchestrator.Paths{JobFile: s.JobFile, WorkDir: s.WorkDir, OpenAPI: s.OpenAPI}
 }
 
 func (f fakeRunner) Run(ctx context.Context, s orchestrator.Spec) (int, error) {
+	if panicNext.CompareAndSwap(true, false) {
+		panic("runner bug")
+	}
 	if f.hold != nil {
-		<-f.hold
+		select {
+		case <-f.hold:
+		case <-ctx.Done():
+			return -1, ctx.Err()
+		}
 	}
 	out := filepath.Join(s.WorkDir, "out")
 	_ = os.MkdirAll(out, 0o755)
@@ -44,6 +55,8 @@ type rig struct {
 	srv  *httptest.Server
 	hold chan struct{}
 	runs string // where run directories are created
+	svc  *server.Server
+	stop context.CancelFunc // what a shutdown signal does: cancels every run
 }
 
 func newRig(t *testing.T, hold bool, opts ...func(*orchestrator.Registry)) *rig {
@@ -80,8 +93,12 @@ func newRig(t *testing.T, hold bool, opts ...func(*orchestrator.Registry)) *rig 
 	}
 	dir := t.TempDir()
 	r.runs = filepath.Join(dir, "runs")
-	r.srv = httptest.NewServer(&server.Server{Orch: &orchestrator.Orchestrator{
-		Registry: reg, Key: priv, Runner: runner, OutDir: filepath.Join(dir, "runs"), StateDir: filepath.Join(dir, "state")}})
+	base, stop := context.WithCancel(context.Background())
+	t.Cleanup(stop)
+	r.stop = stop
+	r.svc = &server.Server{Base: base, Orch: &orchestrator.Orchestrator{
+		Registry: reg, Key: priv, Runner: runner, OutDir: filepath.Join(dir, "runs"), StateDir: filepath.Join(dir, "state")}}
+	r.srv = httptest.NewServer(r.svc)
 	t.Cleanup(r.srv.Close)
 	return r
 }
