@@ -1,5 +1,8 @@
 // Command seamline runs release-time scans.
 //
+//	seamline version
+//	    print the version this binary was built from
+//
 //	seamline keygen -out DIR
 //	    create a ticket signing key pair (ticket.key, ticket.pub)
 //
@@ -51,6 +54,8 @@ func main() {
 		usage()
 	}
 	switch os.Args[1] {
+	case "version":
+		fmt.Println(orchestrator.HarnessVersion())
 	case "keygen":
 		keygen(os.Args[2:])
 	case "run":
@@ -65,7 +70,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: seamline keygen -out DIR\n       seamline run -registry FILE -key FILE -app NAME -version V -commit SHA -env ENV [-openapi FILE] [-profile NAME] [-out DIR] [-state DIR]\n       seamline gate -registry FILE -run DIR [-state DIR]\n       seamline serve -registry FILE -key FILE [-listen ADDR] [-tls-cert FILE -tls-key FILE] [-out DIR] [-state DIR]")
+	fmt.Fprintln(os.Stderr, "usage: seamline version\n       seamline keygen -out DIR\n       seamline run -registry FILE -key FILE -app NAME -version V -commit SHA -env ENV [-openapi FILE] [-profile NAME] [-out DIR] [-state DIR]\n       seamline gate -registry FILE -run DIR [-state DIR]\n       seamline serve -registry FILE -key FILE [-listen ADDR] [-tls-cert FILE -tls-key FILE] [-out DIR] [-state DIR]")
 	os.Exit(1)
 }
 
