@@ -59,6 +59,12 @@ func Parse(raw []byte) (Document, error) {
 		return d, errors.New("OpenAPI document: paths is not an object")
 	}
 	for path, item := range paths {
+		// OpenAPI lets any object carry "x-" extension fields, and code
+		// generators put them here. They are not paths. Nothing else is
+		// skipped: a real path always starts with "/".
+		if strings.HasPrefix(path, "x-") {
+			continue
+		}
 		byMethod, ok := item.(map[string]any)
 		if !ok {
 			return d, fmt.Errorf("OpenAPI document: path %s is not an object", path)
