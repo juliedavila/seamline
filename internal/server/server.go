@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/juliedavila/seamline/internal/gate"
+	"github.com/juliedavila/seamline/internal/intent"
 	"github.com/juliedavila/seamline/internal/oidc"
 	"github.com/juliedavila/seamline/internal/orchestrator"
 	"github.com/juliedavila/seamline/internal/releasesource"
@@ -252,7 +253,7 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 			err = os.WriteFile(rel.OpenAPIFile, []byte(req.OpenAPI), 0o600)
 		}
 		if err != nil {
-			s.release(runID, slot, orchestrator.Record{SpecVersion: orchestrator.SpecVersion, RunID: runID, Release: rel, Status: orchestrator.StatusError, Problem: err.Error()})
+			s.release(runID, slot, orchestrator.Record{SpecVersion: orchestrator.SpecVersion, RunID: runID, Release: rel, Status: orchestrator.StatusError, Problem: err.Error(), Plugins: []orchestrator.PluginResult{}})
 			fail(w, err)
 			return
 		}
@@ -261,7 +262,8 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 	s.inFlight.Add(1)
 	go func() {
 		defer s.inFlight.Done()
-		var rec orchestrator.Record
+		// What the pipeline is told if the run panics before it has a record.
+		rec := orchestrator.Record{SpecVersion: orchestrator.SpecVersion, RunID: runID, Release: rel, Plugins: []orchestrator.PluginResult{}}
 		var err error
 		func() {
 			// One run that panics ends as an error. It does not take the
@@ -272,7 +274,10 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 					s.Log.Error("run", "event", "panic", "run", runID, "panic", fmt.Sprint(p))
 				}
 			}()
-			rec, err = s.Orch.Run(s.base, rel)
+			var ran orchestrator.Record
+			if ran, err = s.Orch.Run(s.base, rel); ran.SpecVersion != "" {
+				rec = ran
+			}
 		}()
 		if inbox != "" {
 			_ = os.RemoveAll(inbox)
@@ -399,10 +404,9 @@ func (s *Server) fromReleaseRecord(ctx context.Context, req *Request, b *orchest
 		s.Log.Warn("release", "decision", "deny", "app", req.App, "release", req.ReleaseID, "reason", "the release belongs to another component", "component", rec.Component)
 		return &httpError{http.StatusForbidden, "this pipeline may not request scans of that app"}
 	}
-	req.Commit = rec.Commit
-	if rec.Version != "" {
-		req.Version = rec.Version
-	}
+	// The version, like the commit, is the record's. What the pipeline sent
+	// is dropped even when the record has none.
+	req.Commit, req.Version = rec.Commit, rec.Version
 	if req.Version == "" {
 		req.Version = req.ReleaseID
 	}
@@ -450,9 +454,8 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request, runID string) {
 		}
 	default:
 		// A run from before a restart: read its record from disk.
-		raw, err := os.ReadFile(filepath.Join(s.Orch.OutDir, runID, "run.json"))
-		var saved orchestrator.Record
-		if err != nil || json.Unmarshal(raw, &saved) != nil {
+		saved, err := orchestrator.ReadRecord(filepath.Join(s.Orch.OutDir, runID, "run.json"))
+		if err != nil {
 			// Authorize against nothing: answer as for a run of an app the
 			// caller may not see.
 			fail(w, &httpError{http.StatusNotFound, "no such run"})
@@ -489,7 +492,9 @@ func decisionOnly(rec orchestrator.Record) *orchestrator.Record {
 	out.Release.RequestedBy = nil
 	if rec.Gate != nil {
 		out.Gate = &gate.Decision{Decision: rec.Gate.Decision, Mode: rec.Gate.Mode, BlocksRelease: rec.Gate.BlocksRelease,
-			Reasons: []string{}, Blocking: []gate.Flaw{}, Warnings: []gate.Flaw{}}
+			Reasons: []string{}, Blocking: []gate.Flaw{}, Warnings: []gate.Flaw{},
+			Suppressed: []gate.Suppressed{}, ExpiredSuppressions: []gate.Suppression{},
+			Intent: gate.IntentResult{Baseline: "withheld", Widened: []intent.Change{}, NewOperations: []string{}, Undeclared: []string{}, Untestable: []string{}, Floor: []gate.FloorViolation{}}}
 	}
 	return &out
 }

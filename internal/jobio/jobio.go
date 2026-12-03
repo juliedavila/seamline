@@ -145,8 +145,7 @@ func installHelper(self, dest string) error {
 }
 
 // Run starts the plugin's own command, waits for it, records its exit code
-// in the work directory's exit marker and returns the code. The command
-// inherits the environment unchanged.
+// in the work directory's exit marker and returns the code.
 func Run(workDir string, argv []string) int {
 	code := 1
 	if len(argv) == 0 {
@@ -171,8 +170,13 @@ func Run(workDir string, argv []string) int {
 	}
 	// Written whole and then renamed, so the collector never sees half of it.
 	marker := filepath.Join(workDir, ExitMarker)
-	if err := os.WriteFile(marker+".tmp", []byte(fmt.Sprintf("%d\n", code)), 0o644); err == nil {
-		_ = os.Rename(marker+".tmp", marker)
+	err := os.WriteFile(marker+".tmp", []byte(fmt.Sprintf("%d\n", code)), 0o644)
+	if err == nil {
+		err = os.Rename(marker+".tmp", marker)
+	}
+	if err != nil {
+		// The collector waits for this file; say why it is not coming.
+		fmt.Fprintln(os.Stderr, "seamline-io: exit marker not written:", err)
 	}
 	return code
 }

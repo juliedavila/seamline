@@ -122,14 +122,8 @@ jobs:
           printf '%s\n' "$DIGESTS" > image-digests.txt
           # Nothing is attached unless every line is an image named by digest.
           test -s image-digests.txt
-          bad="$(grep -Evc '^ghcr\.io/[a-z0-9._/-]+@sha256:[0-9a-f]{64}
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" image-digests.txt --clobber
-          else
-            gh release create "$TAG" --draft --verify-tag --title "$TAG" \
-              --notes "Image digests are attached as image-digests.txt. See docs/supply-chain.md for how to verify an image." image-digests.txt
-          fi
- image-digests.txt || true)"
+          pattern='^ghcr\.io/[a-z0-9._/-]+@sha256:[0-9a-f]{64}$'
+          bad="$(grep -Evc "$pattern" image-digests.txt || true)"
           if [ "$bad" != 0 ]; then
             echo "::error::the digest list is not what was expected"; cat image-digests.txt; exit 1
           fi

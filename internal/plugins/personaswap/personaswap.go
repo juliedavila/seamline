@@ -112,6 +112,20 @@ func (o operation) anyPersona() bool {
 
 func (o operation) name() string { return o.method + " " + o.path }
 
+// mayCall says whether the document lets the persona call the operation at
+// all. With no declaration, or "*", everyone may.
+func (o operation) mayCall(persona string) bool {
+	if o.allowed == nil || o.anyPersona() {
+		return true
+	}
+	for _, p := range o.allowed {
+		if p == persona {
+			return true
+		}
+	}
+	return false
+}
+
 type runner struct {
 	k          *pluginkit.Kit
 	ctx        context.Context
@@ -537,10 +551,23 @@ func (r *runner) withResources(op operation, declared bool) error {
 		r.skip(op, "a path parameter has no listing operation to learn its values from")
 		return nil
 	}
+	// skip records why the ownership check did not run. When the role check
+	// ran for the same operation, the reason says which check it is about.
+	skip := func(reason string) {
+		if declared {
+			reason += " (ownership check)"
+		}
+		r.skip(op, reason)
+	}
 	if declared {
-		// Any persona's resource will do to build a path from.
+		// The role check: personas the declaration leaves out are refused.
+		// It needs a real path. A resource an allowed persona lists is
+		// preferred, so that a write the app wrongly accepts lands on a
+		// resource that persona's group was meant to reach.
+		order := append([]string{}, r.k.Job.Personas...)
+		sort.SliceStable(order, func(i, j int) bool { return op.mayCall(order[i]) && !op.mayCall(order[j]) })
 		var concrete string
-		for _, p := range r.k.Job.Personas {
+		for _, p := range order {
 			chains, err := r.chains(p, lv, 1)
 			if err != nil {
 				return err
@@ -552,9 +579,21 @@ func (r *runner) withResources(op operation, declared bool) error {
 		}
 		if concrete == "" {
 			r.skip(op, "no persona lists a resource to build this path from")
+		} else if err := r.functionLevel(op, concrete); err != nil {
+			return err
+		}
+		// A declaration says which personas may call the operation. It
+		// does not say they may call it on each other's resources, so the
+		// ownership check still runs, among the personas it allows.
+		callers := 0
+		for _, p := range r.k.Job.Personas {
+			if op.mayCall(p) && !r.privileged[p] {
+				callers++
+			}
+		}
+		if callers < 2 {
 			return nil
 		}
-		return r.functionLevel(op, concrete)
 	}
 	if op.method != "GET" && r.ownerField != "" {
 		// The document says who owns a resource, and that only the owner
@@ -562,7 +601,7 @@ func (r *runner) withResources(op operation, declared bool) error {
 		// with listings: a resource another persona can list is one it is
 		// meant to read.
 		if len(r.personaOf) == 0 {
-			r.skip(op, "the document names an owner field, but the registry gives no persona_identities to match it with")
+			skip("the document names an owner field, but the registry gives no persona_identities to match it with")
 			return nil
 		}
 		targets, err := r.ownedByField(lv)
@@ -570,7 +609,7 @@ func (r *runner) withResources(op operation, declared bool) error {
 			return err
 		}
 		if len(targets) == 0 {
-			r.skip(op, "no listed resource has an owner field that names a persona in this job")
+			skip("no listed resource has an owner field that names a persona in this job")
 			return nil
 		}
 		return r.crossOwnerWrite(op, lv, targets)
@@ -580,7 +619,7 @@ func (r *runner) withResources(op operation, declared bool) error {
 		return err
 	}
 	if len(targets) == 0 {
-		r.skip(op, "no persona lists a resource that the others do not, so there is nothing to swap")
+		skip("no persona lists a resource that the others do not, so there is nothing to swap")
 		return nil
 	}
 	if op.method == "GET" {
@@ -678,6 +717,11 @@ func (r *runner) functionLevel(op operation, concrete string) error {
 		if allowed[p] {
 			continue
 		}
+		// A privileged persona may be let through by design, and a write
+		// it sends would then change the target for no finding.
+		if op.method != "GET" && r.privileged[p] {
+			continue
+		}
 		first, err := r.request(op, p, concrete)
 		if err != nil {
 			return err
@@ -754,7 +798,7 @@ func (r *runner) crossOwnerRead(op operation, lv []level, targets []owned) error
 			continue
 		}
 		for _, other := range r.k.Job.Personas {
-			if other == t.owner || r.privileged[other] {
+			if other == t.owner || r.privileged[other] || !op.mayCall(other) {
 				continue
 			}
 			first, err := r.get(other, concrete)
@@ -796,75 +840,91 @@ func (r *runner) crossOwnerRead(op operation, lv []level, targets []owned) error
 	return nil
 }
 
-// crossOwnerWrite checks that a write to a resource only one persona lists
-// is refused when another persona sends it. One resource is tried, and the
+// crossOwnerWrite checks that a write to a resource owned by one persona is
+// refused when another sends it. Up to a few resources are tried, and the
 // first accepted write ends the check.
 func (r *runner) crossOwnerWrite(op operation, lv []level, targets []owned) error {
-	t := targets[0]
-	concrete := fill(op.path, t.chain)
-	// What the owner sees before, when the document has a read for the same
-	// path. It is how an accepted write is told from one the app ignored.
-	var before *pluginkit.Response
-	if r.lists[op.path] {
-		var err error
-		if before, err = r.get(t.owner, concrete); err != nil {
-			return err
-		}
-	}
 	judged := false
-	for _, other := range r.k.Job.Personas {
-		if other == t.owner || r.privileged[other] {
-			continue
+	for i, t := range targets {
+		if i >= maxIDsPerPersona {
+			break
 		}
-		resp, err := r.send(op, other, concrete)
-		if err != nil {
-			return err
-		}
-		if resp.BlockReason != "" {
-			r.skip(op, "the scope proxy refused it: "+resp.BlockReason)
-			return nil
-		}
-		if !resp.OK() {
-			if refused(resp, true) {
-				judged = true
-			}
-			continue
-		}
-		r.sum.Tested = append(r.sum.Tested, op.name()+" (cross-owner-write)")
-		evidence := []entry{{"as " + other + " (not the owner)", op.method + " " + concrete, resp}}
-		// Did it take effect? Read the resource back as its owner.
-		confirmed, effect := false, "The app accepted the write. Whether it took effect could not be checked: the document has no read for this path."
-		if before != nil && before.OK() {
-			after, err := r.get(t.owner, concrete)
+		concrete := fill(op.path, t.chain)
+		// What the owner sees before, read twice, when the document has a
+		// read for the same path. It is how an accepted write is told from
+		// one the app ignored; two reads that differ with nothing sent
+		// between them mean a later difference proves nothing.
+		var before *pluginkit.Response
+		stable := false
+		if r.lists[op.path] {
+			first, err := r.get(t.owner, concrete)
 			if err != nil {
 				return err
 			}
-			evidence = append([]entry{{"as " + t.owner + " (owner), before", "GET " + concrete, before}}, evidence...)
-			evidence = append(evidence, entry{"as " + t.owner + " (owner), after", "GET " + concrete, after})
-			switch {
-			case op.method == "DELETE" && !after.OK():
-				confirmed, effect = true, "The owner can no longer read it."
-			case after.OK() && !bytes.Equal(after.Body, before.Body):
-				confirmed, effect = true, "What the owner reads back has changed."
-			default:
-				effect = "The app accepted the write, but what the owner reads back did not change."
+			if before, err = r.get(t.owner, concrete); err != nil {
+				return err
 			}
+			stable = first.OK() && before.OK() && bytes.Equal(first.Body, before.Body)
 		}
-		return r.k.Report(pluginkit.Finding{
-			Check:    "cross-owner-write",
-			Title:    "Resource writable by a persona that does not own it",
-			Severity: 4,
-			Weakness: "Broken object-level authorization",
-			CWE:      "CWE-639",
-			Method:   op.method,
-			Path:     op.path,
-			Description: fmt.Sprintf("%s on a resource %s persona %s answered successfully for persona %s. %s",
-				op.name(), t.basis, t.owner, other, effect),
-			Parameter:     lv[len(lv)-1].param,
-			Persona:       other,
-			Authenticated: true,
-			Confirmed:     confirmed,
-		}, map[string][]byte{"exchange.txt": exchange(evidence...)})
+		for _, other := range r.k.Job.Personas {
+			if other == t.owner || r.privileged[other] || !op.mayCall(other) {
+				continue
+			}
+			resp, err := r.send(op, other, concrete)
+			if err != nil {
+				return err
+			}
+			if resp.BlockReason != "" {
+				r.skip(op, "the scope proxy refused it: "+resp.BlockReason)
+				return nil
+			}
+			if !resp.OK() {
+				if refused(resp, true) {
+					judged = true
+				}
+				continue
+			}
+			r.sum.Tested = append(r.sum.Tested, op.name()+" (cross-owner-write)")
+			evidence := []entry{{"as " + other + " (not the owner)", op.method + " " + concrete, resp}}
+			// Did it take effect? Read the resource back as its owner.
+			confirmed, effect := false, "The app accepted the write. Whether it took effect could not be checked: the document has no read for this path."
+			if before != nil && before.OK() {
+				after, err := r.get(t.owner, concrete)
+				if err != nil {
+					return err
+				}
+				evidence = append([]entry{{"as " + t.owner + " (owner), before", "GET " + concrete, before}}, evidence...)
+				evidence = append(evidence, entry{"as " + t.owner + " (owner), after", "GET " + concrete, after})
+				gone := after.Status == 404 || after.Status == 410
+				switch {
+				case !stable:
+					effect = "The app accepted the write. What the owner reads back changes from one read to the next on its own, so whether the write took effect could not be checked."
+				case op.method == "DELETE" && gone:
+					confirmed, effect = true, "The owner can no longer read it."
+				case after.OK() && !bytes.Equal(after.Body, before.Body):
+					confirmed, effect = true, "What the owner reads back has changed."
+				case !after.OK():
+					effect = fmt.Sprintf("The app accepted the write, and the owner's next read answered %d, which does not show what happened.", after.Status)
+				default:
+					effect = "The app accepted the write, but what the owner reads back did not change."
+				}
+			}
+			return r.k.Report(pluginkit.Finding{
+				Check:    "cross-owner-write",
+				Title:    "Resource writable by a persona that does not own it",
+				Severity: 4,
+				Weakness: "Broken object-level authorization",
+				CWE:      "CWE-639",
+				Method:   op.method,
+				Path:     op.path,
+				Description: fmt.Sprintf("%s on a resource %s persona %s answered successfully for persona %s. %s",
+					op.name(), t.basis, t.owner, other, effect),
+				Parameter:     lv[len(lv)-1].param,
+				Persona:       other,
+				Authenticated: true,
+				Confirmed:     confirmed,
+			}, map[string][]byte{"exchange.txt": exchange(evidence...)})
+		}
 	}
 	if !judged {
 		r.skip(op, "the app answered an empty write with neither a refusal nor a success, so who may write cannot be judged")

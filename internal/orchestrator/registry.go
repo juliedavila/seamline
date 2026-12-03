@@ -235,6 +235,15 @@ func (r Registry) Validate() error {
 			if len(p.Plugins) == 0 || p.MaxRequests <= 0 || p.MaxMinutes <= 0 {
 				return fmt.Errorf("registry: app %q profile %q needs plugins, max_requests and max_minutes", name, pname)
 			}
+			if p.Parallel > 1 {
+				// A plugin that changes data while another compares answers
+				// before and after would spoil the other's evidence.
+				for _, pl := range p.Plugins {
+					if r.Plugins[pl].Env["SEAMLINE_PERSONA_SWAP_WRITES"] == "1" {
+						return fmt.Errorf("registry: app %q profile %q: plugin %q sends writes, so the profile's plugins must run one at a time (parallel 0 or 1)", name, pname, pl)
+					}
+				}
+			}
 			if p.Parallel < 0 || p.Parallel > MaxParallel {
 				return fmt.Errorf("registry: app %q profile %q: parallel must be between 0 and %d", name, pname, MaxParallel)
 			}

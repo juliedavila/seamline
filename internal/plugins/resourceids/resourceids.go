@@ -83,7 +83,7 @@ func FromCollection(body []byte, param string) []string {
 		}
 		for _, key := range []string{param, "id"} {
 			id := idString(obj[key])
-			if id != "" && !seen[id] && !strings.ContainsAny(id, "/?#") {
+			if usable(id) && !seen[id] {
 				seen[id] = true
 				out = append(out, id)
 				break
@@ -112,6 +112,21 @@ func onlyObjectArray(obj map[string]any) []any {
 		return nil
 	}
 	return found
+}
+
+// usable says whether an ID can stand as exactly one path segment. IDs come
+// from the app under test, so one that would change the path it is put in
+// ("..", or anything with a separator or a control character) is dropped.
+func usable(id string) bool {
+	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/?#\\") {
+		return false
+	}
+	for _, c := range id {
+		if c < 0x20 || c == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func idString(v any) string {

@@ -45,6 +45,25 @@ type pluginJob struct {
 // the events sent to sinks. Readers accept any version with the same major.
 const SpecVersion = "1.0"
 
+var specVersion1 = regexp.MustCompile(`^1\.[0-9]+$`)
+
+// ReadRecord reads a run record from a file, as a reader: fields it does not
+// know are ignored, and a record of another major version is refused.
+func ReadRecord(path string) (Record, error) {
+	var rec Record
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return rec, err
+	}
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		return rec, fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	if !specVersion1.MatchString(rec.SpecVersion) {
+		return rec, fmt.Errorf("%s has spec_version %q; this harness reads 1.x", filepath.Base(path), rec.SpecVersion)
+	}
+	return rec, nil
+}
+
 var imageDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 var readOnlyMethods = []string{"GET", "HEAD", "OPTIONS"}
@@ -224,7 +243,7 @@ func collectFindings(workDir, jobID string, all *os.File) (int, error) {
 		if err := json.Unmarshal(sc.Bytes(), &doc); err != nil {
 			return n, fmt.Errorf("findings line %d is not JSON", line)
 		}
-		if problems, err := spec.ValidateNamed("finding", doc); err != nil || len(problems) > 0 {
+		if problems, err := spec.ValidateNamedAsReader("finding", doc); err != nil || len(problems) > 0 {
 			return n, fmt.Errorf("findings line %d does not match the spec: %v %s", line, err, strings.Join(problems, "; "))
 		}
 		// Two keys that differ only in case read as one field to some

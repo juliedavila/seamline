@@ -22,14 +22,14 @@ release pipeline -> orchestrator -> plugin runners -> scope proxy -> app under t
 
 ## Plugin contract
 
-A plugin is a container image plus a manifest (`spec/plugin.schema.json`). In this release the manifest is a description for people and reviews: nothing reads it at run time. What the harness obeys is the registry, where `read_only` decides a plugin's methods and `services` decides what else it may call. The harness gives it four environment variables:
+A plugin is a container image plus a manifest (`spec/plugin.schema.json`). In this release the manifest is a description for people and reviews: nothing reads it at run time. What the harness obeys is the registry, where `read_only` decides a plugin's methods and `services` decides what else it may call. It reads four environment variables. The harness sets the first three. The fourth is optional: without it, a plugin built on the kit asks the proxy for its certificate.
 
 | Variable | Meaning |
 | --- | --- |
 | `SEAMLINE_PROXY` | Scope proxy URL, including the job ID and job token. Required. There is no direct-connection fallback |
 | `SEAMLINE_JOB` | Path to `job.json`. Defaults to `$SEAMLINE_WORK/job.json` |
 | `SEAMLINE_WORK` | Writable work directory. Defaults to `/work` |
-| `SEAMLINE_CA_FILE` | The proxy's interception CA certificate, when HTTPS is intercepted |
+| `SEAMLINE_CA_FILE` | Optional. A file holding the proxy's interception CA certificate, set in the plugin's `env` when the image already has one |
 
 At run time a plugin:
 
@@ -66,21 +66,25 @@ One limit applies whoever writes the declaration: ownership is inferred from wha
 **What persona-swap tests.** Three checks, over every operation in the document:
 
 - **Reads across owners.** A resource only one persona lists is requested by another. Nested resources such as `/projects/{projectId}/notes/{noteId}` are reached by listing each parent in turn.
-- **Operations by role.** An operation with `x-seamline-allowed-personas` is requested by a persona not on the list. For a path with parameters, any listed resource supplies the values.
+- **Operations by role.** An operation with `x-seamline-allowed-personas` is requested by a persona not on the list. For a path with parameters, a listed resource supplies the values. The list says who may call the operation, not whose resources they may call it on, so the cross-owner checks still run among the personas it allows.
 - **Writes across owners and roles.** A PUT, PATCH, POST or DELETE is sent by a persona that should be refused. Off by default.
 
 **Writes change the target, so they need two switches.** The plugin's entry in the registry sets `SEAMLINE_PERSONA_SWAP_WRITES` to `1` under `env` and drops `read_only`, and the app's `methods` and the proxy's scope allow the method. With either missing, no write is sent and the summary says why. When writes are on:
 
-- A write is sent only as a persona that should be refused, never as the owner or an allowed persona. If the app refuses, nothing changes.
+- A write is sent only as a persona that should be refused: not the persona the evidence names as owner, not a persona an allowed list names for a role check, and never a privileged persona. If the app refuses, nothing changes.
+- Who owns a resource is learned from the app's own answers. An app that misreports an owner can therefore receive a write from the real one. This is one more reason for the last point in this list.
 - The body is an empty JSON object, and nothing for DELETE.
-- One resource is tried per operation, and the first accepted write ends that check. DELETE operations go last.
-- An accepted write is the finding. It is confirmed when the owner then reads the resource back changed or gone, and unconfirmed when the document has no read for that path.
+- Up to three resources are tried per operation, and the first accepted write ends that check. DELETE operations go last.
+- An accepted write is the finding. It is confirmed when the owner then reads the resource back changed, or gets 404 or 410 after a DELETE. It is unconfirmed when the document has no read for that path, when the read fails some other way, or when two reads before the write already differed, as they do for a resource that carries a timestamp of its last read.
+- A plugin that sends writes runs alone: the registry refuses a profile that sets `parallel` above 1 and includes it.
 - Run it against an environment whose data you can lose. A flawed DELETE deletes.
 
 **Declaring who owns a resource.** Many apps let every signed-in caller list and read every resource and restrict only writes. Listings then say nothing about ownership. Two declarations fill the gap:
 
 - In the document, at the root: `"x-seamline-owner-field": "owner"` names the field of a resource that holds its owner's identity. Declaring it also declares that only the owner, and privileged personas, may write to a resource.
 - In the registry, on the app: `"persona_identities": {"customer_basic": "alice", "customer_other": "bob"}` says what the app puts in that field for each test account. It reaches plugins in the job as `persona_identities`.
+
+**What the checks can miss.** A read counts as crossing owners when the other persona gets the same bytes as the owner, so an app that answers each caller with a slightly different body is not flagged. Only the first few resources of each collection are tried. IDs come from the app, and one that could not stand as a single path segment, such as `..`, is not used.
 
 With both, a write is sent by a persona the owner field does not name. The field is read from the resource's listing entry, then from the resource itself, then from each parent: a note with no owner of its own belongs to whoever owns its project. Reads are still judged by listings, because a resource another persona can list is one it is meant to read. Removing or renaming the owner field in a later release is flagged by the gate for security review, like removing any other declaration.
 

@@ -47,7 +47,33 @@
     "blocks_release": true,
     "reasons": [
       "1 confirmed flaw(s) at or above severity 4"
-    ]
+    ],
+    "blocking": [
+      {
+        "correlation_key": "CWE-639|GET /orders/{id}|id",
+        "title": "Resource readable by a persona that does not own it",
+        "severity": 4,
+        "confirmed": true,
+        "plugins": [
+          "persona-swap"
+        ],
+        "fingerprints": [
+          "3f0c6a1d9b2e4f70"
+        ]
+      }
+    ],
+    "warnings": [],
+    "suppressed": [],
+    "expired_suppressions": [],
+    "intent": {
+      "baseline": "previous",
+      "widened": [],
+      "new_operations": [],
+      "undeclared": [],
+      "untestable": [],
+      "floor_violations": [],
+      "accepted": true
+    }
   },
   "deliveries": [
     {

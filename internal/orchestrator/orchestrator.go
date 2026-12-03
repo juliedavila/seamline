@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"github.com/juliedavila/seamline/internal/envname"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -194,7 +195,7 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 		return rec, fmt.Errorf("app %q is not in the registry", rel.App)
 	}
 	if envname.Production(rel.Env) {
-		return rec, errors.New("Seamline does not scan production")
+		return rec, errors.New("seamline does not scan production")
 	}
 	env, ok := app.Environments[rel.Env]
 	if !ok {
@@ -425,7 +426,9 @@ func (o *Orchestrator) finish(rec Record, runDir string, app App) (Record, error
 			// Best effort: a sink that took the first verdict gets the
 			// corrected one, and stored files are overwritten.
 			rec.Corrections = o.Publish(ctx, rec, runDir, EventRunFinished)
-			_ = writeRecord(rec, runDir)
+			if err := writeRecord(rec, runDir); err != nil {
+				slog.Warn("run", "event", "record not rewritten after corrections", "run", rec.RunID, "error", err.Error())
+			}
 		}
 		return rec, nil
 	}
@@ -536,7 +539,9 @@ func (o *Orchestrator) RecoverInterrupted(ctx context.Context) ([]string, error)
 		}
 		if len(o.Registry.Sinks) > 0 {
 			rec.Deliveries = o.Publish(ctx, rec, runDir, EventRunFinished)
-			_ = writeRecord(rec, runDir)
+			if err := writeRecord(rec, runDir); err != nil {
+				slog.Warn("run", "event", "record not rewritten after delivery", "run", rec.RunID, "error", err.Error())
+			}
 		}
 		closed = append(closed, rec.RunID)
 	}
