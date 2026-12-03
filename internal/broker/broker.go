@@ -182,6 +182,7 @@ func New(cfg Config, log *slog.Logger, opts Options) (*Broker, error) {
 	}
 	b := &Broker{cfg: cfg, log: log, passwords: map[string]string{}, allowed: map[string]bool{}, cache: map[string]Session{}}
 	token, ok := lookup(cfg.CallerTokenEnv)
+	token = strings.TrimSpace(token) // a header value never carries surrounding space
 	if !ok || len(token) < 16 {
 		return nil, fmt.Errorf("environment variable %s must hold a caller token of at least 16 characters", cfg.CallerTokenEnv)
 	}

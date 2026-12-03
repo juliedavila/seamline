@@ -96,7 +96,7 @@ func (c Config) Fetch(ctx context.Context, client *http.Client, commit string) (
 		req.Header.Set("Accept", c.Accept)
 	}
 	if c.TokenEnv != "" {
-		token := os.Getenv(c.TokenEnv)
+		token := strings.TrimSpace(os.Getenv(c.TokenEnv))
 		if token == "" {
 			return nil, fmt.Errorf("openapi source: %s is not set", c.TokenEnv)
 		}
