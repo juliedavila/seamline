@@ -159,3 +159,36 @@ func TestJSONEdges(t *testing.T) {
 		t.Fatal("deep nesting hid a secret")
 	}
 }
+
+// Claim: redaction cannot be switched off by putting its own marker in the
+// text. Whoever controls part of a response (a username, a note, an error
+// message) could otherwise carry a secret past the proxy to the model.
+func TestMarkerTextDoesNotSwitchRedactionOff(t *testing.T) {
+	for name, in := range map[string]string{
+		"marker after the secret":      `{"password":"hunter2-is-secret [redacted:placeholder]"}`,
+		"marker before the secret":     `{"password":"[redacted:secret] hunter2-is-secret"}`,
+		"marker in another field":      `{"note":"x [redacted:a] y","password":"hunter2-is-secret"}`,
+		"as many markers as secrets":   `{"note":"[redacted:a] [redacted:b]","password":"hunter2-is-secret","token":"hunter2-is-secret"}`,
+		"inside a nested document":     `{"result":"{\"password\":\"hunter2-is-secret [redacted:x]\"}"}`,
+		"not JSON, marker in the text": `password=hunter2-is-secret [redacted:x]`,
+		"a URL password with a marker": `{"dsn":"postgres://app:[redacted:x]hunter2-is-secret@db.internal/orders"}`,
+		"a marker of the wrong shape":  `{"password":"[redacted:secret]hunter2-is-secret"}`,
+		"an email beside a marker":     `{"note":"[redacted:email] and alice@example.com hunter2-is-secret-not"}`,
+	} {
+		out, n := JSON([]byte(in))
+		leaked := strings.Contains(string(out), "hunter2-is-secret") && name != "an email beside a marker"
+		if leaked || strings.Contains(string(out), "alice@example.com") || n < 1 {
+			t.Errorf("%s: %d redaction(s), output %s", name, n, out)
+		}
+	}
+	// A value that is exactly a marker was redacted earlier and is left alone.
+	clean := `{"password":"[redacted:secret]","note":"plain"}`
+	if out, n := JSON([]byte(clean)); string(out) != clean || n != 0 {
+		t.Errorf("already redacted: %d, %s", n, out)
+	}
+	// A clean document goes through byte for byte, nested spacing included.
+	spaced := `{ "result": "{ \"ok\": true }" }`
+	if out, n := JSON([]byte(spaced)); string(out) != spaced || n != 0 {
+		t.Errorf("clean document rewritten: %d, %s", n, out)
+	}
+}
