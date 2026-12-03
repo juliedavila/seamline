@@ -16,6 +16,20 @@ When you use the release-scan Action in your own workflow, pin it to a commit of
 
 Pushing a version tag runs `.github/workflows/release.yml`, which builds each image, pushes it to this repository's container registry, and signs it. It publishes the proxy, the broker, the harness, the `seamline-io` helper and the five plugins. It does not publish the demo API, which is vulnerable on purpose.
 
+**Release 0.1.1** was built from the tag `v0.1.1`. The workflow pushed, signed and attested these nine images:
+
+| Image | Digest |
+| --- | --- |
+| `seamline-proxy` | `sha256:a5ef7e95da5ee577f23cf0e9dce31c0fe308755db893a554b106b8a8b2651ee8` |
+| `seamline-broker` | `sha256:89b80826b55c005d7f7c391ef41c1188bbc3b0e00c845df24f82d5a0295927f1` |
+| `seamline-io` | `sha256:878c054a375a8f0af7a26970e039c4dda53c07fef7d27d0b0dedc26fb8282526` |
+| `seamline-harness` | `sha256:fbd3737e14550827cc221c8353fc7ddf0c320f9670bae36d516064fd6f8330b3` |
+| `seamline-plugin-canary` | `sha256:d782e04ae88cf0bff5ca948710183d29c068e25875e88c200e1395dc6e199ded` |
+| `seamline-plugin-persona-swap` | `sha256:19744a11ef1a4f27b9b448c841aed081a4d66403dce04ebb7ca4e29f8ac75388` |
+| `seamline-plugin-agent` | `sha256:9ce60441f991e4baf51905b515babaef8bb7011ae871a0f62527d990ec82cc2f` |
+| `seamline-plugin-schemathesis` | `sha256:9ccc5b0edc6777d2769933e88e7ece8251238c3f8c0b0190e355d6bd4db1df29` |
+| `seamline-plugin-nuclei` | `sha256:f6ccc60d1f3ac4a8d7b456bd013fa6fc4d82302ef35fb5374ec964c2dcb09f21` |
+
 **Release 0.1.0** was built from the tag `v0.1.0`. The workflow pushed and signed these nine images:
 
 | Image | Digest |
@@ -40,6 +54,14 @@ cosign verify ghcr.io/juliedavila/seamline/seamline-proxy@sha256:<digest> \
   --certificate-identity-regexp '^https://github.com/juliedavila/seamline/\.github/workflows/release\.yml@refs/tags/v'
 ```
 
-That checks the image was signed by this repository's release workflow running on a version tag. This command was run against the 0.1.0 proxy image from outside the workflow and passed; the other eight images were signed by the same step. The signature is keyless: there is no signing key to steal, and each signing is recorded in a public transparency log.
+That checks the image was signed by this repository's release workflow running on a version tag. This command was run against all nine 0.1.1 images from outside the workflow and passed. The signature is keyless: there is no signing key to steal, and each signing is recorded in a public transparency log.
 
-**To cut a release** (maintainers): make sure `main` is green, then push a tag such as `v0.1.0`. To build every image locally without publishing, run `scripts/release-images.sh 0.1.0`.
+From 0.1.1 on, each image also carries a build provenance attestation, which records the workflow run and commit that built it:
+
+```sh
+gh attestation verify oci://ghcr.io/juliedavila/seamline/seamline-proxy@sha256:<digest> --repo juliedavila/seamline
+```
+
+This too was run against all nine 0.1.1 images and passed.
+
+**To cut a release** (maintainers): make sure `main` is green, then push a tag such as `v0.1.1`. Only a repository admin can create a version tag, the tagged commit must be on `main`, and the publishing job waits for approval in the `release` environment. To build every image locally without publishing, run `scripts/release-images.sh 0.1.0`.
