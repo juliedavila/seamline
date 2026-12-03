@@ -22,4 +22,4 @@ A run directory on the harness is not somewhere other systems can look. List sin
 
 **An unrecorded run is an error.** If a sink fails and is not marked `"optional": true`, the run's status and the gate's decision become `error`, whatever was found. A pass nobody can find later is not a pass.
 
-`seamline gate` sends its new decision to the same sinks as a `seamline.gate.decided` event. The S3 and SQS sinks use the AWS CLI and have been tested against a stand-in for it, not against AWS.
+`seamline gate` sends its new decision to the same sinks as a `seamline.gate.decided` event. The S3 and SQS sinks use the AWS CLI. CI tests them against a stand-in for it; an opt-in test, `TestS3AndSQSSinksAgainstAWS`, runs them against a real bucket and queue.
