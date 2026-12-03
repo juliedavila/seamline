@@ -77,6 +77,18 @@ Refusals carry an `error` text: `400` a malformed request, `401` a token that do
 
 **Profiles.** A profile is a named list of plugins and budgets in the registry. A release is scanned with the app's `release-fast` profile. A pipeline may ask for another one only if the app's binding lists it under `profiles`, for example `"profiles": ["release-deep"]` for a nightly job; any other name is refused with 403. This keeps the choice of plugins with the harness.
 
+**The OpenAPI document.** A pipeline proves which commit it runs at, but a document it sends is only what it says the document is. A pipeline that sent an older one would have the gate compare the wrong thing. To close that, give the binding an `openapi_source`, and the harness reads the document from the repository host at the proven commit and ignores what the pipeline sent:
+
+```json
+"openapi_source": {
+  "url": "https://api.github.com/repos/example/orders-api/contents/openapi.json?ref={commit}",
+  "accept": "application/vnd.github.raw",
+  "token_env": "SEAMLINE_REPO_TOKEN"
+}
+```
+
+The URL must be HTTPS and name `{commit}` once. The token is the harness's own read-only credential for that repository; the harness needs a network route to the host. Only a full commit ID is fetched, redirects are not followed, and if the document cannot be read no run starts. The run record's `release.openapi_from` says `harness` or `pipeline`. Without `openapi_source` the harness believes the pipeline about the document.
+
 Other CI systems that issue OIDC workload tokens fit the same binding: set `issuer`, `audience`, the claims to `match`, and `commit_claim` if the commit is not in `sha`.
 
 ## Pipelines that cannot prove their job

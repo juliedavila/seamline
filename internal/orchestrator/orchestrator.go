@@ -37,6 +37,10 @@ type Release struct {
 	// OpenAPIFile is the app's OpenAPI document, checked out from the
 	// repository at the released commit.
 	OpenAPIFile string `json:"-"`
+	// OpenAPIFrom says who supplied the document: "harness" when the
+	// harness read it from the repository at the commit, "pipeline" when
+	// the pipeline sent it.
+	OpenAPIFrom string `json:"openapi_from,omitempty"`
 	// ReleaseID is the release's ID in the organization's release record
 	// system, when the harness looked the release up there.
 	ReleaseID string `json:"release_id,omitempty"`
