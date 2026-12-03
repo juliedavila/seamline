@@ -62,6 +62,10 @@ func (p *Proxy) newJob(pol Policy) (*job, error) {
 		j.sessionHeaders[s.header] = true
 		j.stats[name] = &PersonaStats{}
 	}
+	j.passHeaders = map[string]bool{}
+	for _, h := range pol.PassHeaders {
+		j.passHeaders[http.CanonicalHeaderKey(h)] = true
+	}
 	j.services = map[string]*service{}
 	for _, name := range pol.Services {
 		cfg, ok := p.services[name]
@@ -162,7 +166,7 @@ func (p *Proxy) jobFromTicket(user, token string) (*job, error) {
 		JobID: c.JobID, AllowedHosts: c.Hosts, Methods: c.Methods,
 		DenyPaths:   append(append([]string{}, sc.DenyPaths...), c.DenyPaths...),
 		MaxRequests: c.MaxRequests, InterceptTLS: sc.InterceptTLS, AllowLoopback: sc.AllowLoopback,
-		App: c.App, Env: c.Env,
+		App: c.App, Env: c.Env, PassHeaders: sc.PassHeaders,
 	}
 	if len(c.Personas) > 0 {
 		// Ticket personas always come from the identity broker, which makes

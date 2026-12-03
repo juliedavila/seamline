@@ -96,6 +96,12 @@ type Policy struct {
 	// DefaultPersona is used when a request names no persona. Empty means
 	// such requests go out unauthenticated.
 	DefaultPersona string `json:"default_persona,omitempty"`
+	// PassHeaders lists credential headers the plugin may send to the
+	// target itself. By default the proxy drops Authorization, Cookie,
+	// X-Api-Key and Api-Key from every plugin request: a plugin holds no
+	// credentials, so one it sends is one it should not have. A header a
+	// persona's session uses is always dropped, listed here or not.
+	PassHeaders []string `json:"pass_headers,omitempty"`
 	// AllowLoopback permits loopback targets. For local testing only.
 	AllowLoopback bool `json:"allow_loopback,omitempty"`
 	// Services lists the configured services this job may call, and
@@ -204,6 +210,10 @@ type TicketScope struct {
 	DenyPaths     []string `json:"deny_paths,omitempty"`
 	InterceptTLS  bool     `json:"intercept_tls,omitempty"`
 	AllowLoopback bool     `json:"allow_loopback,omitempty"`
+	// PassHeaders lists credential headers a plugin may send to this app
+	// itself, for an app that needs, say, a cookie it set before sign-in.
+	// Empty means the proxy drops them all.
+	PassHeaders []string `json:"pass_headers,omitempty"`
 	// Services are the services a ticket for this app and environment may
 	// ask for. Empty means none: an agent plugin cannot run against it.
 	Services []string `json:"services,omitempty"`

@@ -68,11 +68,13 @@ type job struct {
 	methods        map[string]bool
 	sessions       map[string]session
 	sessionHeaders map[string]bool
-	used           atomic.Int64
-	services       map[string]*service // by host:port
-	serviceUsed    atomic.Int64
-	redactions     atomic.Int64
-	transport      *http.Transport
+	// passHeaders are credential headers the plugin may send itself.
+	passHeaders map[string]bool
+	used        atomic.Int64
+	services    map[string]*service // by host:port
+	serviceUsed atomic.Int64
+	redactions  atomic.Int64
+	transport   *http.Transport
 
 	mu    sync.Mutex
 	stats map[string]*PersonaStats
