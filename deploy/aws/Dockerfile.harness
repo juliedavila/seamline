@@ -2,7 +2,9 @@
 # which the ECS runner drives.
 #
 #   docker build -f deploy/aws/Dockerfile.harness -t seamline-harness .
-FROM golang:1.25@sha256:699337d620559a59b4a2bb298ad59611e535d2ee755a34cf2d2a98f37578dc80 AS build
+# The compiler runs natively and cross-compiles for the image's platform.
+FROM --platform=$BUILDPLATFORM golang:1.25@sha256:699337d620559a59b4a2bb298ad59611e535d2ee755a34cf2d2a98f37578dc80 AS build
+ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY go.mod ./
 COPY cmd ./cmd
@@ -11,7 +13,7 @@ COPY spec ./spec
 # The release script passes these, so run records name the harness build.
 ARG VERSION=""
 ARG REVISION=""
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w \
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w \
     -X github.com/juliedavila/seamline/internal/orchestrator.buildVersion=${VERSION} \
     -X github.com/juliedavila/seamline/internal/orchestrator.buildRevision=${REVISION}" \
     -o /out/seamline ./cmd/seamline

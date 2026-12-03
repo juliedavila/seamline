@@ -229,7 +229,7 @@ resource "aws_vpc_endpoint" "s3" {
   vpc_id            = aws_vpc.this.id
   service_name      = "com.amazonaws.${data.aws_region.current.region}.s3"
   vpc_endpoint_type = "Gateway"
-  route_table_ids   = [aws_route_table.private.id]
+  route_table_ids   = concat([aws_route_table.private.id], aws_route_table.harness[*].id)
 
   policy = jsonencode({
     Version = "2012-10-17"
@@ -301,7 +301,7 @@ resource "aws_route53_resolver_firewall_domain_list" "allowed" {
   domains = concat([
     "*.${aws_service_discovery_private_dns_namespace.this.name}.",
     "*.${data.aws_region.current.region}.amazonaws.com.",
-  ], [for d in var.resolvable_domains : "${trimsuffix(d, ".")}."])
+  ], [for d in concat(var.resolvable_domains, var.harness_egress_domains) : "${trimsuffix(d, ".")}."])
 }
 
 resource "aws_route53_resolver_firewall_domain_list" "everything" {
@@ -319,6 +319,12 @@ resource "aws_route53_resolver_firewall_rule" "allow" {
   firewall_domain_list_id = aws_route53_resolver_firewall_domain_list.allowed.id
   firewall_rule_group_id  = aws_route53_resolver_firewall_rule_group.this.id
   priority                = 100
+
+  # A listed name is often an alias for another (a CDN, a load balancer).
+  # By default the firewall also checks every name in that chain against
+  # the list, so the lookup of a listed alias returns nothing. Whoever owns
+  # a listed name is trusted to say where it points.
+  firewall_domain_redirection_action = "TRUST_REDIRECTION_DOMAIN"
 }
 
 resource "aws_route53_resolver_firewall_rule" "block" {

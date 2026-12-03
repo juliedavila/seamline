@@ -1,13 +1,15 @@
 # The Nuclei plugin image: the Seamline adapter, the upstream scanner and a
 # curated template pack. Build context is the repository root:
 #   docker build -f plugins/nuclei/Dockerfile .
-FROM golang:1.25@sha256:699337d620559a59b4a2bb298ad59611e535d2ee755a34cf2d2a98f37578dc80 AS build
+# The compiler runs natively and cross-compiles for the image's platform.
+FROM --platform=$BUILDPLATFORM golang:1.25@sha256:699337d620559a59b4a2bb298ad59611e535d2ee755a34cf2d2a98f37578dc80 AS build
+ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY go.mod ./
 COPY cmd ./cmd
 COPY internal ./internal
 COPY spec ./spec
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/plugin ./cmd/plugin-nuclei
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin ./cmd/plugin-nuclei
 
 # Pinned to the version the adapter was verified against in CI. Before
 # relying on this image, pin the base image to a digest as well.

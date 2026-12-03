@@ -26,6 +26,24 @@ variable "resolvable_domains" {
   default     = []
 }
 
+variable "public_endpoint" {
+  description = "Give the harness service a public HTTPS address (an API Gateway HTTP API), for pipelines that run outside the VPC. It forwards only the two routes pipelines use. The harness still checks every caller's workload token."
+  type        = bool
+  default     = false
+}
+
+variable "public_endpoint_rate_limit" {
+  description = "Requests per second the public endpoint lets through, across all callers."
+  type        = number
+  default     = 10
+}
+
+variable "harness_egress_domains" {
+  description = "Names the harness, and only the harness, may reach on the internet over HTTPS: your CI system's token issuer (for GitHub, token.actions.githubusercontent.com) and, with openapi_source, your code host's API. Any entry adds a NAT gateway and moves the harness to subnets that route to it. Plugin tasks get no route."
+  type        = list(string)
+  default     = []
+}
+
 variable "target_ports" {
   description = "Ports the scope proxy may open to the targets."
   type        = list(number)

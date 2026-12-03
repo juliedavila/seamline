@@ -2,11 +2,11 @@
 
 Terraform for running Seamline on ECS Fargate: the harness service, the scope proxy, and one task per plugin per scan.
 
-> **Run twice on AWS, in a test account.** The stack was applied in one region, scanned a target inside the VPC, and was destroyed, twice. The first run passed the [first deployment checks](#first-deployment-checks). The second added personas through a broker, TLS interception, the service's HTTP API and sinks, and found four defects that are now fixed. [What the test runs covered](#what-the-test-runs-covered) lists both, and what neither reached. CI still only checks that this Terraform is valid, builds the images, and exercises the task layout under Docker. Treat your first deployment as a test and work through the same checks. A separate, opt-in workflow (`aws-emulator-spike.yml`) probes AWS's local emulator with the same AWS calls; an emulator does not evaluate IAM policies, so it is not a substitute for those checks.
+> **Run three times on AWS, in a test account.** The stack was applied in one region, scanned a target, and was destroyed, three times. The first run passed the [first deployment checks](#first-deployment-checks). The second added personas through a broker, TLS interception, the service's HTTP API and sinks, and found four defects that are now fixed. The third scanned from a real GitHub pipeline through the public endpoint, with the target in a peered VPC. [What the test runs covered](#what-the-test-runs-covered) lists all three, and what none reached. CI still only checks that this Terraform is valid, builds the images, and exercises the task layout under Docker. Treat your first deployment as a test and work through the same checks. A separate, opt-in workflow (`aws-emulator-spike.yml`) probes AWS's local emulator with the same AWS calls; an emulator does not evaluate IAM policies, so it is not a substitute for those checks.
 
 ## What it builds
 
-- **A VPC with private subnets only.** There is no internet gateway and no NAT gateway. AWS services are reached through VPC endpoints.
+- **A VPC with private subnets only.** By default there is no internet gateway and no NAT gateway, and AWS services are reached through VPC endpoints. `harness_egress_domains` adds a NAT gateway that only the harness's own subnets route to; the subnets the proxy and plugins run in never get a route out.
 - **The scope proxy** as a Fargate service, found by plugin tasks at `proxy.<name>.internal:8080`.
 - **The harness service** (`seamline serve`) as a Fargate service, with run records and gate baselines on EFS.
 - **One task definition per plugin**, each with three containers on one scratch volume.
@@ -34,8 +34,8 @@ The harness uploads the job file and the plugin's proxy address, which carries i
 
 - **Routing to your pre-production targets**: a peering connection or transit gateway attachment, and a rule on the targets' side admitting the proxy's security group. Never route this VPC to production.
 - **Names the VPC may resolve.** A DNS firewall answers only for this stack's own namespace and this region's AWS endpoints. If the proxy reaches your targets or broker by name, list those names in `resolvable_domains`.
-- **A way for the harness to read your CI system's signing keys.** To check a pipeline's workload token the harness fetches the issuer's keys, for GitHub from `token.actions.githubusercontent.com`. This VPC has no route to the internet, so that fetch fails and every scan request is refused until you add one: an egress proxy or NAT that allows only the issuer's host, with its name in `resolvable_domains`. Do not give the VPC general internet access to solve this.
-- **TLS and ingress for the harness service.** It listens on plain HTTP inside the VPC. Put a load balancer or gateway with a certificate in front, and make sure your CI runners can reach it.
+- **A way for the harness to read your CI system's signing keys**, if your pipelines run on hosted CI. To check a pipeline's workload token the harness fetches the issuer's keys, for GitHub from `token.actions.githubusercontent.com`. Without a route that fetch fails and every scan request is refused. Set `harness_egress_domains` to the issuer's host (and your code host's API if you use `openapi_source`), or build your own egress. Do not give the VPC general internet access to solve this.
+- **TLS and ingress for the harness service.** It listens on plain HTTP inside the VPC. Set `public_endpoint = true` for a public HTTPS address, or put your own load balancer or gateway with a certificate in front and list it in `harness_ingress_cidr_blocks`.
 - **Your targets' private CA**, if they are not signed by a publicly trusted one. Pass its PEM in `upstream_ca_pem`; without it the proxy refuses to connect to them over TLS.
 - **The identity broker and identity provider**, if you use personas. Pass the broker's address and network range in.
 - **Images.** Build and push `seamline-proxy`, `seamline-io` and each plugin with `deploy/local/Dockerfile` and the plugin Dockerfiles, and the harness with `deploy/aws/Dockerfile.harness`.
@@ -95,14 +95,34 @@ It found four defects, each fixed since:
 - Every `apply` replaced all task definitions and restarted the proxy and the harness.
 - A broker token stored with a trailing newline failed every sign-in.
 
-**Not covered by either run:**
+### The third run: a pipeline on GitHub
 
-- A pipeline on GitHub. The workload tokens came from the identity provider inside the VPC, so the route to a CI system's signing keys, and TLS and ingress in front of the harness, are still yours to prove.
-- A target reached over peering or a transit gateway. The target ran in the stack's own VPC.
-- `openapi_source`, the agent plugin, and more than one app or region.
+`public_endpoint` and `harness_egress_domains` were on. The target ran in a second VPC, reached over a peering connection.
+
+| What | Result |
+| --- | --- |
+| The public endpoint | A workflow in this repository called the scan Action against the endpoint's HTTPS address, and the harness verified GitHub's workload token. Requests with no token and with the wrong audience were refused. Paths other than the two a pipeline uses never reached the harness |
+| The route to the issuer's keys | The harness fetched GitHub's signing keys through the NAT gateway, after the fix below |
+| `openapi_source` | The pipeline sent no document. The harness fetched it from GitHub's API at the token's commit |
+| A target in another VPC | The proxy reached it over peering, by a name in the stack's namespace |
+| Several scans at once | Three apps were scanned at the same time, each with two plugins running together (`parallel`). All six tasks overlapped and all three runs completed |
+| Containment, with a NAT gateway in the VPC | A task in the plugin's network position connected to the proxy and to nothing else: not to GitHub, not to an internet address, not to the target directly, not to the harness. It could look up the two names in `harness_egress_domains` and no other public name |
+
+It found two defects, each fixed since:
+
+- **A listed name that is an alias could not be looked up.** The DNS firewall checked every name in an alias chain against the list, so `token.actions.githubusercontent.com`, an alias, returned nothing. The allow rule now trusts where a listed name points. This also affected `resolvable_domains` for any target behind an alias. The change takes a few minutes to take effect.
+- **The images could not be built for x86 on an ARM machine.** The Dockerfiles ran the Go compiler under emulation, where it fails. They now cross-compile.
+
+**Not covered by any run:**
+
+- A target reached over a transit gateway, or a broker and identity provider outside the stack's VPC.
+- The agent plugin on AWS, and more than one region.
+- Your own load balancer and certificate in place of `public_endpoint`.
 
 ## Known limits
 
+- With `harness_egress_domains`, the harness's security group allows HTTPS to any address, because a security group cannot name a domain. The DNS firewall holds the harness to the listed names. A plugin can also look those names up, though it cannot connect to them.
+- `public_endpoint` is reachable by anyone on the internet. The harness refuses requests without a valid workload token, and the endpoint has one rate limit across all callers (`public_endpoint_rate_limit`).
 - One proxy task and one harness task. Budgets and runs in progress are held in memory. Used workload tokens are also kept in the state directory, which is on the shared file system, so they survive a restart.
 - Plugin output in CloudWatch Logs is not copied into the run directory; the run's `stdout.log` names the task instead.
 - The ECS runner drives the AWS CLI, so the harness image carries it.

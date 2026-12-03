@@ -3,6 +3,11 @@ output "harness_address" {
   value       = "http://harness.${aws_service_discovery_private_dns_namespace.this.name}:8070"
 }
 
+output "public_endpoint" {
+  description = "The harness service's public HTTPS address, when public_endpoint is on. Give it to pipelines as the harness URL."
+  value       = var.public_endpoint ? aws_apigatewayv2_api.harness[0].api_endpoint : ""
+}
+
 output "proxy_address" {
   description = "The scope proxy's address, as plugin tasks see it."
   value       = local.proxy_url

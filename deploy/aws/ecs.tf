@@ -223,6 +223,16 @@ resource "aws_service_discovery_service" "harness" {
       type = "A"
       ttl  = 10
     }
+
+    # The public endpoint finds the harness here and needs its port too.
+    dynamic "dns_records" {
+      for_each = var.public_endpoint ? [1] : []
+
+      content {
+        type = "SRV"
+        ttl  = 10
+      }
+    }
   }
 }
 
@@ -236,13 +246,15 @@ resource "aws_ecs_service" "harness" {
   platform_version = "1.4.0"
 
   network_configuration {
-    subnets          = aws_subnet.private[*].id
+    subnets          = local.harness_subnets
     security_groups  = [aws_security_group.harness.id]
     assign_public_ip = false
   }
 
   service_registries {
-    registry_arn = aws_service_discovery_service.harness.arn
+    registry_arn   = aws_service_discovery_service.harness.arn
+    container_name = var.public_endpoint ? "harness" : null
+    container_port = var.public_endpoint ? 8070 : null
   }
 
   depends_on = [aws_efs_mount_target.harness, aws_secretsmanager_secret_version.registry]
