@@ -4,7 +4,7 @@
 
 Seamline is a small harness for running dynamic application security tests (DAST) at release time. A release triggers a job; the harness runs containerized attack plugins against the new build; every plugin emits the same finding objects. Scanners and AI agents are interchangeable plugins. Identity, scope and evidence belong to the harness, not to any plugin.
 
-> **Status: early (spec 0.1).** Everything below works and is verified locally under Docker and in CI. The AWS target (ECS Fargate, Terraform) is validated in CI and has been applied twice to a test account, not yet in production use. Interfaces may still change.
+> **Status: early (spec 0.1).** Everything below works and is verified locally under Docker and in CI. The AWS target (ECS Fargate, Terraform) is validated in CI and has been applied three times to a test account, not yet in production use. Interfaces may still change.
 
 > **This is an attack tool.** Use it only against systems you own or are authorized to test, and only in pre-production. Read [docs/responsible-use.md](docs/responsible-use.md).
 
@@ -134,7 +134,7 @@ This takes about 10 minutes the first time, most of it building images and waiti
 | Spec 0.1 | JSON Schemas for the job, plugin manifest, finding and environment profile | `spec/` |
 | Demo API | A vulnerable orders API with four seeded, documented flaws | [demo/FLAWS.md](demo/FLAWS.md) |
 | Local stack | Docker Compose reference deployment | [docs/local-stack.md](docs/local-stack.md) |
-| AWS target | ECS Fargate runner and Terraform. Validated in CI; applied twice to a test account | [deploy/aws/README.md](deploy/aws/README.md) |
+| AWS target | ECS Fargate runner and Terraform. Validated in CI; applied three times to a test account | [deploy/aws/README.md](deploy/aws/README.md) |
 | Tailoring kit | Instructions for a coding agent to adapt Seamline to a private environment | [adapt/AGENTS.md](adapt/AGENTS.md) |
 
 Dependencies are pinned to content: see [docs/supply-chain.md](docs/supply-chain.md).
@@ -158,13 +158,11 @@ docs/            design, threat model, one page per component, diagram sources
 
 ## What is not done
 
-- **AWS has only been run in a test account.** Two test runs passed, with the target, broker and identity provider inside the stack's own VPC. A pipeline on GitHub reaching the harness, and a target in another network, are not yet proven. [deploy/aws/README.md](deploy/aws/README.md#what-the-test-runs-covered) lists what was covered.
+- **AWS has only been run in a test account.** Three test runs passed, the third from a real GitHub pipeline through a public endpoint with the target in a peered VPC. It has not been run in production. [deploy/aws/README.md](deploy/aws/README.md#what-the-test-runs-covered) lists what was covered.
 - **The proxy authenticates to the broker with a shared token**, not a workload identity.
 - **Keys and test passwords come from files and the environment.** A deployment should use a key management service and a secret store.
 - **The S3 and SQS sinks are not run against AWS in CI.** There they are tested against a stand-in for the AWS CLI. An opt-in test (`TestS3AndSQSSinksAgainstAWS`) runs them against a real bucket and queue, and they delivered from inside the VPC on a test run. The webhook sink runs in the end-to-end check.
 - **Plugins run one after another unless a profile sets `parallel`.** Running them together is opt-in, because their traffic then overlaps on the target.
-- **Jenkins has not been run.** A request script and a shared-library step are in `examples/jenkins`, for CI systems with or without per-job tokens ([docs/pipelines.md](docs/pipelines.md#pipelines-that-cannot-prove-their-job)). The script is tested against the harness service; the Jenkins step itself has not been run on a Jenkins.
-- **Plugins run one after another.**
 - **Jenkins is tested on one version.** A request script and a shared-library step are in `examples/jenkins`, for CI systems with or without per-job tokens ([docs/pipelines.md](docs/pipelines.md#pipelines-that-cannot-prove-their-job)). CI runs the step on a Jenkins LTS in a container, against the harness service with stand-ins for the token issuer and the release record system. It has not been run on anyone's production Jenkins.
 
 Each component's page lists its own current limits.

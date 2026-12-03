@@ -95,7 +95,7 @@ With the demo profile (three plugins at 5 minutes each) a scan takes at most 18 
 
 **Use this when** scan volume or isolation requirements exceed one host.
 
-> **Run twice on AWS, in a test account.** The Terraform is validated in CI, the images build, and the three-container task layout is exercised under Docker. The stack has also been applied twice to a test account, with a target, broker and identity provider inside the VPC: see [what the test runs covered](../deploy/aws/README.md#what-the-test-runs-covered), which also says what they did not reach. Work through the [first deployment checks](../deploy/aws/README.md#first-deployment-checks) before trusting a result from your own.
+> **Run three times on AWS, in a test account.** The Terraform is validated in CI, the images build, and the three-container task layout is exercised under Docker. The stack has also been applied three times to a test account, the third time scanning from a real GitHub pipeline through a public endpoint: see [what the test runs covered](../deploy/aws/README.md#what-the-test-runs-covered), which also says what they did not reach. Work through the [first deployment checks](../deploy/aws/README.md#first-deployment-checks) before trusting a result from your own.
 
 **What changes.** The harness service and the proxy run as Fargate services in a VPC with no internet gateway and no NAT gateway. Each plugin runs as its own Fargate task with no IAM role, and gets its job file and returns its output through presigned S3 URLs. Run records go to EFS and to your sinks. The pipeline side is the same as level 3.
 
