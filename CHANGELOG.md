@@ -2,7 +2,7 @@
 
 Notable changes to Seamline. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may change an interface.
 
-## Unreleased
+## 0.1.1
 
 **Security fixes.** Each closes a way to break a rule the README states.
 
