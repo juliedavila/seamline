@@ -10,7 +10,9 @@ import (
 )
 
 // FromCollection pulls resource IDs out of a collection response: a JSON array
-// of objects, or an object wrapping one under a common key.
+// of objects, or an object wrapping one. The wrapper's key is "items",
+// "data" or "results", or else the only field that holds an array of
+// objects, as in {"count": 2, "groups": [...]}.
 func FromCollection(body []byte, param string) []string {
 	var v any
 	if json.Unmarshal(body, &v) != nil {
@@ -24,6 +26,9 @@ func FromCollection(body []byte, param string) []string {
 					items = arr
 					break
 				}
+			}
+			if items == nil {
+				items = onlyObjectArray(obj)
 			}
 		}
 	}
@@ -44,6 +49,27 @@ func FromCollection(body []byte, param string) []string {
 		}
 	}
 	return out
+}
+
+// onlyObjectArray returns the one field of obj that is an array of objects.
+// With two or more there is no telling which is the listing, so none is used.
+func onlyObjectArray(obj map[string]any) []any {
+	var found []any
+	n := 0
+	for _, v := range obj {
+		arr, ok := v.([]any)
+		if !ok || len(arr) == 0 {
+			continue
+		}
+		if _, isObj := arr[0].(map[string]any); isObj {
+			found = arr
+			n++
+		}
+	}
+	if n != 1 {
+		return nil
+	}
+	return found
 }
 
 func idString(v any) string {

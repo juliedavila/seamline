@@ -63,14 +63,28 @@ A plugin cannot know who is meant to reach what unless something says so. The pe
 
 One limit applies whoever writes the declaration: ownership is inferred from what each persona can list, so a resource that never appears in a list is not tested. That produces missed flaws, never false alarms, and the summary says what was skipped.
 
-**What persona-swap does not test yet.** Each of these is listed per operation under `operations_skipped` in its summary, with the reason:
+**What persona-swap tests.** Three checks, over every operation in the document:
 
-- **Operations other than GET.** Writes are not replayed as another persona.
-- **Paths with more than one parameter**, such as `/groups/{groupId}/artifacts/{artifactId}`. APIs that nest resources have many.
-- **Resources nobody owns.** The cross-owner check needs each test persona to own something the others do not. A freshly installed app has nothing to swap, so seed test data for each persona first.
-- **Operations with no declaration.** The function-level check runs only where `x-seamline-allowed-personas` is set.
+- **Reads across owners.** A resource only one persona lists is requested by another. Nested resources such as `/projects/{projectId}/notes/{noteId}` are reached by listing each parent in turn.
+- **Operations by role.** An operation with `x-seamline-allowed-personas` is requested by a persona not on the list. For a path with parameters, any listed resource supplies the values.
+- **Writes across owners and roles.** A PUT, PATCH, POST or DELETE is sent by a persona that should be refused. Off by default.
 
-On an API made mostly of nested resources and writes, persona-swap can finish as `complete` having tested little or nothing. Read `operations_tested` before reading "no findings" as "no flaws".
+**Writes change the target, so they need two switches.** The plugin's entry in the registry sets `SEAMLINE_PERSONA_SWAP_WRITES` to `1` under `env` and drops `read_only`, and the app's `methods` and the proxy's scope allow the method. With either missing, no write is sent and the summary says why. When writes are on:
+
+- A write is sent only as a persona that should be refused, never as the owner or an allowed persona. If the app refuses, nothing changes.
+- The body is an empty JSON object, and nothing for DELETE.
+- One resource is tried per operation, and the first accepted write ends that check. DELETE operations go last.
+- An accepted write is the finding. It is confirmed when the owner then reads the resource back changed or gone, and unconfirmed when the document has no read for that path.
+- Run it against an environment whose data you can lose. A flawed DELETE deletes.
+
+**What it still does not test.** Each case is listed per operation under `operations_skipped`, with the reason:
+
+- **Resources every persona can list.** Ownership is inferred from listings. Where everyone lists everything and only writes are owner-only, there is nothing to tell an owner by, so neither reads nor writes across owners are judged. This is the largest gap.
+- **Resources nobody owns yet.** A freshly installed app has nothing to swap. Seed test data for each persona first.
+- **Writes the app answers with neither a refusal nor a success.** An app that checks the body before the caller answers an empty write with 400, which says nothing about who may call it.
+- **Operations with no declaration and no path parameter**, and parameters with no listing operation above them.
+
+Read `operations_tested` before reading "no findings" as "no flaws".
 
 ## Findings
 
