@@ -36,9 +36,21 @@ run_check() {
 }
 # has FILE JQ-FILTER [JQ-ARGS...]: the filter is true for the file.
 has() { f="$1"; shift; jq -e "$@" "$f"; }
-# says FILE TEXT: the file contains the text.
-says() { grep -q -- "$2" "$1"; }
-count_is() { test "$(grep -o -- "$2" "$1" | wc -l | tr -d ' ')" = "$3"; }
+# capture NAME COMMAND...: run the command, show what it printed, and keep
+# its last JSON line as $WORK/NAME.json. A command that exits unsuccessfully
+# fails the stage: a pipe into tee would report tee's exit status instead.
+capture() {
+  name="$1"
+  shift
+  if "$@" > "$WORK/$name.out"; then
+    cat "$WORK/$name.out"
+  else
+    cat "$WORK/$name.out"
+    say check "FAIL  $name exited unsuccessfully"
+    exit 1
+  fi
+  grep '^{' "$WORK/$name.out" | tail -n 1 > "$WORK/$name.json" || true
+}
 
 stage_up() {
   [ -f deploy/local/keys/ticket.key ] || go run ./cmd/seamline keygen -out deploy/local/keys
@@ -46,9 +58,9 @@ stage_up() {
 }
 
 stage_negative() {
-  docker compose run --rm negative-test | tee "$WORK/negative.json"
-  guard "a production stand-in refuses test sessions" says "$WORK/negative.json" '"passed":true'
-  guard "both test identities signed in for real and both were refused" count_is "$WORK/negative.json" '"refused":true' 2
+  capture negative docker compose run --rm negative-test
+  guard "a production stand-in refuses test sessions" has "$WORK/negative.json" '.passed == true'
+  guard "both test identities signed in for real and both were refused" has "$WORK/negative.json" '[.negative_tests[] | select(.refused == true)] | length == 2'
 }
 
 stage_smoke() {
@@ -57,19 +69,19 @@ stage_smoke() {
 }
 
 stage_plugins() {
-  docker compose run --rm persona-swap | tee "$WORK/persona-swap.json"
-  check "persona-swap finds both seeded authorization flaws, holding no credentials" says "$WORK/persona-swap.json" '"findings":2'
-  check "persona-swap finished within its budget" says "$WORK/persona-swap.json" '"partial":false'
+  capture persona-swap docker compose run --rm persona-swap
+  check "persona-swap finds both seeded authorization flaws, holding no credentials" has "$WORK/persona-swap.json" '.findings == 2'
+  check "persona-swap finished within its budget" has "$WORK/persona-swap.json" '.partial == false'
 
-  docker compose run --rm schemathesis | tee "$WORK/schemathesis.json"
-  check "the real fuzzer finds the seeded server error" says "$WORK/schemathesis.json" '"findings":1'
-  check "every Schemathesis finding was confirmed by replay" says "$WORK/schemathesis.json" '"findings_unconfirmed":0'
-  check "Schemathesis finished within its budget" says "$WORK/schemathesis.json" '"partial":false'
+  capture schemathesis docker compose run --rm schemathesis
+  check "the real fuzzer finds the seeded server error" has "$WORK/schemathesis.json" '.findings == 1'
+  check "every Schemathesis finding was confirmed by replay" has "$WORK/schemathesis.json" '.findings_unconfirmed == 0'
+  check "Schemathesis finished within its budget" has "$WORK/schemathesis.json" '.partial == false'
 
-  docker compose run --rm nuclei | tee "$WORK/nuclei.json"
-  check "the real scanner finds the seeded exposed endpoint" says "$WORK/nuclei.json" '"findings":1'
-  check "every Nuclei finding was confirmed by replay" says "$WORK/nuclei.json" '"findings_unconfirmed":0'
-  check "Nuclei finished within its budget" says "$WORK/nuclei.json" '"partial":false'
+  capture nuclei docker compose run --rm nuclei
+  check "the real scanner finds the seeded exposed endpoint" has "$WORK/nuclei.json" '.findings == 1'
+  check "every Nuclei finding was confirmed by replay" has "$WORK/nuclei.json" '.findings_unconfirmed == 0'
+  check "Nuclei finished within its budget" has "$WORK/nuclei.json" '.partial == false'
 }
 
 build_harness() {
