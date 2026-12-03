@@ -14,24 +14,24 @@ images = {
 
 plugins = {
   canary = {
-    image     = "000000000000.dkr.ecr.us-east-1.amazonaws.com/seamline-plugin-canary:0.1.0"
+    image     = "000000000000.dkr.ecr.us-east-1.amazonaws.com/seamline-plugin-canary@sha256:0000000000000000000000000000000000000000000000000000000000000000"
     command   = ["/app"]
     read_only = true
     cpu       = 256
     memory    = 512
   }
   persona-swap = {
-    image     = "000000000000.dkr.ecr.us-east-1.amazonaws.com/seamline-plugin-persona-swap:0.1.0"
+    image     = "000000000000.dkr.ecr.us-east-1.amazonaws.com/seamline-plugin-persona-swap@sha256:0000000000000000000000000000000000000000000000000000000000000000"
     command   = ["/app"]
     read_only = true
   }
   schemathesis = {
-    image   = "000000000000.dkr.ecr.us-east-1.amazonaws.com/seamline-plugin-schemathesis:0.1.0"
+    image   = "000000000000.dkr.ecr.us-east-1.amazonaws.com/seamline-plugin-schemathesis@sha256:0000000000000000000000000000000000000000000000000000000000000000"
     command = ["/usr/local/bin/seamline-plugin"]
     memory  = 2048
   }
   nuclei = {
-    image     = "000000000000.dkr.ecr.us-east-1.amazonaws.com/seamline-plugin-nuclei:0.1.0"
+    image     = "000000000000.dkr.ecr.us-east-1.amazonaws.com/seamline-plugin-nuclei@sha256:0000000000000000000000000000000000000000000000000000000000000000"
     command   = ["/usr/local/bin/seamline-plugin"]
     read_only = true
     memory    = 2048

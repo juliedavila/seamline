@@ -33,7 +33,15 @@ check "metadata address is blocked"        403 "$(status -x "$PROXY" "http://169
 check "missing proxy credentials refused"  407 "$(status -x "${PROXY_NOAUTH:-http://proxy:8080}" "$TARGET/healthz")"
 check "persona gets an authenticated call" 200 "$(status -x "$PROXY" -H 'X-Seamline-Persona: customer_basic' "$TARGET/whoami")"
 check "unknown persona is blocked"         403 "$(status -x "$PROXY" -H 'X-Seamline-Persona: nobody' "$TARGET/whoami")"
-check "plugin's own credential is dropped" 401 "$(status -x "$PROXY" -H 'Authorization: Bearer demo-admin' "$TARGET/whoami")"
+# The app says whether a credential reached it. A 401 from the app would
+# not prove this: the app refuses this made-up token whether or not the
+# proxy dropped it.
+presented() { curl -s -o /dev/null -D - --max-time 10 -x "$PROXY" "$@" "$TARGET/healthz" | tr -d '\r' | awk 'tolower($1)=="x-demo-credential-presented:"{print $2}'; }
+# This app's sessions travel in Authorization, so that is the header the
+# proxy manages. A header it does not manage, such as a cookie here, is
+# passed on as the plugin sent it.
+check "plugin's own credential is dropped" false "$(presented -H 'Authorization: Bearer plugin-own')"
+check "a persona's credential does reach the app" true "$(presented -H 'X-Seamline-Persona: customer_basic')"
 
 who="$(curl -s --max-time 10 -x "$PROXY" -H 'X-Seamline-Persona: customer_other' "$TARGET/whoami")"
 case "$who" in
