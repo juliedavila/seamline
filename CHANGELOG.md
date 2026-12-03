@@ -5,6 +5,7 @@ Notable changes to Seamline. Versions follow [semantic versioning](https://semve
 ## Unreleased
 
 - **First run on AWS.** 0.1.1 was applied to a test account, scanned a target inside the VPC and passed the first deployment checks, without personas, TLS interception or the service's HTTP API. `deploy/aws/README.md` says what was and was not covered.
+- **The AWS target could not trust a private CA.** The proxy reads `upstream_ca_file` from a file, and its container on AWS has none to read. `upstream_ca_file` now also accepts `env:NAME`, and the Terraform gains `upstream_ca_pem`. Without it, TLS interception on AWS only worked for targets with publicly trusted certificates.
 - **Opt-in tests against AWS** for the S3 and SQS sinks and for presigned URLs. They are skipped unless a bucket and queue are named in the environment.
 
 ## 0.1.1

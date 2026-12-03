@@ -118,6 +118,12 @@ variable "broker_token_secret_arn" {
   default     = ""
 }
 
+variable "upstream_ca_pem" {
+  description = "PEM certificates of a private CA that signs your targets, so the proxy can verify them when it intercepts TLS. Empty if your targets use publicly trusted certificates."
+  type        = string
+  default     = ""
+}
+
 variable "non_production_issuers" {
   description = "Issuer allowlist the proxy applies to brokered sessions. Never list a production issuer."
   type        = list(string)

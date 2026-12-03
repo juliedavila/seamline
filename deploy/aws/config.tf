@@ -39,6 +39,8 @@ locals {
         scopes           = var.ticket_scopes
       }
     },
+    # Only present when the targets are signed by a private CA.
+    var.upstream_ca_pem == "" ? {} : { upstream_ca_file = "env:SEAMLINE_UPSTREAM_CA" },
     # Only present when there is an identity broker.
     {
       for key, value in {
