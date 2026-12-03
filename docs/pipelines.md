@@ -152,7 +152,7 @@ SEAMLINE_RELEASE_ID="$RELEASE_ID" SEAMLINE_TOKEN_COMMAND=./get-token.sh \
   sh request-scan.sh
 ```
 
-It starts the scan and returns. With `SEAMLINE_WAIT=1` it waits and exits with the gate's verdict instead. `examples/jenkins/vars/seamlineScan.groovy` wraps it as a Jenkins shared-library step; that wrapper has not yet been run on a Jenkins.
+It starts the scan and returns. With `SEAMLINE_WAIT=1` it waits and exits with the gate's verdict instead. `examples/jenkins/vars/seamlineScan.groovy` wraps it as a Jenkins shared-library step. CI runs that step on a real Jenkins in a container (`TestTheJenkinsStepOnARealJenkins`, image in `examples/jenkins/test`): it starts a scan, waits for a decision, fails the build on a refusal, and an argument cannot run a command on the build agent.
 
 Move an app to the ordinary binding as soon as its CI system can issue per-job tokens that name the commit.
 
