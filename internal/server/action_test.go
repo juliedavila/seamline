@@ -1,6 +1,8 @@
 package server_test
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -76,6 +78,19 @@ func runAction(t *testing.T, r *rig, claims map[string]any, env map[string]strin
 	return code, string(out), string(sum), outputs
 }
 
+// approved adds security's approval of one OpenAPI document to a policy,
+// as a first document needs.
+func approved(t *testing.T, p gate.Policy, file string) gate.Policy {
+	t.Helper()
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	p.IntentApprovals = append(p.IntentApprovals, gate.IntentApproval{DocumentSHA256: hex.EncodeToString(sum[:]), ApprovedBy: "security-lead", Reason: "first document"})
+	return p
+}
+
 func withGate(p gate.Policy) func(*orchestrator.Registry) {
 	return func(reg *orchestrator.Registry) {
 		app := reg.Apps["orders-api"]
@@ -96,8 +111,14 @@ func openapiFile(t *testing.T, adminAllowed string) string {
 
 func TestActionPassesWhenTheGatePasses(t *testing.T) {
 	floor := gate.Policy{Mode: gate.Enforce, Floor: []gate.FloorRule{{PathPrefix: "/admin", Only: []string{"admin"}}}}
+	doc := openapiFile(t, "admin")
+	// A first document that nobody has approved stops the job for review.
 	r := newRig(t, false, withGate(floor))
-	code, out, summary, outputs := runAction(t, r, nil, map[string]string{"SEAMLINE_OPENAPI": openapiFile(t, "admin")})
+	if code, out, _, outputs := runAction(t, r, nil, map[string]string{"SEAMLINE_OPENAPI": doc}); code != 4 || outputs["decision"] != "review" {
+		t.Fatalf("first document, not approved: exit %d outputs %v\n%s", code, outputs, out)
+	}
+	r = newRig(t, false, withGate(approved(t, floor, doc)))
+	code, out, summary, outputs := runAction(t, r, nil, map[string]string{"SEAMLINE_OPENAPI": doc})
 	if code != 0 {
 		t.Fatalf("exit %d\n%s", code, out)
 	}

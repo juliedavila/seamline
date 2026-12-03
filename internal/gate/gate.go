@@ -320,7 +320,13 @@ func Evaluate(p Policy, in Input) Decision {
 	unapproved := len(d.Intent.Widened) > 0 && d.Intent.ApprovedBy == ""
 	// An approval covers widening. It never covers a floor rule: only the
 	// harness can change the floor.
-	d.Intent.Accepted = in.Document != nil && intentProblem == "" && !unapproved && len(d.Intent.Floor) == 0
+	// A first document has nothing to be compared with, so someone has to
+	// read it once. Otherwise losing the stored baseline (an empty volume, a
+	// different working directory) would quietly accept whatever came next.
+	firstUnapproved := d.Intent.Baseline == "first" && d.Intent.ApprovedBy == ""
+	// A document becomes the baseline only when the scan that tested the
+	// release can be trusted.
+	d.Intent.Accepted = in.Document != nil && untrusted == "" && intentProblem == "" && !unapproved && !firstUnapproved && len(d.Intent.Floor) == 0
 
 	// 4. The decision: the worst of what was found.
 	switch {
@@ -332,7 +338,7 @@ func Evaluate(p Policy, in Input) Decision {
 		d.Reasons = append(d.Reasons, intentProblem)
 	case len(d.Intent.Floor) > 0 || len(d.Blocking) > 0:
 		d.Decision = Fail
-	case unapproved:
+	case unapproved, firstUnapproved:
 		d.Decision = Review
 	default:
 		d.Decision = Pass
@@ -349,8 +355,11 @@ func Evaluate(p Policy, in Input) Decision {
 	case len(d.Intent.Widened) > 0:
 		d.Reasons = append(d.Reasons, fmt.Sprintf("widened access in %d place(s), approved by %s", len(d.Intent.Widened), d.Intent.ApprovedBy))
 	}
-	if d.Intent.Baseline == "first" {
-		d.Reasons = append(d.Reasons, "first declaration seen for this app and environment; there was nothing to compare it with")
+	switch {
+	case firstUnapproved:
+		d.Reasons = append(d.Reasons, fmt.Sprintf("no accepted OpenAPI document is stored for this app and environment, so there is nothing to compare this one with; security must approve document %s", d.Intent.DocumentSHA256))
+	case d.Intent.Baseline == "first":
+		d.Reasons = append(d.Reasons, fmt.Sprintf("first declaration for this app and environment, approved by %s", d.Intent.ApprovedBy))
 	}
 	if n := len(d.ExpiredSuppressions); n > 0 {
 		d.Reasons = append(d.Reasons, fmt.Sprintf("%d suppression(s) no longer apply", n))

@@ -167,8 +167,15 @@ func TestWideningNeedsApproval(t *testing.T) {
 func TestFirstDeclarationAndNoDocument(t *testing.T) {
 	i := in()
 	i.Baseline = nil
-	if d := Evaluate(Policy{Mode: Enforce}, i); d.Decision != Pass || d.Intent.Baseline != "first" || !d.Intent.Accepted {
+	// A first document has nothing to be compared with, so security reads
+	// it once. A lost baseline then cannot pass unnoticed.
+	d := Evaluate(Policy{Mode: Enforce}, i)
+	if d.Decision != Review || !d.BlocksRelease || d.Intent.Baseline != "first" || d.Intent.Accepted {
 		t.Fatalf("first: %+v", d)
+	}
+	approved := Policy{Mode: Enforce, IntentApprovals: []IntentApproval{{DocumentSHA256: d.Intent.DocumentSHA256, ApprovedBy: "security-lead", Reason: "first document"}}}
+	if d := Evaluate(approved, i); d.Decision != Pass || d.Intent.Baseline != "first" || !d.Intent.Accepted {
+		t.Fatalf("first, approved: %+v", d)
 	}
 	i.Document = nil
 	if d := Evaluate(Policy{Mode: Enforce}, i); d.Decision != Pass || d.Intent.Baseline != "none" || d.Intent.Accepted {
@@ -283,5 +290,16 @@ func TestStoreAndReadFindings(t *testing.T) {
 	if err != nil || len(fs) != 1 || fs[0].Severity != 4 || !fs[0].Confirmed || fs[0].Plugin != "persona-swap" ||
 		fs[0].Correlation != "CWE-639|GET /orders/{id}|id" || fs[0].Fingerprint == "" {
 		t.Fatalf("%+v %v", fs, err)
+	}
+}
+
+// Claim: only a scan that can be trusted sets the baseline.
+func TestAnUntrustedScanIsNeverAccepted(t *testing.T) {
+	for _, status := range []string{"error", "partial", ""} {
+		i := in()
+		i.RunStatus = status
+		if d := Evaluate(Policy{Mode: Enforce}, i); d.Decision != Error || d.Intent.Accepted {
+			t.Errorf("run status %q: %+v", status, d)
+		}
 	}
 }

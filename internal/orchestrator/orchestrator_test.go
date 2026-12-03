@@ -3,6 +3,8 @@ package orchestrator_test
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net/http/httptest"
 	"net/url"
@@ -350,6 +352,9 @@ func TestDockerArgumentsNeverCarryTheTicket(t *testing.T) {
 // withGate gives the rig's app a gate policy and a state directory.
 func (r *rig) withGate(t *testing.T, p gate.Policy) {
 	t.Helper()
+	// Security has read the demo API's document once, as a first document needs.
+	sum := sha256.Sum256(demoapi.OpenAPI())
+	p.IntentApprovals = append(p.IntentApprovals, gate.IntentApproval{DocumentSHA256: hex.EncodeToString(sum[:]), ApprovedBy: "security-lead", Reason: "first document"})
 	app := r.orch.Registry.Apps["orders-api"]
 	app.Gate = &p
 	r.orch.Registry.Apps["orders-api"] = app

@@ -1,6 +1,8 @@
 package proof
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"regexp"
@@ -8,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/juliedavila/seamline/internal/broker"
+	"github.com/juliedavila/seamline/internal/demoapi"
 	"github.com/juliedavila/seamline/internal/orchestrator"
 	"github.com/juliedavila/seamline/internal/proxy"
 )
@@ -76,6 +79,19 @@ func TestLocalStackConfigurationIsConsistent(t *testing.T) {
 	}
 	if px.Tickets == nil {
 		t.Fatal("the local proxy does not accept tickets")
+	}
+	// A first document needs security's approval. The local registry
+	// carries one for the demo API's document, by hash; if the document
+	// changes and the approval does not, every local scan stops at review.
+	sum := sha256.Sum256(demoapi.OpenAPI())
+	approvedDemo := false
+	if g := reg.Apps["orders-api"].Gate; g != nil {
+		for _, a := range g.IntentApprovals {
+			approvedDemo = approvedDemo || a.DocumentSHA256 == hex.EncodeToString(sum[:])
+		}
+	}
+	if !approvedDemo {
+		t.Errorf("deploy/local/registry.json does not approve the demo API's document, sha256 %x", sum)
 	}
 	for appName, a := range reg.Apps {
 		for envName, env := range a.Environments {

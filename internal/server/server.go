@@ -231,7 +231,9 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			// The run could not start. The pipeline still gets a record,
 			// and it is an error, never a pass.
-			rec.RunID, rec.Status, rec.Problem = runID, orchestrator.StatusError, err.Error()
+			// A decision reached before the failure goes with it.
+			rec.RunID = runID
+			rec.MarkError(err.Error())
 		}
 		s.release(runID, slot, rec)
 		s.Log.Info("run", "event", "finished", "run", runID, "status", rec.Status)

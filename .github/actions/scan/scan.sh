@@ -102,7 +102,11 @@ echo "decision=$decision" >> "$GITHUB_OUTPUT"
 echo "Scan: $status. Gate: ${decision:-none}."
 if [ "$mode" = "enforce" ]; then
   case "$decision" in
-    pass) exit 0 ;;
+    pass)
+      # A pass counts only for a scan that completed.
+      [ "$status" = "complete" ] && exit 0
+      echo "::error::The gate says pass but the scan is $status."
+      exit 1 ;;
     fail) exit 3 ;;
     review) exit 4 ;;
     *) exit 1 ;;
