@@ -86,12 +86,16 @@ func (o *Orchestrator) runJob(ctx context.Context, j jobParams, pj pluginJob) Pl
 	code, runErr := o.Runner.Run(runCtx, sp)
 	res.ExitCode = code
 
-	if b, err := os.ReadFile(filepath.Join(workDir, "out", "summary.json")); err == nil && json.Valid(b) {
-		res.Summary = json.RawMessage(bytes.TrimSpace(b))
-	}
-	n, findErr := collectFindings(filepath.Join(workDir, "out", "findings.jsonl"), res.JobID, pj.findings)
+	// The plugin could write to its work directory, so what it left there
+	// is read as hostile input: plain files only, within a size limit.
+	summary, outErr := readSummary(workDir)
+	res.Summary = summary
+	n, findErr := collectFindings(workDir, res.JobID, pj.findings)
 	res.Findings = n
-	res.Status, res.Problem = judge(code, runErr, findErr, res.Summary)
+	if outErr == nil {
+		outErr = findErr
+	}
+	res.Status, res.Problem = judge(code, runErr, outErr, res.Summary)
 	return res
 }
 
@@ -181,8 +185,8 @@ func problemFrom(summary json.RawMessage) string {
 // collectFindings checks every finding a plugin wrote against the spec and
 // against the job it was issued, and appends the valid ones to the run's
 // findings file. Any invalid line is an error.
-func collectFindings(file, jobID string, all *os.File) (int, error) {
-	f, err := os.Open(file)
+func collectFindings(workDir, jobID string, all *os.File) (int, error) {
+	f, err := openOutput(workDir, "findings.jsonl", maxFindingsBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
 	}
