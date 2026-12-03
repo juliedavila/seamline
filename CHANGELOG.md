@@ -5,7 +5,6 @@ Notable changes to Seamline. Versions follow [semantic versioning](https://semve
 ## Unreleased
 
 - **First run on AWS.** 0.1.1 was applied to a test account, scanned a target inside the VPC and passed the first deployment checks, without personas, TLS interception or the service's HTTP API. `deploy/aws/README.md` says what was and was not covered.
-- **The released harness image did not know its version.** Run records from it said `harness_version: unknown`, because an image build has no Git checkout to read. The release now passes the version and commit into the build, checks that the image reports them, and refuses to publish one that does not. `seamline version` prints it.
 - **Opt-in tests against AWS** for the S3 and SQS sinks and for presigned URLs. They are skipped unless a bucket and queue are named in the environment.
 
 ## 0.1.1
