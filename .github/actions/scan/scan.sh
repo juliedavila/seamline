@@ -16,7 +16,7 @@ url="${SEAMLINE_URL%/}"
 token() {
   local aud
   aud="$(jq -rn --arg a "$SEAMLINE_AUDIENCE" '$a | @uri')"
-  curl -sS --fail --retry 3 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+  curl -sS --connect-timeout 10 --max-time 60 --fail --retry 3 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
     "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$aud" | jq -r .value
 }
 
@@ -35,7 +35,7 @@ jq -n --arg app "$SEAMLINE_APP" --arg version "$SEAMLINE_VERSION" --arg commit "
   --arg env "$SEAMLINE_ENV" --arg profile "$SEAMLINE_PROFILE" "${openapi_args[@]}" \
   '{app: $app, version: $version, commit: $commit, env: $env, profile: $profile, openapi: $openapi}' > "$work/request.json"
 
-code="$(curl -sS -o "$work/submit.json" -w '%{http_code}' -X POST "$url/v1/runs" \
+code="$(curl -sS --connect-timeout 10 --max-time 60 -o "$work/submit.json" -w '%{http_code}' -X POST "$url/v1/runs" \
   -H "Authorization: Bearer $(token)" -H 'Content-Type: application/json' --data-binary "@$work/request.json")"
 if [ "$code" != "202" ]; then
   echo "::error::The harness refused the scan request (HTTP $code): $(jq -r '.error // "no reason given"' "$work/submit.json" 2>/dev/null)"
@@ -47,7 +47,7 @@ echo "Seamline run $run_id started"
 
 deadline=$(( $(date +%s) + SEAMLINE_TIMEOUT_MINUTES * 60 ))
 while :; do
-  code="$(curl -sS -o "$work/status.json" -w '%{http_code}' "$url/v1/runs/$run_id" -H "Authorization: Bearer $(token)")"
+  code="$(curl -sS --connect-timeout 10 --max-time 60 -o "$work/status.json" -w '%{http_code}' "$url/v1/runs/$run_id" -H "Authorization: Bearer $(token)")"
   if [ "$code" != "200" ]; then
     echo "::error::Could not read run $run_id (HTTP $code)."
     exit 1

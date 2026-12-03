@@ -211,16 +211,38 @@ func (r ECSRunner) Run(ctx context.Context, s Spec) (int, error) {
 		StoppedReason string      `json:"stoppedReason"`
 		Containers    []container `json:"containers"`
 	}
+	// abandon stops the task before giving up on it. Without this, a run
+	// that ends here as an error would leave its plugin attacking the app.
+	abandon := func(why error) (int, error) {
+		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		_, stopErr := r.aws(stopCtx, "ecs", "stop-task", "--cluster", r.Config.Cluster, "--task", task, "--reason", "Seamline lost track of the task", "--output", "json")
+		note("gave up on the task and stopped it (stop error: %v)", stopErr)
+		return -1, why
+	}
+	failures := 0
 	for {
-		out, err := r.aws(control, "ecs", "describe-tasks", "--cluster", r.Config.Cluster, "--tasks", task, "--output", "json")
-		if err != nil {
-			return -1, err
-		}
+		// One poll gets one minute: an AWS call that never answers must
+		// not hold the run, and the app's slot, for the whole time limit.
+		pollCtx, cancelPoll := context.WithTimeout(control, time.Minute)
+		out, err := r.aws(pollCtx, "ecs", "describe-tasks", "--cluster", r.Config.Cluster, "--tasks", task, "--output", "json")
+		cancelPoll()
 		var described struct {
 			Tasks []json.RawMessage `json:"tasks"`
 		}
-		if json.Unmarshal(out, &described) != nil || len(described.Tasks) != 1 || json.Unmarshal(described.Tasks[0], &final) != nil {
-			return -1, errors.New("ecs describe-tasks: the task was not found")
+		if err == nil && (json.Unmarshal(out, &described) != nil || len(described.Tasks) != 1 || json.Unmarshal(described.Tasks[0], &final) != nil) {
+			err = errors.New("ecs describe-tasks: the task was not found")
+		}
+		if err != nil {
+			// One failed poll is not the end of the task: throttling and
+			// brief network faults are ordinary. Several in a row is.
+			if failures++; failures >= maxPollFailures {
+				return abandon(err)
+			}
+			note("status poll failed (%d of %d): %v", failures, maxPollFailures, err)
+			final.LastStatus = ""
+		} else {
+			failures = 0
 		}
 		if final.LastStatus == "STOPPED" {
 			break
@@ -266,3 +288,7 @@ func (r ECSRunner) Run(ctx context.Context, s Spec) (int, error) {
 	}
 	return *exit[ecsPlugin], nil
 }
+
+// maxPollFailures is how many status polls in a row may fail before the
+// runner stops the task and gives up.
+const maxPollFailures = 5

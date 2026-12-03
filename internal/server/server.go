@@ -188,6 +188,10 @@ func claimString(v any) string {
 
 func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 	var req Request
+	// The body is read before the caller is known, because it names the
+	// app the token is checked against. So it gets a deadline: a client
+	// that trickles its request cannot hold a connection open.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(30 * time.Second))
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "the request must be JSON, at most 4 MB"})
 		return

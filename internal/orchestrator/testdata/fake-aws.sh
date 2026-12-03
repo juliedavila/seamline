@@ -54,6 +54,15 @@ case "$1 $2" in
   echo '{"tasks":[{"taskArn":"arn:aws:ecs:eu-west-1:000000000000:task/seamline/0123456789abcdef"}],"failures":[]}'
   ;;
 "ecs describe-tasks")
+  # FAKE_AWS_DESCRIBE_FAIL=N fails the first N polls; "always" fails them all.
+  if [ -n "${FAKE_AWS_DESCRIBE_FAIL:-}" ]; then
+    n="$(cat "$state/describe.count" 2> /dev/null || echo 0)"
+    echo "$((n + 1))" > "$state/describe.count"
+    if [ "$FAKE_AWS_DESCRIBE_FAIL" = "always" ] || [ "$n" -lt "$FAKE_AWS_DESCRIBE_FAIL" ]; then
+      echo "ThrottlingException: Rate exceeded" >&2
+      exit 254
+    fi
+  fi
   if [ "${FAKE_AWS_HANG:-}" = "1" ]; then
     echo '{"tasks":[{"lastStatus":"RUNNING","containers":[{"name":"fetch","exitCode":0},{"name":"plugin"},{"name":"collect"}]}]}'
     exit 0
