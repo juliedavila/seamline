@@ -107,11 +107,17 @@ jobs:
           # Neither the model key nor the demo API's secret values are in
           # anything the plugin wrote, including the transcript of what the
           # model was shown.
-          ! grep -rIl -e "$SEAMLINE_MODEL_KEY" -e "seamline-demo-not-a-real-secret" -e "demo:demo@" "$dir"
+          # (A bare "! grep" would not stop the step: the shell's exit-on-error
+          # ignores a negated command.)
+          if grep -rIl -e "$SEAMLINE_MODEL_KEY" -e "seamline-demo-not-a-real-secret" -e "demo:demo@" "$dir"; then
+            echo "a secret is in the plugin's output" >&2; exit 1
+          fi
           # The proxy let the plugin reach the model at one path only.
           docker compose logs proxy | grep '"msg":"service"' > service.log || true
           test -s service.log
-          ! grep -v '"path":"/v1/messages"' service.log
+          if grep -v '"path":"/v1/messages"' service.log; then
+            echo "the plugin reached the model service at another path" >&2; exit 1
+          fi
           # The scan itself must have worked; what it found is not asserted.
           jq -e '.status != "error"' run.json
       - name: Report
