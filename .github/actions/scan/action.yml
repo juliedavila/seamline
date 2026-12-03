@@ -25,7 +25,7 @@ inputs:
     required: false
     default: ""
   profile:
-    description: Scan profile. Empty means the harness default.
+    description: Scan profile. Empty means the harness default. Any other name must be listed for this pipeline in the harness registry.
     required: false
     default: ""
   timeout-minutes:

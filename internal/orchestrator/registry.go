@@ -187,6 +187,11 @@ func (r Registry) Validate() error {
 			if err := app.Pipeline.validate(); err != nil {
 				return fmt.Errorf("registry: app %q: %w", name, err)
 			}
+			for _, profile := range app.Pipeline.Profiles {
+				if _, ok := app.Profiles[profile]; !ok {
+					return fmt.Errorf("registry: app %q: pipeline may request profile %q, which the app does not have", name, profile)
+				}
+			}
 			if app.Pipeline.CommitFrom == CommitFromReleaseSource && r.ReleaseSource == nil {
 				return fmt.Errorf("registry: app %q takes its commit from the release source, but the registry has no release_source", name)
 			}
@@ -254,6 +259,27 @@ type Pipeline struct {
 	// identifies less than one pipeline, so that anyone else who can obtain
 	// the same token learns nothing about the app's flaws.
 	Reveal string `json:"reveal,omitempty"`
+	// Profiles lists the app's profiles this pipeline may ask for besides
+	// the default. A profile decides which plugins run, so the choice is
+	// the harness's: empty means the pipeline gets the default and nothing
+	// else.
+	Profiles []string `json:"profiles,omitempty"`
+}
+
+// DefaultProfile is the profile a release is scanned with when it names none.
+const DefaultProfile = "release-fast"
+
+// MayRequest reports whether the pipeline may ask for the named profile.
+func (p Pipeline) MayRequest(profile string) bool {
+	if profile == "" || profile == DefaultProfile {
+		return true
+	}
+	for _, allowed := range p.Profiles {
+		if allowed == profile {
+			return true
+		}
+	}
+	return false
 }
 
 // The values of Pipeline.CommitFrom and Pipeline.Reveal.

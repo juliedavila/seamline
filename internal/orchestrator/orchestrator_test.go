@@ -314,6 +314,12 @@ func TestRegistryIsValidated(t *testing.T) {
 			g.Apps["orders-api"].Environments["prod"] = orchestrator.Environment{BaseURL: "https://orders.example.com", Hosts: []string{"orders.example.com:443"}}
 		},
 		"personas without a canary": func(g *orchestrator.Registry) { a := g.Apps["orders-api"]; a.CanaryPath = ""; g.Apps["orders-api"] = a },
+		"pipeline allowed a profile the app lacks": func(g *orchestrator.Registry) {
+			a := g.Apps["orders-api"]
+			a.Pipeline = &orchestrator.Pipeline{Issuer: "https://ci.example.test", Audience: "seamline",
+				Match: map[string][]string{"sub": {"orders"}}, Profiles: []string{"no-such-profile"}}
+			g.Apps["orders-api"] = a
+		},
 		"profile with unknown plugin": func(g *orchestrator.Registry) {
 			g.Apps["orders-api"].Profiles["release-fast"] = orchestrator.Profile{Plugins: []string{"nope"}, MaxRequests: 1, MaxMinutes: 1}
 		},

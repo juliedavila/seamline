@@ -48,6 +48,8 @@ steps:
 
 The step fails unless the gate passes, and it also fails if the harness is unreachable, refuses the request, or does not answer in time. Make the job a required check so it cannot be skipped.
 
+**Profiles.** A profile is a named list of plugins and budgets in the registry. A release is scanned with the app's `release-fast` profile. A pipeline may ask for another one only if the app's binding lists it under `profiles`, for example `"profiles": ["release-deep"]` for a nightly job; any other name is refused with 403. This keeps the choice of plugins with the harness.
+
 Other CI systems that issue OIDC workload tokens fit the same binding: set `issuer`, `audience`, the claims to `match`, and `commit_claim` if the commit is not in `sha`.
 
 ## Pipelines that cannot prove their job

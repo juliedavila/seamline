@@ -190,6 +190,12 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	binding := s.Orch.Registry.Apps[req.App].Pipeline
+	// A profile decides which plugins run. The pipeline gets the default,
+	// or one the harness has listed for it, and never its own pick.
+	if !binding.MayRequest(req.Profile) {
+		fail(w, &httpError{http.StatusForbidden, "this pipeline may not choose that scan profile"})
+		return
+	}
 
 	if err := s.resolveCommit(r.Context(), &req, binding, claims); err != nil {
 		fail(w, err)
