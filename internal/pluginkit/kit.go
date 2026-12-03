@@ -159,6 +159,14 @@ func New(plugin Plugin, cfg Config) (*Kit, error) {
 		}
 		if pool.AppendCertsFromPEM(pem) {
 			tr.TLSClientConfig.RootCAs = pool
+			// An upstream tool makes its own connections and needs the
+			// certificate as a file. Without this, a tool that verifies
+			// TLS could not reach an intercepted target at all.
+			file := filepath.Join(cfg.WorkDir, "proxy-ca.pem")
+			if err := os.WriteFile(file, pem, 0o644); err != nil {
+				return nil, fmt.Errorf("write the proxy's CA certificate: %w", err)
+			}
+			k.cfg.CAFile = file
 		}
 	}
 	k.client = &http.Client{
@@ -251,7 +259,8 @@ func (k *Kit) Send(ctx context.Context, method, path, persona, contentType strin
 // ProxyURL is the scope proxy URL, for adapters that run an upstream tool.
 func (k *Kit) ProxyURL() string { return k.cfg.ProxyURL }
 
-// CAFile is the proxy's interception CA certificate file, if any.
+// CAFile is the proxy's interception CA certificate file, if any: the one
+// the plugin was given, or else the one fetched from the proxy.
 func (k *Kit) CAFile() string { return k.cfg.CAFile }
 
 // WorkDir is the plugin's writable work directory.
