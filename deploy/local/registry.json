@@ -91,6 +91,13 @@
             "path_prefix": "/",
             "require_declared": true
           }
+        ],
+        "intent_approvals": [
+          {
+            "document_sha256": "11fe2ce7ac1d054170cadb48b0aa0ed6c803e26317124c9923b606cc3adc906e",
+            "approved_by": "security-lead",
+            "reason": "first document for the demo API"
+          }
         ]
       },
       "allow_services": [

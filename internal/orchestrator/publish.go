@@ -18,35 +18,46 @@ import (
 // stores the run's OpenAPI document as the new baseline if its declared
 // access was accepted. It returns nil when the app has no gate policy.
 func (o *Orchestrator) Gate(rec Record, runDir string, app App) (*gate.Decision, error) {
+	d, doc, err := o.judge(rec, runDir, app)
+	if err != nil || d == nil {
+		return d, err
+	}
+	if d.Intent.Accepted {
+		if err := (gate.Store{Dir: o.StateDir}).Accept(rec.Release.App, rec.Release.Env, doc); err != nil {
+			return nil, err
+		}
+	}
+	return d, nil
+}
+
+// judge applies the app's gate policy and changes nothing. It also returns
+// the release's OpenAPI document, for the caller to accept as the baseline
+// once the run is settled.
+func (o *Orchestrator) judge(rec Record, runDir string, app App) (*gate.Decision, []byte, error) {
 	if app.Gate == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if o.StateDir == "" {
-		return nil, errors.New("the gate needs a state directory")
+		return nil, nil, errors.New("the gate needs a state directory")
 	}
 	store := gate.Store{Dir: o.StateDir}
 	in := gate.Input{RunStatus: rec.Status, RunProblem: rec.Problem, Personas: app.Personas}
 	var err error
 	if in.Findings, err = gate.ReadFindings(filepath.Join(runDir, "findings.jsonl")); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	doc, err := os.ReadFile(filepath.Join(runDir, OpenAPICopy))
 	switch {
 	case err == nil:
 		in.Document = doc
 	case !errors.Is(err, os.ErrNotExist):
-		return nil, err
+		return nil, nil, err
 	}
 	if in.Baseline, err = store.Baseline(rec.Release.App, rec.Release.Env); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	d := gate.Evaluate(*app.Gate, in)
-	if d.Intent.Accepted {
-		if err := store.Accept(rec.Release.App, rec.Release.Env, in.Document); err != nil {
-			return nil, err
-		}
-	}
-	return &d, nil
+	return &d, in.Document, nil
 }
 
 // Event types sent to webhook and queue sinks.

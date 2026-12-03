@@ -132,3 +132,61 @@ func TestAnUnrecordedRunIsAnError(t *testing.T) {
 		t.Fatalf("optional sink: status %s, gate %s, deliveries %+v", rec.Status, rec.Gate.Decision, rec.Deliveries)
 	}
 }
+
+// Claim: no copy of a run says pass once the run is an error. S3 took the
+// first verdict before the webhook failed, so S3 is told again, and the
+// baseline stays where it was.
+func TestARunThatBecomesAnErrorLeavesNoPassBehind(t *testing.T) {
+	r := newRig(t, "pw-admin-0001")
+	r.withGate(t, gate.Policy{Mode: gate.Enforce, BlockSeverity: 5}) // nothing blocks: the gate would pass
+	_, s3 := r.withSinks(t, http.StatusInternalServerError, false)
+	rec, err := r.orch.Run(context.Background(), r.rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Status != orchestrator.StatusError || rec.Gate.Decision != gate.Error || rec.Gate.Intent.Accepted {
+		t.Fatalf("status %s, gate %+v", rec.Status, rec.Gate)
+	}
+	if len(rec.Corrections) != 2 || !rec.Corrections[0].OK {
+		t.Fatalf("the sink that took the first verdict was not told again: %+v", rec.Corrections)
+	}
+	stored := filepath.Join(s3, "findings", "seamline", "app=orders-api", "env=qa", "date="+rec.Finished.Format("2006-01-02"), "run="+rec.RunID, "run.json")
+	raw, err := os.ReadFile(stored)
+	var inS3 orchestrator.Record
+	if err != nil || json.Unmarshal(raw, &inS3) != nil {
+		t.Fatalf("stored record: %v", err)
+	}
+	if inS3.Status != orchestrator.StatusError || inS3.Gate.Decision != gate.Error {
+		t.Fatalf("S3 still holds status %s, decision %s", inS3.Status, inS3.Gate.Decision)
+	}
+	if base, _ := (gate.Store{Dir: r.orch.StateDir}).Baseline("orders-api", "qa"); base != nil {
+		t.Fatal("a run that ended as an error moved the baseline")
+	}
+}
+
+// Claim: a scan that could not be trusted never sets the baseline that
+// later releases are compared with.
+func TestAFailedScanDoesNotMoveTheBaseline(t *testing.T) {
+	r := newRig(t, "wrong-password") // the admin persona cannot sign in
+	r.withGate(t, gate.Policy{Mode: gate.Enforce})
+	rec, err := r.orch.Run(context.Background(), r.rel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Status != orchestrator.StatusError || rec.Gate.Decision != gate.Error || rec.Gate.Intent.Accepted {
+		t.Fatalf("status %s, gate %+v", rec.Status, rec.Gate)
+	}
+	if base, _ := (gate.Store{Dir: r.orch.StateDir}).Baseline("orders-api", "qa"); base != nil {
+		t.Fatal("a failed scan stored its document as the accepted baseline")
+	}
+}
+
+// Claim: a record cannot say error in one field and pass in another.
+func TestMarkErrorTakesTheDecisionWithIt(t *testing.T) {
+	rec := orchestrator.Record{Status: orchestrator.StatusComplete, Gate: &gate.Decision{Decision: gate.Pass, Mode: gate.Enforce}}
+	rec.Gate.Intent.Accepted = true
+	rec.MarkError("the run record could not be written")
+	if rec.Status != orchestrator.StatusError || rec.Gate.Decision != gate.Error || !rec.Gate.BlocksRelease || rec.Gate.Intent.Accepted {
+		t.Fatalf("%+v %+v", rec, rec.Gate)
+	}
+}

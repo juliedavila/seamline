@@ -100,6 +100,9 @@ type Record struct {
 	Gate *gate.Decision `json:"gate,omitempty"`
 	// Deliveries says, per sink, whether the run was recorded there.
 	Deliveries []sink.Delivery `json:"deliveries,omitempty"`
+	// Corrections says, per sink, whether it was told again after the run
+	// became an error once its first verdict had gone out.
+	Corrections []sink.Delivery `json:"corrections,omitempty"`
 }
 
 // Spec is what a Runner needs to start one plugin.
@@ -279,9 +282,25 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 	return o.finish(rec, runDir, app)
 }
 
+// MarkError makes a run an error and takes its gate decision with it. A
+// record must never say error in one field and pass in another: whoever
+// reads only the decision would let the release through.
+func (r *Record) MarkError(problem string) {
+	r.Status, r.Problem = StatusError, problem
+	if r.Gate != nil {
+		r.Gate.Decision = gate.Error
+		r.Gate.Reasons = append(r.Gate.Reasons, problem)
+		r.Gate.BlocksRelease = r.Gate.Mode == gate.Enforce
+		r.Gate.Intent.Accepted = false
+	}
+}
+
+// finish judges the run, records it and sends it out. A later step can
+// still turn the run into an error, and every copy already written or sent
+// is then corrected, so no stored record or event is left saying pass.
 func (o *Orchestrator) finish(rec Record, runDir string, app App) (Record, error) {
 	rec.Finished = time.Now().UTC()
-	d, err := o.Gate(rec, runDir, app)
+	d, doc, err := o.judge(rec, runDir, app)
 	if err != nil {
 		// A gate that cannot decide is an error, not a pass.
 		rec.Status = StatusError
@@ -290,25 +309,47 @@ func (o *Orchestrator) finish(rec Record, runDir string, app App) (Record, error
 		}
 	}
 	rec.Gate = d
+	ctx := context.WithoutCancel(context.Background())
+	// retract rewrites the record as an error and tells every sink again.
+	retract := func(problem string) (Record, error) {
+		rec.MarkError(problem)
+		if err := writeRecord(rec, runDir); err != nil {
+			return rec, err
+		}
+		if len(o.Registry.Sinks) > 0 {
+			// Best effort: a sink that took the first verdict gets the
+			// corrected one, and stored files are overwritten.
+			rec.Corrections = o.Publish(ctx, rec, runDir, EventRunFinished)
+			_ = writeRecord(rec, runDir)
+		}
+		return rec, nil
+	}
 	if err := writeRecord(rec, runDir); err != nil {
+		rec.MarkError("the run record could not be written: " + err.Error())
 		return rec, err
+	}
+	if len(o.Registry.Sinks) > 0 {
+		rec.Deliveries = o.Publish(ctx, rec, runDir, EventRunFinished)
+		if why, failed := sink.Failed(rec.Deliveries); failed {
+			// A result that was not recorded where it must be is not a
+			// result anyone can rely on. The run is an error, whatever it found.
+			return retract("the run could not be recorded: " + why)
+		}
+	}
+	// The baseline moves last, and only for a run that is still good.
+	if d != nil && d.Intent.Accepted && rec.Status != StatusError {
+		if err := (gate.Store{Dir: o.StateDir}).Accept(rec.Release.App, rec.Release.Env, doc); err != nil {
+			return retract("the accepted OpenAPI document could not be saved as the baseline: " + err.Error())
+		}
 	}
 	if len(o.Registry.Sinks) == 0 {
 		return rec, nil
 	}
-	rec.Deliveries = o.Publish(context.WithoutCancel(context.Background()), rec, runDir, EventRunFinished)
-	if why, failed := sink.Failed(rec.Deliveries); failed {
-		// A result that was not recorded where it must be is not a result
-		// anyone can rely on. The run is an error, whatever it found.
-		rec.Status = StatusError
-		rec.Problem = "the run could not be recorded: " + why
-		if rec.Gate != nil {
-			rec.Gate.Decision = gate.Error
-			rec.Gate.Reasons = append(rec.Gate.Reasons, rec.Problem)
-			rec.Gate.BlocksRelease = rec.Gate.Mode == gate.Enforce
-		}
+	if err := writeRecord(rec, runDir); err != nil {
+		rec.MarkError("the run record could not be written: " + err.Error())
+		return rec, err
 	}
-	return rec, writeRecord(rec, runDir)
+	return rec, nil
 }
 
 func writeRecord(rec Record, runDir string) error {

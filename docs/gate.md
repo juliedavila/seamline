@@ -38,4 +38,8 @@ In `warn` mode the same decision is reported and nothing is blocked.
 
 **Floor rules** are the harness's own: an operation under `/admin` may only ever allow `admin`, whatever the app declares. An approval does not cover a floor violation.
 
-Current limits: the first document seen for an app is accepted as the baseline with nothing to compare it with; a new operation is reported but not flagged, so sensitive paths need a floor rule; and the state directory and registry must be writable only by the harness.
+**A first document** has nothing to be compared with, so the decision is `review` until security approves its hash in `intent_approvals`. The same happens if the stored baseline is lost, for example when the service starts with an empty state directory: every app's next release stops at `review`, where it used to pass.
+
+**When a run turns into an error.** A document becomes the baseline only after a scan that completed, was recorded at every required sink and was accepted by the gate. If a required sink fails after another has taken the result, the run is rewritten as an error and sent to every sink again, so a stored record or event that said `pass` is followed by one that says `error`. The record lists those second deliveries under `corrections`. A receiver should act on the latest event for a run.
+
+Current limits: a new operation is reported but not flagged, so sensitive paths need a floor rule; and the state directory and registry must be writable only by the harness.
