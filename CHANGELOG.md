@@ -29,6 +29,8 @@ Notable changes to Seamline. Versions follow [semantic versioning](https://semve
 - **One slow identity provider no longer fails other apps' sign-in checks.** The broker locks per app and persona.
 - **The run record names what produced it:** `harness_version`, and each plugin's `image` or `task_definition`.
 - **A used workload token stays used across a restart.** The list is kept in the state directory as well as in memory. If it cannot be read or written, no run starts.
+- **A plugin's own credentials are dropped in every header.** The proxy removed a plugin's own value only from the header the app's sessions use, so a cookie or API key went through. It now drops `Authorization`, `Cookie`, `X-Api-Key` and `Api-Key` from every plugin request. An app that needs one sent can list it under `pass_headers` in its ticket scope.
+- **The harness can read the OpenAPI document itself.** With `openapi_source` in a pipeline binding, the document is fetched at the proven commit and the pipeline's copy is ignored. The run record's `release.openapi_from` says who supplied it.
 
 **The GitHub Action.**
 
