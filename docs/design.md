@@ -63,6 +63,15 @@ A plugin cannot know who is meant to reach what unless something says so. The pe
 
 One limit applies whoever writes the declaration: ownership is inferred from what each persona can list, so a resource that never appears in a list is not tested. That produces missed flaws, never false alarms, and the summary says what was skipped.
 
+**What persona-swap does not test yet.** Each of these is listed per operation under `operations_skipped` in its summary, with the reason:
+
+- **Operations other than GET.** Writes are not replayed as another persona.
+- **Paths with more than one parameter**, such as `/groups/{groupId}/artifacts/{artifactId}`. APIs that nest resources have many.
+- **Resources nobody owns.** The cross-owner check needs each test persona to own something the others do not. A freshly installed app has nothing to swap, so seed test data for each persona first.
+- **Operations with no declaration.** The function-level check runs only where `x-seamline-allowed-personas` is set.
+
+On an API made mostly of nested resources and writes, persona-swap can finish as `complete` having tested little or nothing. Read `operations_tested` before reading "no findings" as "no flaws".
+
 ## Findings
 
 The envelope follows OCSF Vulnerability Finding. Two keys matter:

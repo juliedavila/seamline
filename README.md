@@ -163,6 +163,7 @@ docs/            design, threat model, one page per component, diagram sources
 - **Keys and test passwords come from files and the environment.** A deployment should use a key management service and a secret store.
 - **The S3 and SQS sinks are not run against AWS in CI.** There they are tested against a stand-in for the AWS CLI. An opt-in test (`TestS3AndSQSSinksAgainstAWS`) runs them against a real bucket and queue, and they delivered from inside the VPC on a test run. The webhook sink runs in the end-to-end check.
 - **Plugins run one after another unless a profile sets `parallel`.** Running them together is opt-in, because their traffic then overlaps on the target.
+- **The authorization check is narrow.** persona-swap tests GET operations with at most one path parameter, and only where intent is declared or test personas own data. On an API of nested resources and writes it can test very little, and says so per operation ([docs/design.md](docs/design.md#declaring-authorization-intent)).
 - **Jenkins is tested on one version.** A request script and a shared-library step are in `examples/jenkins`, for CI systems with or without per-job tokens ([docs/pipelines.md](docs/pipelines.md#pipelines-that-cannot-prove-their-job)). CI runs the step on a Jenkins LTS in a container, against the harness service with stand-ins for the token issuer and the release record system. It has not been run on anyone's production Jenkins.
 
 Each component's page lists its own current limits.

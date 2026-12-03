@@ -56,9 +56,21 @@ Follow [Get started](../README.md#get-started) in the README. Nothing is configu
 2. Scan one release: `seamline run -registry <file> -key <ticket.key> -app <name> -version <v> -commit <sha> -env <env> -openapi <file> [-profile <name>]`. Without `-profile` it uses the app's `release-fast` profile. Run records go to `-out` (default `seamline-runs`) and what the gate remembers between runs to `-state` (default `seamline-state`).
 3. In the printed run record, confirm `canary.status` and `canary_after.status` are both `complete`. That is the proof every persona could sign in before the plugins ran and still could afterwards. Then read `gate.decision`.
 
-**Limits at this level.** Results stay in a directory on the host. Whoever can run the command can scan any app in the registry. Steps 1 to 5 against an app other than the demo are not exercised by this repository's CI, so treat your first scan as the test of your wiring.
+**Limits at this level.** Results stay in a directory on the host. Whoever can run the command can scan any app in the registry. Steps 1 to 5 against an app other than the demo are not exercised by this repository's CI, so treat your first scan as the test of your wiring. They have been followed once by hand against an open-source app that was not built for Seamline; [what that showed](#what-a-first-real-app-showed) is below.
 
 **Move to level 3 when** a second team wants scans, or when the people starting scans should no longer be able to read the signing key.
+
+### What a first real app showed
+
+The steps above were followed against an open-source registry service that takes bearer tokens from an identity provider and has roles. Its OpenAPI document was used as published. The scan completed in about two minutes with all three plugins running together. What needed care:
+
+- **A path prefix goes in `base_url`.** The document's paths sat under `/apis/.../v3`. Put the prefix in the environment's `base_url`; `canary_path` and the document's paths are then relative to it. `deny_paths` in the proxy's scope are full paths.
+- **Pick a `canary_path` that refuses a caller with no session.** The app's "who am I" path answered 200 to anyone. The sign-in check noticed and stopped the scan before any plugin ran. A listing path that answers 401 without a session worked.
+- **A published document may declare no security and no intent.** With nothing declared, persona-swap had no operation to judge. After the admin operations were declared admin-only in a copy, it tested them and reported where the app's behaviour differed from the declaration.
+- **persona-swap covered little of a nested API.** See [what persona-swap does not test yet](design.md#declaring-authorization-intent).
+- **Schemathesis did most of the work**: about 4,000 requests across all 79 operations, as a signed-in persona, reporting server errors on generated input as unconfirmed findings.
+
+It also found one defect in Seamline, now fixed: a document with an extension field in its `paths` section, which code generators write, was refused outright.
 
 ## Level 3: run a shared harness service for many pipelines
 
