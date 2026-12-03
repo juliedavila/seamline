@@ -4,7 +4,12 @@ Notable changes to Seamline. Versions follow [semantic versioning](https://semve
 
 ## Unreleased
 
-- **First run on AWS.** 0.1.1 was applied to a test account, scanned a target inside the VPC and passed the first deployment checks, without personas, TLS interception or the service's HTTP API. `deploy/aws/README.md` says what was and was not covered.
+- **Two runs on AWS.** The stack was applied to a test account twice. The first run passed the first deployment checks. The second added personas through a broker, TLS interception, the service's HTTP API and sinks, and found the four defects below it. `deploy/aws/README.md` says what was and was not covered.
+- **The released harness image did not know its version.** Run records from it said `harness_version: unknown`, because an image build has no Git checkout to read. The release now passes the version and commit into the build, checks that the image reports them, and refuses to publish one that does not. `seamline version` prints it.
+- **The AWS target could not trust a private CA.** The proxy reads `upstream_ca_file` from a file, and its container on AWS has none to read. `upstream_ca_file` now also accepts `env:NAME`, and the Terraform gains `upstream_ca_pem`. Without it, TLS interception on AWS only worked for targets with publicly trusted certificates.
+- **Schemathesis could not scan a target over intercepted HTTPS.** A plugin fetched the proxy's CA certificate for its own requests but did not hand it to the tool it runs, so Schemathesis refused every connection and the run was recorded as an error. The certificate is now written to the work directory and passed on. Found on the second AWS run; the local stack's target is plain HTTP.
+- **Every `terraform apply` on AWS restarted the proxy and the harness.** ECS fills in defaults the task definitions left out, so each plan saw a difference and replaced all of them, even with nothing changed. A restart drops request budgets and runs in progress. The defaults are now written out, and a second plan against a live stack is empty.
+- **A token stored with a trailing newline broke sign-in.** A secret created from a file usually ends in one. The proxy put it in a header as it was, so every persona failed with `session_unavailable`. Tokens read from the environment are now trimmed: the proxy's broker token, the broker's caller token, and the release and OpenAPI source tokens.
 - **Opt-in tests against AWS** for the S3 and SQS sinks and for presigned URLs. They are skipped unless a bucket and queue are named in the environment.
 
 ## 0.1.1
