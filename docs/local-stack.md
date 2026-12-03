@@ -5,6 +5,7 @@ The local stack is the reference deployment: the scope proxy, the identity broke
 ## Run the pieces by hand
 
 ```sh
+# Skip this line if deploy/local/keys/ticket.key exists: keygen never overwrites a key.
 go run ./cmd/seamline keygen -out deploy/local/keys
 docker compose -f deploy/local/compose.yaml up --build -d
 docker compose -f deploy/local/compose.yaml run --rm negative-test
@@ -14,9 +15,9 @@ docker compose -f deploy/local/compose.yaml run --rm schemathesis
 docker compose -f deploy/local/compose.yaml run --rm nuclei
 ```
 
-The stack includes Keycloak, so the first commands wait up to a few minutes while it starts.
+The stack includes Keycloak, so the first commands wait up to a few minutes while it starts. When you are finished, stop it with `docker compose -f deploy/local/compose.yaml down`.
 
-The negative test signs each test identity in to the demo realm, presents the session to a stand-in for a production API that trusts a different realm, and fails unless every session is refused.
+The negative test signs in the identities listed under `negative_tests` in `deploy/local/broker.json` (two of the three personas) to the demo realm, presents the session to a stand-in for a production API that trusts a different realm, and fails unless every session is refused.
 
 The smoke container stands in for a plugin. It sits on a network whose only neighbour is the proxy, and checks that in-scope requests pass, that out-of-scope hosts, denied paths, disallowed methods and metadata addresses are blocked, that personas are attached and swapped by the proxy, and that it has no direct route to the target, the identity broker or the identity provider.
 

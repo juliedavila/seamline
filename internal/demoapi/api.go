@@ -76,7 +76,10 @@ func New() *API {
 // Handler returns the HTTP handler for the API.
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		// Says whether the caller sent a credential, and never what it was.
+		// The smoke test uses it to prove the proxy drops a plugin's own.
+		w.Header().Set(CredentialPresented, strconv.FormatBool(r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != ""))
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 	mux.HandleFunc("GET /openapi.json", func(w http.ResponseWriter, _ *http.Request) {
@@ -218,3 +221,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
+
+// CredentialPresented is the response header in which /healthz says whether
+// the request carried a credential.
+const CredentialPresented = "X-Demo-Credential-Presented"

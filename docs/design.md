@@ -22,7 +22,7 @@ release pipeline -> orchestrator -> plugin runners -> scope proxy -> app under t
 
 ## Plugin contract
 
-A plugin is a container image plus a manifest (`spec/plugin.schema.json`). The harness gives it four environment variables:
+A plugin is a container image plus a manifest (`spec/plugin.schema.json`). In this release the manifest is a description for people and reviews: nothing reads it at run time. What the harness obeys is the registry, where `read_only` decides a plugin's methods and `services` decides what else it may call. The harness gives it four environment variables:
 
 | Variable | Meaning |
 | --- | --- |
@@ -43,7 +43,7 @@ A plugin never talks to storage, the event bus or the identity provider. Go plug
 
 **Adapters.** A plugin that wraps an upstream tool runs it as a subprocess pointed at the scope proxy, strips any proxy settings inherited from the environment, parses the tool's own report, and replays each reported failure once through the plugin runtime before filing it. A failure that does not reproduce is filed with `confirmed: false`. Because the tool's requests bypass the runtime, the adapter takes its request and authentication counts from the proxy.
 
-Agent plugins use the same contract with three additions in the manifest: a step and cost budget, a tool allowlist, and a requirement to record reproduction steps. An agent's finding stays `confirmed: false` until a deterministic replay reproduces it.
+Agent plugins use the same contract with three additions: a step and cost budget, a tool allowlist, and a requirement to record reproduction steps. The shipped agent enforces these in its own code and the registry; its manifest does not yet carry the `agent` block the schema describes. An agent's finding stays `confirmed: false` until a deterministic replay reproduces it.
 
 ### Declaring authorization intent
 
@@ -85,10 +85,10 @@ Test identities exist only in a non-production realm. The broker mints only agai
 
 ## Scope enforcement
 
-The harness, not the scanned repository, decides what an app may scan. Allowed hosts, personas and gate mode live in a harness-owned registry keyed to the pipeline's identity. A file in the repository may narrow that scope and never widen it.
+The harness, not the scanned repository, decides what an app may scan. Allowed hosts, personas and gate mode live in a harness-owned registry keyed to the pipeline's identity. A file in the repository that narrows that scope, and can never widen it, is planned. *Not built.*
 
 The proxy resolves each target itself and connects to the address it checked. Link-local ranges, which include cloud metadata services, are never reachable whatever the allowlist says. Redirects are not followed by the proxy; when a plugin follows one, the new request is checked like any other.
 
 ## Runtime
 
-Every plugin is an OCI image. Runner, storage and events are interfaces. The reference implementation is local (Docker Compose, filesystem). A cloud target maps short plugins to functions and long ones to batch jobs; the plugin image does not change.
+Every plugin is an OCI image. Runner, storage and events are interfaces. The reference implementation is local (Docker Compose, filesystem). The cloud target that is built runs each plugin as one Fargate task on ECS (`deploy/aws`); the plugin image does not change.

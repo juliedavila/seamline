@@ -10,14 +10,31 @@ if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUES
   exit 1
 fi
 url="${SEAMLINE_URL%/}"
+# The workload token goes to this address, so it must be HTTPS. Plain HTTP
+# is accepted only for a harness on this machine.
+case "$url" in
+  https://*|http://127.0.0.1|http://127.0.0.1:*|http://localhost|http://localhost:*|http://\[::1\]|http://\[::1\]:*) ;;
+  *) echo "::error::harness-url must be https:// (plain http:// is accepted only for a loopback address)."
+     exit 1 ;;
+esac
+
+# A bearer token reaches curl in a config read from standard input, never on
+# its command line, where any process on a shared runner can read it.
+bearer() { printf 'header = "Authorization: Bearer %s"\n' "$1"; }
 
 # A fresh token for every call: tokens are short-lived and the harness
-# accepts each one for a single scan request.
-token() {
+# accepts each one for a single scan request. Sets $tok.
+mint() {
   local aud
   aud="$(jq -rn --arg a "$SEAMLINE_AUDIENCE" '$a | @uri')"
-  curl -sS --connect-timeout 10 --max-time 60 --fail --retry 3 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-    "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$aud" | jq -r .value
+  tok="$(bearer "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" | curl -sS --connect-timeout 10 --max-time 60 --fail --retry 3 -K - \
+    "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$aud" | jq -r .value)"
+  if [ -z "$tok" ] || [ "$tok" = "null" ]; then
+    echo "::error::GitHub did not return a workload token."
+    exit 1
+  fi
+  # Keep it out of the job log, whatever prints it later.
+  echo "::add-mask::$tok"
 }
 
 work="$(mktemp -d)"
@@ -35,8 +52,9 @@ jq -n --arg app "$SEAMLINE_APP" --arg version "$SEAMLINE_VERSION" --arg commit "
   --arg env "$SEAMLINE_ENV" --arg profile "$SEAMLINE_PROFILE" "${openapi_args[@]}" \
   '{app: $app, version: $version, commit: $commit, env: $env, profile: $profile, openapi: $openapi}' > "$work/request.json"
 
-code="$(curl -sS --connect-timeout 10 --max-time 60 -o "$work/submit.json" -w '%{http_code}' -X POST "$url/v1/runs" \
-  -H "Authorization: Bearer $(token)" -H 'Content-Type: application/json' --data-binary "@$work/request.json")"
+mint
+code="$(bearer "$tok" | curl -sS --connect-timeout 10 --max-time 60 -o "$work/submit.json" -w '%{http_code}' -X POST "$url/v1/runs" \
+  -K - -H 'Content-Type: application/json' --data-binary "@$work/request.json")"
 if [ "$code" != "202" ]; then
   echo "::error::The harness refused the scan request (HTTP $code): $(jq -r '.error // "no reason given"' "$work/submit.json" 2>/dev/null)"
   exit 1
@@ -47,7 +65,8 @@ echo "Seamline run $run_id started"
 
 deadline=$(( $(date +%s) + SEAMLINE_TIMEOUT_MINUTES * 60 ))
 while :; do
-  code="$(curl -sS --connect-timeout 10 --max-time 60 -o "$work/status.json" -w '%{http_code}' "$url/v1/runs/$run_id" -H "Authorization: Bearer $(token)")"
+  mint
+  code="$(bearer "$tok" | curl -sS --connect-timeout 10 --max-time 60 -o "$work/status.json" -w '%{http_code}' -K - "$url/v1/runs/$run_id")"
   if [ "$code" != "200" ]; then
     echo "::error::Could not read run $run_id (HTTP $code)."
     exit 1

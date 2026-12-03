@@ -28,6 +28,21 @@ Notable changes to Seamline. Versions follow [semantic versioning](https://semve
 - **Every wait has a limit.** `docker kill`, each ECS status poll, the request body read, and every `curl` in the Action and the Jenkins script. A failed ECS poll is retried, and a task the runner gives up on is stopped first.
 - **One slow identity provider no longer fails other apps' sign-in checks.** The broker locks per app and persona.
 - **The run record names what produced it:** `harness_version`, and each plugin's `image` or `task_definition`.
+- **A used workload token stays used across a restart.** The list is kept in the state directory as well as in memory. If it cannot be read or written, no run starts.
+
+**The GitHub Action.**
+
+- **Tokens are no longer on curl's command line**, where another process on a shared runner could read them, and the minted token is masked in the job log.
+- **`harness-url` must be `https://`.** Plain HTTP is accepted only for a loopback address.
+
+**Checks that could not fail.**
+
+- **The end-to-end check** kept `tee`'s exit status, not the plugin's, and matched results as text. It now keeps the plugin's status and reads the result as JSON.
+- **The smoke test's dropped-credential check** passed whether or not the proxy dropped anything. The demo API now reports whether a credential reached it.
+- **The pin checker** missed several ways of naming an image or action by a movable name. It has its own test now.
+- **Four security checks had no test**: one run per token after the first finishes, the cap on concurrent runs, a token's not-before time, and the broker discarding another issuer's token.
+
+**Docs.** Nineteen places where a doc and the code disagreed are corrected, and the registry's fields, the service's HTTP API and the proxy's block reasons are documented.
 
 ## 0.1.0
 
@@ -40,7 +55,7 @@ The first public release. It implements spec 0.1.
 - **Orchestrator and CLI.** `seamline run` turns a release into a run: a sign-in check for every persona, then each plugin with its own job and ticket, then validated findings.
 - **Release gate.** Pass, review, fail or error from the harness's own policy: blocking severity, suppressions that expire, floor rules, and detection of widened access in an app's declared authorization intent.
 - **Harness service and GitHub Action.** `seamline serve` takes scan requests from pipelines that prove their identity with a workload token. An alternative binding reads the commit from a release record, for CI systems that cannot issue per-job tokens.
-- **Sinks.** Every finished run goes to S3, a signed webhook or SQS; a run that cannot be recorded is an error.
+- **Sinks.** Every finished run goes to S3, a signed webhook or SQS; a run that cannot be recorded is an error. The webhook runs in the end-to-end check; S3 and SQS are tested against a stand-in for the AWS CLI.
 - **Plugins.** A sign-in check, persona-swap (authorization flaws), adapters for Schemathesis and Nuclei, and an AI agent with two tools whose claims are confirmed by replay.
 - **Demo API** with four seeded, documented flaws, all found by the plugins.
 

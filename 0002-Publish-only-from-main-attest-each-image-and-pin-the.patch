@@ -1,0 +1,74 @@
+From 1ad88be82144e0e5de29b7c97519cdca241af14b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 2 Dec 2026 21:50:17 -0500
+Subject: [PATCH 2/2] Publish only from main, attest each image, and pin the
+ emulator's signer
+
+- The release workflow refuses a tag whose commit is not on main.
+- Each published image gets a build provenance attestation.
+- The emulator package's signature must be valid and made by the one
+  expected key; a plain 'gpg --verify' accepts any key in the keyring.
+---
+ .github/workflows/aws-emulator-spike.yml |  7 +++++--
+ .github/workflows/release.yml            | 21 +++++++++++++++++++++
+ 2 files changed, 26 insertions(+), 2 deletions(-)
+
+diff --git a/.github/workflows/aws-emulator-spike.yml b/.github/workflows/aws-emulator-spike.yml
+index 125ea5f..47e1a68 100644
+--- a/.github/workflows/aws-emulator-spike.yml
++++ b/.github/workflows/aws-emulator-spike.yml
+@@ -36,8 +36,11 @@ jobs:
+           curl -fsSLo aws-emulator_amd64.deb.sig "$base/aws-emulator_amd64.deb.sig"
+           curl -fsSLo aws-publishing.asc https://downloads.aws.com/keys/gpg/current.asc
+           gpg --import aws-publishing.asc
+-          gpg --fingerprint ssm-publishing@amazon.com | tr -d ' ' | grep -q 98BCF336A3BE53B734E967C52E5BF49BD940F624
+-          gpg --verify aws-emulator_amd64.deb.sig aws-emulator_amd64.deb
++          # The signature must be valid and made by this exact key. A plain
++          # "gpg --verify" accepts any key in the keyring, and the keyring
++          # was just filled from the same host as the package.
++          gpg --status-fd 1 --verify aws-emulator_amd64.deb.sig aws-emulator_amd64.deb 2>/dev/null |
++            grep -Eq '^\[GNUPG:\] VALIDSIG .*98BCF336A3BE53B734E967C52E5BF49BD940F624'
+           sha256sum aws-emulator_amd64.deb
+           sudo apt-get install -y ./aws-emulator_amd64.deb
+           aws-emulator -v
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+index ae287d5..7302b23 100644
+--- a/.github/workflows/release.yml
++++ b/.github/workflows/release.yml
+@@ -24,8 +24,21 @@ jobs:
+       contents: read
+       packages: write # push images to the registry
+       id-token: write # sign them with this workflow's identity
++      attestations: write # record how each image was built
+     steps:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
++        with:
++          fetch-depth: 0 # the next step needs main's history
++      - name: The tagged commit is on main
++        if: github.event_name == 'push'
++        # Anyone who can push a tag could otherwise publish signed images
++        # from a commit that was never reviewed.
++        run: |
++          git fetch --quiet origin main
++          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
++            echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main. Nothing is published."
++            exit 1
++          fi
+       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+         with:
+           go-version-file: go.mod
+@@ -57,3 +70,11 @@ jobs:
+             cat release-digests.txt
+             echo '```'
+           } >> "$GITHUB_STEP_SUMMARY"
++          # "image@sha256:hex" lines become "hex  image" for the next step.
++          sed -E 's/^(.*)@sha256:([0-9a-f]{64})$/\2  \1/' release-digests.txt > release-checksums.txt
++      # Last, so a failure here leaves the images published and signed.
++      - name: Attest how each image was built
++        if: github.event_name == 'push'
++        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
++        with:
++          subject-checksums: release-checksums.txt
+-- 
+2.55.0
+

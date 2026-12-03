@@ -22,7 +22,7 @@ CI runs all three. In `check.sh` output, a failing `guard` line means a security
 - **No new Go dependencies.** The Go code uses the standard library only. If you believe a dependency is justified, open an issue first.
 - **Pinned inputs.** Actions by commit SHA, images by digest, Python packages by hash. See [docs/supply-chain.md](docs/supply-chain.md).
 - **Formatted code.** `gofmt` and `go vet` are clean.
-- **Diagrams re-rendered.** The diagrams are images, because not every GitHub client renders Mermaid. Edit the source in `docs/diagrams/`, run `scripts/render-diagrams.py`, and commit the PNGs.
+- **Diagrams re-rendered.** The diagrams are images, because not every GitHub client renders Mermaid. Edit the source in `docs/diagrams/`, run `scripts/render-diagrams.py` (it needs Python Playwright, a local Chrome and Mermaid's browser bundle; the script's header says how), and commit the PNGs.
 - **Documents kept in step.** Each component is described once, on its page under `docs/`. Update that page, and the threat model if the change moves a trust boundary.
 
 ## Engineering guide
@@ -74,7 +74,7 @@ An arrow means "imports". The harness packages are drawn as one box; the table b
 
 The import graph enforces the trust boundaries: what a component cannot import, it cannot come to hold. `TestTheImportGraphKeepsTheTrustBoundaries` in `internal/proof` fails if a change breaks one of the first three rules.
 
-1. **Plugins import `pluginkit`, `intent` and `redact`, and nothing else from the harness.** A plugin that imported `proxy`, `broker`, `ticket` or `orchestrator` could come to hold what a plugin must never hold.
+1. **Plugins do not import `proxy`, `broker`, `ticket`, `orchestrator`, `server`, `sink` or `gate`.** A plugin that imported one could come to hold what a plugin must never hold. In practice a plugin needs only `pluginkit`, `intent` and `redact`. The test lists what is forbidden, so a new harness package must be added to it; and it is skipped where `go list` is unavailable.
 2. **`proxy` and `broker` do not import `orchestrator` or `server`.** They trust a signed ticket and their own configuration, not the harness process.
 3. **`orchestrator` does not import `proxy` or `broker`.** It reaches them over the network, as a deployment would.
 4. **Shared rules live in one leaf package.** The production-name check is in `envname` and the intent reader is in `intent`, because two copies of a security rule drift.
