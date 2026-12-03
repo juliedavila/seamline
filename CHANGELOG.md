@@ -5,6 +5,7 @@ Notable changes to Seamline. Versions follow [semantic versioning](https://semve
 ## Unreleased
 
 - **First run on AWS.** 0.1.1 was applied to a test account, scanned a target inside the VPC and passed the first deployment checks, without personas, TLS interception or the service's HTTP API. `deploy/aws/README.md` says what was and was not covered.
+- **A token stored with a trailing newline broke sign-in.** A secret created from a file usually ends in one. The proxy put it in a header as it was, so every persona failed with `session_unavailable`. Tokens read from the environment are now trimmed: the proxy's broker token, the broker's caller token, and the release and OpenAPI source tokens.
 - **Opt-in tests against AWS** for the S3 and SQS sinks and for presigned URLs. They are skipped unless a bucket and queue are named in the environment.
 
 ## 0.1.1

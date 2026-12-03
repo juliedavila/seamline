@@ -99,7 +99,7 @@ func (c Config) Lookup(ctx context.Context, client *http.Client, id string) (Rel
 	}
 	req.Header.Set("Accept", "application/json")
 	if c.TokenEnv != "" {
-		token := os.Getenv(c.TokenEnv)
+		token := strings.TrimSpace(os.Getenv(c.TokenEnv))
 		if token == "" {
 			return Release{}, fmt.Errorf("release source: %s is not set", c.TokenEnv)
 		}

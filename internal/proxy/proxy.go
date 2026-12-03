@@ -130,6 +130,9 @@ func NewWithOptions(cfg Config, log *slog.Logger, opts Options) (*Proxy, error) 
 	}
 	if cfg.Broker != nil {
 		token, ok := lookup(cfg.Broker.TokenEnv)
+		// A secret stored from a file often ends in a newline, which is
+		// not a valid header value and would fail every sign-in.
+		token = strings.TrimSpace(token)
 		if !ok || token == "" {
 			return nil, fmt.Errorf("broker: environment variable %s is not set", cfg.Broker.TokenEnv)
 		}
