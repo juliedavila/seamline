@@ -106,3 +106,40 @@ func TestKeyFilesRoundTrip(t *testing.T) {
 		t.Fatal("private key parsed as public")
 	}
 }
+
+// respell returns other ways to write the same ticket that a lenient base64
+// decoder reads as the same bytes.
+func respell(tok string) map[string]string {
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	flipped := func(s string) string {
+		i := strings.IndexByte(alphabet, s[len(s)-1])
+		return s[:len(s)-1] + string(alphabet[i^1])
+	}
+	dot := strings.LastIndexByte(tok, '.')
+	return map[string]string{
+		"spare bits set in the signature":  flipped(tok),
+		"a line break in the signature":    tok[:len(tok)-3] + "\n" + tok[len(tok)-3:],
+		"a carriage return in the payload": tok[:dot-3] + "\r" + tok[dot-3:],
+		"padding on the signature":         tok + "==",
+	}
+}
+
+// Claim: a ticket has exactly one spelling. The proxy keeps a job's request
+// budget under the ticket's text, so a second accepted spelling would be a
+// second budget.
+func TestATicketHasOneSpelling(t *testing.T) {
+	pub, priv, _ := GenerateKey()
+	now := time.Now()
+	tok, err := Sign(priv, claims(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, alias := range respell(tok) {
+		if alias == tok {
+			t.Fatalf("%s: the test did not change the ticket", name)
+		}
+		if _, err := Verify([]ed25519.PublicKey{pub}, alias, now, time.Hour); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
