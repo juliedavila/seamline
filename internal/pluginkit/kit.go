@@ -120,7 +120,7 @@ func New(plugin Plugin, cfg Config) (*Kit, error) {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, fmt.Errorf("job is not JSON: %w", err)
 	}
-	if problems, err := spec.ValidateNamed("job", doc); err != nil {
+	if problems, err := spec.ValidateNamedAsReader("job", doc); err != nil {
 		return nil, err
 	} else if len(problems) > 0 {
 		return nil, fmt.Errorf("job does not match the spec: %s", strings.Join(problems, "; "))

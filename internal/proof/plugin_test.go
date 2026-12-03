@@ -71,7 +71,7 @@ func runPersonaSwapWithMethods(t *testing.T, app http.Handler, jobPersonas []str
 		t.Fatal(err)
 	}
 	job := map[string]any{
-		"spec_version": "0.1", "job_id": "01JDPROOF",
+		"spec_version": "1.0", "job_id": "01JDPROOF",
 		"release":  map[string]any{"app": "orders-api", "version": "1.0.0", "commit": "abcdef1", "env": "qa"},
 		"target":   map[string]any{"base_url": appSrv.URL, "openapi": docFile},
 		"personas": jobPersonas, "profile": "release-fast",
@@ -254,7 +254,7 @@ func TestPersonaSwapReportsAPartialRun(t *testing.T) {
 func TestIntentIsNeverFetchedFromTheRunningApp(t *testing.T) {
 	work := t.TempDir()
 	job := map[string]any{
-		"spec_version": "0.1", "job_id": "01JDPROOF",
+		"spec_version": "1.0", "job_id": "01JDPROOF",
 		"release":  map[string]any{"app": "orders-api", "version": "1.0.0", "commit": "abcdef1", "env": "qa"},
 		"target":   map[string]any{"base_url": "http://app.example.test", "openapi": "http://app.example.test/openapi.json"},
 		"personas": allPersonas, "profile": "release-fast",

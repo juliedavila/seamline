@@ -1,0 +1,393 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Seamline run record",
+  "description": "The account of one run: run.json in the run's directory, what `seamline run` prints, and what the stored run holds in a sink. The service's status answer returns a reduced copy with the same fields, without plugin results or the gate's detail. This schema is exact for the harness that writes a record. A later 1.x harness may add fields, so a reader ignores any field it does not know.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "spec_version",
+    "run_id",
+    "release",
+    "status",
+    "started",
+    "finished",
+    "plugins",
+    "findings",
+    "findings_file"
+  ],
+  "properties": {
+    "spec_version": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+$",
+      "description": "The spec's version. A reader accepts any 1.x."
+    },
+    "run_id": {
+      "type": "string"
+    },
+    "harness_version": {
+      "type": "string",
+      "description": "The harness build that ran the scan."
+    },
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "app",
+        "version",
+        "commit",
+        "env",
+        "profile"
+      ],
+      "properties": {
+        "app": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "env": {
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "openapi_from": {
+          "enum": [
+            "harness",
+            "pipeline"
+          ],
+          "description": "Who supplied the OpenAPI document."
+        },
+        "release_id": {
+          "type": "string",
+          "description": "The release's ID in the organization's release record system."
+        },
+        "requested_by": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Which pipeline asked for the run, from its verified workload token."
+        }
+      }
+    },
+    "status": {
+      "enum": [
+        "running",
+        "complete",
+        "partial",
+        "error"
+      ],
+      "description": "Whether the scan can be trusted. It is not the release decision; that is gate.decision."
+    },
+    "problem": {
+      "type": "string",
+      "description": "Why the status is not complete."
+    },
+    "started": {
+      "type": "string",
+      "description": "RFC 3339 time."
+    },
+    "finished": {
+      "type": "string",
+      "description": "RFC 3339 time."
+    },
+    "canary": {
+      "description": "The sign-in check, run before the plugins.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plugin",
+        "job_id",
+        "status",
+        "exit_code",
+        "findings",
+        "dir"
+      ],
+      "properties": {
+        "plugin": {
+          "type": "string",
+          "description": "The plugin's name in the registry."
+        },
+        "job_id": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "complete",
+            "partial",
+            "error"
+          ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "description": "The plugin's exit code; -1 when it did not run to an exit."
+        },
+        "findings": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Valid findings the plugin reported."
+        },
+        "problem": {
+          "type": "string",
+          "description": "Why the plugin's result is not complete."
+        },
+        "summary": {
+          "type": "object",
+          "description": "The plugin's own summary. Its fields are the plugin's."
+        },
+        "dir": {
+          "type": "string",
+          "description": "Where the plugin's files are, on the harness."
+        },
+        "image": {
+          "type": "string",
+          "description": "The image, as the registry names it."
+        },
+        "task_definition": {
+          "type": "string",
+          "description": "The ECS task definition, as the registry names it."
+        },
+        "image_digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "The digest of the plugin image that ran: from the image reference or the container platform, or the image ID for a docker image never pushed. Absent when the runner could not learn it."
+        }
+      }
+    },
+    "canary_after": {
+      "description": "The same sign-in check, run again after the plugins.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plugin",
+        "job_id",
+        "status",
+        "exit_code",
+        "findings",
+        "dir"
+      ],
+      "properties": {
+        "plugin": {
+          "type": "string",
+          "description": "The plugin's name in the registry."
+        },
+        "job_id": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "complete",
+            "partial",
+            "error"
+          ]
+        },
+        "exit_code": {
+          "type": "integer",
+          "description": "The plugin's exit code; -1 when it did not run to an exit."
+        },
+        "findings": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Valid findings the plugin reported."
+        },
+        "problem": {
+          "type": "string",
+          "description": "Why the plugin's result is not complete."
+        },
+        "summary": {
+          "type": "object",
+          "description": "The plugin's own summary. Its fields are the plugin's."
+        },
+        "dir": {
+          "type": "string",
+          "description": "Where the plugin's files are, on the harness."
+        },
+        "image": {
+          "type": "string",
+          "description": "The image, as the registry names it."
+        },
+        "task_definition": {
+          "type": "string",
+          "description": "The ECS task definition, as the registry names it."
+        },
+        "image_digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "The digest of the plugin image that ran: from the image reference or the container platform, or the image ID for a docker image never pushed. Absent when the runner could not learn it."
+        }
+      }
+    },
+    "plugins": {
+      "type": "array",
+      "items": {
+        "description": "One plugin's result.",
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "plugin",
+          "job_id",
+          "status",
+          "exit_code",
+          "findings",
+          "dir"
+        ],
+        "properties": {
+          "plugin": {
+            "type": "string",
+            "description": "The plugin's name in the registry."
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "complete",
+              "partial",
+              "error"
+            ]
+          },
+          "exit_code": {
+            "type": "integer",
+            "description": "The plugin's exit code; -1 when it did not run to an exit."
+          },
+          "findings": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Valid findings the plugin reported."
+          },
+          "problem": {
+            "type": "string",
+            "description": "Why the plugin's result is not complete."
+          },
+          "summary": {
+            "type": "object",
+            "description": "The plugin's own summary. Its fields are the plugin's."
+          },
+          "dir": {
+            "type": "string",
+            "description": "Where the plugin's files are, on the harness."
+          },
+          "image": {
+            "type": "string",
+            "description": "The image, as the registry names it."
+          },
+          "task_definition": {
+            "type": "string",
+            "description": "The ECS task definition, as the registry names it."
+          },
+          "image_digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "description": "The digest of the plugin image that ran: from the image reference or the container platform, or the image ID for a docker image never pushed. Absent when the runner could not learn it."
+          }
+        }
+      },
+      "description": "In the order the profile lists them."
+    },
+    "findings": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "findings_file": {
+      "type": "string",
+      "description": "The file holding every valid finding, one per line (finding.schema.json)."
+    },
+    "gate": {
+      "type": "object",
+      "description": "The release decision, when the app has a gate policy. See docs/gate.md for the fields under intent, blocking, warnings and suppressed.",
+      "required": [
+        "decision",
+        "mode",
+        "blocks_release",
+        "reasons"
+      ],
+      "properties": {
+        "decision": {
+          "enum": [
+            "pass",
+            "review",
+            "fail",
+            "error"
+          ]
+        },
+        "mode": {
+          "enum": [
+            "enforce",
+            "warn"
+          ]
+        },
+        "blocks_release": {
+          "type": "boolean"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "deliveries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sink",
+          "ok"
+        ],
+        "properties": {
+          "sink": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "optional": {
+            "type": "boolean"
+          },
+          "location": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "Per sink, whether the run was recorded there."
+    },
+    "corrections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sink",
+          "ok"
+        ],
+        "properties": {
+          "sink": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "optional": {
+            "type": "boolean"
+          },
+          "location": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "description": "Per sink, whether it was told again after the run became an error."
+    }
+  }
+}

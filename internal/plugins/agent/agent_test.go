@@ -74,7 +74,7 @@ func newRigFor(t *testing.T, target http.Handler, steps []modeltest.Step, method
 	doc := filepath.Join(work, "openapi.json")
 	_ = os.WriteFile(doc, demoapi.OpenAPI(), 0o644)
 	raw, _ := json.Marshal(map[string]any{
-		"spec_version": "0.1", "job_id": "agent-job",
+		"spec_version": "1.0", "job_id": "agent-job",
 		"release":  map[string]any{"app": "orders-api", "version": "1.0.0", "commit": "abcdef1", "env": "qa"},
 		"target":   map[string]any{"base_url": app.URL, "openapi": doc},
 		"personas": []string{"customer_basic", "customer_other", "admin"}, "profile": "release-deep",
@@ -352,7 +352,7 @@ func TestModelOverHTTPS(t *testing.T) {
 	doc := filepath.Join(work, "openapi.json")
 	_ = os.WriteFile(doc, demoapi.OpenAPI(), 0o644)
 	raw, _ := json.Marshal(map[string]any{
-		"spec_version": "0.1", "job_id": "agent-job",
+		"spec_version": "1.0", "job_id": "agent-job",
 		"release":  map[string]any{"app": "orders-api", "version": "1.0.0", "commit": "abcdef1", "env": "qa"},
 		"target":   map[string]any{"base_url": app.URL, "openapi": doc},
 		"personas": []string{"customer_basic"}, "profile": "release-deep",

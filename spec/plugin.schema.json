@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "required": ["spec_version", "name", "version", "kind", "needs", "runtime", "side_effects", "egress"],
   "properties": {
-    "spec_version": { "const": "0.1" },
+    "spec_version": { "type": "string", "pattern": "^1\\.[0-9]+$", "description": "The spec's version. A reader accepts any 1.x." },
     "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
     "version": { "type": "string", "minLength": 1 },
     "kind": { "enum": ["template", "fuzzer", "crawler", "agent"] },

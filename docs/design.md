@@ -33,7 +33,7 @@ A plugin is a container image plus a manifest (`spec/plugin.schema.json`). In th
 
 At run time a plugin:
 
-1. Reads the job (`spec/job.schema.json`). It carries persona names, never credentials.
+1. Reads the job (`spec/job.schema.json`). It carries persona names, never credentials. A plugin accepts any `1.x` `spec_version` and ignores fields it does not know, so that a later harness can add one ([interfaces](interfaces.md)).
 2. Sends all traffic through the scope proxy.
 3. Selects a persona per request with the `X-Seamline-Persona` header. The proxy removes the header and attaches that persona's session. The plugin never sees a token.
 4. Writes findings, one JSON object per line, to `$SEAMLINE_WORK/out/findings.jsonl` (`spec/finding.schema.json`), evidence files to `$SEAMLINE_WORK/out/evidence/<fingerprint>/`, and a run summary to `$SEAMLINE_WORK/out/summary.json`.

@@ -218,9 +218,10 @@ func (r ECSRunner) Run(ctx context.Context, s Spec) (int, error) {
 		poll = 5 * time.Second
 	}
 	type container struct {
-		Name     string `json:"name"`
-		ExitCode *int   `json:"exitCode"`
-		Reason   string `json:"reason"`
+		Name        string `json:"name"`
+		ExitCode    *int   `json:"exitCode"`
+		Reason      string `json:"reason"`
+		ImageDigest string `json:"imageDigest"`
 	}
 	var final struct {
 		LastStatus    string      `json:"lastStatus"`
@@ -276,6 +277,9 @@ func (r ECSRunner) Run(ctx context.Context, s Spec) (int, error) {
 	exit := map[string]*int{}
 	for _, c := range final.Containers {
 		exit[c.Name] = c.ExitCode
+		if c.Name == ecsPlugin && s.ImageDigest != nil {
+			*s.ImageDigest = c.ImageDigest
+		}
 		if c.Reason != "" {
 			note("container %s: %s", c.Name, c.Reason)
 		}

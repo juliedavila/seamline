@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Seamline job",
-  "description": "What the harness hands a plugin as job.json. It carries persona names, never credentials or sessions.",
+  "description": "What the harness hands a plugin as job.json. It carries persona names, never credentials or sessions. This schema is exact for the harness that writes a job: it may write no other field. A later 1.x harness may add fields, so a plugin reading a job ignores any field it does not know.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -14,9 +14,7 @@
     "budget"
   ],
   "properties": {
-    "spec_version": {
-      "const": "0.1"
-    },
+    "spec_version": { "type": "string", "pattern": "^1\\.[0-9]+$", "description": "The spec's version. A reader accepts any 1.x." },
     "job_id": {
       "type": "string",
       "minLength": 1

@@ -3,6 +3,7 @@ package server_test
 import (
 	"encoding/json"
 	"errors"
+	"github.com/juliedavila/seamline/internal/spec"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -98,6 +99,11 @@ func (r *releaseRig) finished(token, runID string) map[string]any {
 			r.t.Fatalf("status poll: %d %v", status, out)
 		}
 		if out["state"] == "finished" {
+			// Whatever the test is about, the record the API returns
+			// follows the run schema.
+			if problems, err := spec.ValidateNamed("run", out["record"]); err != nil || len(problems) > 0 {
+				r.t.Errorf("the API's record does not match spec/run.schema.json: %v %v", err, problems)
+			}
 			return out["record"].(map[string]any)
 		}
 		time.Sleep(50 * time.Millisecond)

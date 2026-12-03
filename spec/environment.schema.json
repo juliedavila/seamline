@@ -6,7 +6,7 @@
   "additionalProperties": false,
   "required": ["spec_version", "name", "ci", "identity", "runtime", "storage", "events", "network", "secrets"],
   "properties": {
-    "spec_version": { "const": "0.1" },
+    "spec_version": { "type": "string", "pattern": "^1\\.[0-9]+$", "description": "The spec's version. A reader accepts any 1.x." },
     "name": { "type": "string", "minLength": 1 },
     "ci": {
       "type": "object",

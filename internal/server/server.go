@@ -252,7 +252,7 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 			err = os.WriteFile(rel.OpenAPIFile, []byte(req.OpenAPI), 0o600)
 		}
 		if err != nil {
-			s.release(runID, slot, orchestrator.Record{RunID: runID, Release: rel, Status: orchestrator.StatusError, Problem: err.Error()})
+			s.release(runID, slot, orchestrator.Record{SpecVersion: orchestrator.SpecVersion, RunID: runID, Release: rel, Status: orchestrator.StatusError, Problem: err.Error()})
 			fail(w, err)
 			return
 		}
@@ -484,7 +484,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request, runID string) {
 // describes the app's flaws: no finding, no plugin output, no reason text.
 // The full record is in the harness's sinks.
 func decisionOnly(rec orchestrator.Record) *orchestrator.Record {
-	out := orchestrator.Record{RunID: rec.RunID, Release: rec.Release, Status: rec.Status,
+	out := orchestrator.Record{SpecVersion: orchestrator.SpecVersion, RunID: rec.RunID, Release: rec.Release, Status: rec.Status,
 		Started: rec.Started, Finished: rec.Finished, Findings: rec.Findings, Plugins: []orchestrator.PluginResult{}}
 	out.Release.RequestedBy = nil
 	if rec.Gate != nil {

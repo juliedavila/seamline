@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -152,6 +153,23 @@ func indexByte(s string, c byte) int {
 	return len(s)
 }
 
+// digest says which image a reference names right now: the digest in the
+// reference when it has one, otherwise the ID of the local image. It is
+// asked just before the run. An image docker has yet to pull has no local
+// ID, and the answer is then empty.
+func (r DockerRunner) digest(ctx context.Context, image string) string {
+	if _, d, pinned := strings.Cut(image, "@"); pinned {
+		return d
+	}
+	ctx, done := context.WithTimeout(ctx, 20*time.Second)
+	defer done()
+	out, err := exec.CommandContext(ctx, r.binary(), "image", "inspect", "--format", "{{.Id}}", image).Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
 func (r DockerRunner) Run(ctx context.Context, s Spec) (int, error) {
 	if s.Plugin.Image == "" {
 		return -1, errors.New("the plugin has no image for the docker runner")
@@ -162,6 +180,9 @@ func (r DockerRunner) Run(ctx context.Context, s Spec) (int, error) {
 	}
 	defer stdout.Close()
 	defer stderr.Close()
+	if s.ImageDigest != nil {
+		*s.ImageDigest = r.digest(ctx, s.Plugin.Image)
+	}
 	cmd := exec.CommandContext(ctx, r.binary(), r.Args(s)...)
 	cmd.Env = append(os.Environ(), "SEAMLINE_PROXY="+s.ProxyURL)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
