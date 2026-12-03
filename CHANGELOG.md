@@ -5,7 +5,6 @@ Notable changes to Seamline. Versions follow [semantic versioning](https://semve
 ## Unreleased
 
 - **First run on AWS.** 0.1.1 was applied to a test account, scanned a target inside the VPC and passed the first deployment checks, without personas, TLS interception or the service's HTTP API. `deploy/aws/README.md` says what was and was not covered.
-- **Schemathesis could not scan a target over intercepted HTTPS.** A plugin fetched the proxy's CA certificate for its own requests but did not hand it to the tool it runs, so Schemathesis refused every connection and the run was recorded as an error. The certificate is now written to the work directory and passed on. Found on the second AWS run; the local stack's target is plain HTTP.
 - **Opt-in tests against AWS** for the S3 and SQS sinks and for presigned URLs. They are skipped unless a bucket and queue are named in the environment.
 
 ## 0.1.1
