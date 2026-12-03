@@ -213,6 +213,21 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	// The commit is now settled. Where the registry says so, the harness
+	// reads the document at that commit itself and ignores the pipeline's.
+	openAPIFrom := ""
+	if req.OpenAPI != "" {
+		openAPIFrom = "pipeline"
+	}
+	if src := binding.OpenAPISource; src != nil {
+		doc, err := src.Fetch(r.Context(), s.HTTP, req.Commit)
+		if err != nil {
+			s.Log.Error("openapi", "app", req.App, "commit", req.Commit, "problem", err.Error())
+			fail(w, &httpError{http.StatusBadGateway, "the OpenAPI document could not be read at that commit: " + err.Error()})
+			return
+		}
+		req.OpenAPI, openAPIFrom = string(doc), "harness"
+	}
 	runID, err := orchestrator.NewRunID()
 	if err != nil {
 		fail(w, err)
@@ -225,7 +240,7 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rel := orchestrator.Release{App: req.App, Version: req.Version, Commit: req.Commit, Env: req.Env, Profile: req.Profile,
-		ReleaseID: req.ReleaseID, RunID: runID, RequestedBy: requestedBy(binding.Issuer, claims)}
+		ReleaseID: req.ReleaseID, RunID: runID, RequestedBy: requestedBy(binding.Issuer, claims), OpenAPIFrom: openAPIFrom}
 	inbox := ""
 	if req.OpenAPI != "" {
 		dir, err := os.MkdirTemp("", "seamline-inbox-")

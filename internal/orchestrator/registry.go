@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/juliedavila/seamline/internal/docsource"
 	"github.com/juliedavila/seamline/internal/gate"
 	"github.com/juliedavila/seamline/internal/releasesource"
 	"github.com/juliedavila/seamline/internal/sink"
@@ -264,6 +265,11 @@ type Pipeline struct {
 	// the harness's: empty means the pipeline gets the default and nothing
 	// else.
 	Profiles []string `json:"profiles,omitempty"`
+	// OpenAPISource is where the harness reads the app's OpenAPI document
+	// for itself, at the commit being released. With it set, a document
+	// the pipeline sends is ignored. Without it, the harness believes the
+	// pipeline about which document belongs to the commit.
+	OpenAPISource *docsource.Config `json:"openapi_source,omitempty"`
 }
 
 // DefaultProfile is the profile a release is scanned with when it names none.
@@ -302,6 +308,11 @@ func (p Pipeline) validate() error {
 	}
 	if len(p.Match) == 0 {
 		return errors.New("pipeline needs at least one claim to match")
+	}
+	if p.OpenAPISource != nil {
+		if err := p.OpenAPISource.Validate(); err != nil {
+			return err
+		}
 	}
 	for claim, values := range p.Match {
 		if len(values) == 0 {
