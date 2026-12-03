@@ -40,6 +40,6 @@ cosign verify ghcr.io/juliedavila/seamline/seamline-proxy@sha256:<digest> \
   --certificate-identity-regexp '^https://github.com/juliedavila/seamline/\.github/workflows/release\.yml@refs/tags/v'
 ```
 
-That checks the image was signed by this repository's release workflow running on a version tag. The release workflow signed every image above; the verify command itself has not yet been run by the maintainers from outside the workflow, so report it if it fails. The signature is keyless: there is no signing key to steal, and each signing is recorded in a public transparency log.
+That checks the image was signed by this repository's release workflow running on a version tag. This command was run against the 0.1.0 proxy image from outside the workflow and passed; the other eight images were signed by the same step. The signature is keyless: there is no signing key to steal, and each signing is recorded in a public transparency log.
 
 **To cut a release** (maintainers): make sure `main` is green, then push a tag such as `v0.1.0`. To build every image locally without publishing, run `scripts/release-images.sh 0.1.0`.
