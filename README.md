@@ -92,7 +92,7 @@ This takes about 10 minutes the first time, most of it building images and waiti
    deploy/local/check.sh
    ```
 
-   The script creates a signing key, builds and starts the stack, runs each stage, and stops the stack. The early stages wait while the identity provider starts. Each check prints one line, like these:
+   The script creates a signing key and test certificates, builds and starts the stack, runs each stage, and stops the stack. The early stages wait while the identity provider starts. Each check prints one line, like these:
 
    ```
    == negative
@@ -108,7 +108,7 @@ This takes about 10 minutes the first time, most of it building images and waiti
 
 3. **Read what it found.** The run record printed during the `run` stage shows `"findings": 4` and a gate decision of `fail`. Later stages scroll it away; `deploy/local/check.sh up run` prints it again. The four flaws are the ones seeded in the demo API, listed in [demo/FLAWS.md](demo/FLAWS.md). No plugin held a credential while finding them.
 
-**If a stage fails,** run it again on its own to see its output: `deploy/local/check.sh up smoke`. The stages are `up`, `negative`, `smoke`, `plugins`, `run`, `agent` and `down`. A failed check stops the script and leaves the stack running: stop it with `deploy/local/check.sh down`. The `run` stage listens on host port 18200. To run each step by hand and see what it prints, read [docs/local-stack.md](docs/local-stack.md).
+**If a stage fails,** run it again on its own to see its output: `deploy/local/check.sh up smoke`. The stages are `up`, `negative`, `smoke`, `plugins`, `run`, `tls`, `agent` and `down`. A failed check stops the script and leaves the stack running: stop it with `deploy/local/check.sh down`. The `run` stage listens on host port 18200. To run each step by hand and see what it prints, read [docs/local-stack.md](docs/local-stack.md).
 
 ### Where to go next
 
@@ -162,7 +162,6 @@ docs/            design, threat model, one page per component, diagram sources
 - **The proxy authenticates to the broker with a shared token**, not a workload identity.
 - **Keys and test passwords come from files and the environment.** A deployment should use a key management service and a secret store.
 - **The S3 and SQS sinks are not run against AWS in CI.** There they are tested against a stand-in for the AWS CLI. An opt-in test (`TestS3AndSQSSinksAgainstAWS`) runs them against a real bucket and queue, and has passed once. The webhook sink runs in the end-to-end check.
-- **TLS interception is unit-tested only.** The local stack's target is plain HTTP.
 - **Plugins run one after another.**
 - **Jenkins has not been run.** A request script and a shared-library step are in `examples/jenkins`, for CI systems with or without per-job tokens ([docs/pipelines.md](docs/pipelines.md#pipelines-that-cannot-prove-their-job)). The script is tested against the harness service; the Jenkins step itself has not been run on a Jenkins.
 

@@ -31,7 +31,13 @@ services:
       dockerfile: deploy/local/Dockerfile
       args: { CMD: demo-api }
     # The app accepts sessions from the non-production demo realm only.
-    command: ["-listen", ":9000", "-issuer", "http://keycloak:8080/realms/seamline-demo", "-client-id", "orders-web"]
+    command: ["-listen", ":9000", "-issuer", "http://keycloak:8080/realms/seamline-demo", "-client-id", "orders-web",
+              "-tls-listen", ":9443", "-tls-cert", "/etc/seamline/demo-tls.pem", "-tls-key", "/etc/seamline/demo-tls.key"]
+    volumes:
+      # A test certificate, so scans can also run over intercepted TLS.
+      # Create it first: deploy/local/make-certs.sh
+      - ./keys/demo-tls.pem:/etc/seamline/demo-tls.pem:ro
+      - ./keys/demo-tls.key:/etc/seamline/demo-tls.key:ro
     networks: [targets, identity]
     read_only: true
     cap_drop: [ALL]
@@ -54,6 +60,8 @@ services:
       # The orchestrator's ticket verification key. Create the pair first:
       #   go run ./cmd/seamline keygen -out deploy/local/keys
       - ./keys/ticket.pub:/etc/seamline/ticket.pub:ro
+      # The CA that signed the demo API's HTTPS certificate.
+      - ./keys/demo-ca.pem:/etc/seamline/demo-ca.pem:ro
     networks: [sandbox, targets, control, model]
     read_only: true
     cap_drop: [ALL]

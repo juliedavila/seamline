@@ -54,6 +54,7 @@ capture() {
 
 stage_up() {
   [ -f deploy/local/keys/ticket.key ] || go run ./cmd/seamline keygen -out deploy/local/keys
+  deploy/local/make-certs.sh
   docker compose up --build -d
 }
 
@@ -95,7 +96,7 @@ scan() {
   shift 2
   code=0
   "$SEAMLINE" run -registry "$registry" -key deploy/local/keys/ticket.key \
-    -app orders-api -version 0.1.0 -commit "$COMMIT" -env local \
+    -app orders-api -version 0.1.0 -commit "$COMMIT" -env "${SCAN_ENV:-local}" \
     -openapi internal/demoapi/openapi.json \
     -out "$WORK/runs" -state "$WORK/state" "$@" > "$out" || code=$?
   cat "$out"
@@ -145,6 +146,22 @@ stage_run() {
   trap - EXIT
 }
 
+# The same release over HTTPS. The proxy terminates TLS, so every rule still
+# applies, and each plugin has to trust the proxy's certificate to get through.
+stage_tls() {
+  [ -x "$SEAMLINE" ] || build_harness
+  run="$WORK/run-tls.json"
+  SCAN_ENV=local-tls scan "$run" deploy/local/registry.json
+  guard "over intercepted TLS, all three personas still sign in" has "$run" \
+    '.release.env == "local-tls" and .canary.status == "complete"'
+  check "over intercepted TLS, all three plugins find the same four flaws" has "$run" \
+    '.status == "complete" and (.plugins | length) == 3 and .findings == 4'
+  check "the fuzzer got through the proxy's certificate and was answered as its persona" has "$run" \
+    '[.plugins[] | select(.plugin == "schemathesis") | .summary | .requests > 0 and .authenticated_responses > 0] == [true]'
+  guard "the gate reaches the same verdict as over plain HTTP" has "$run" \
+    '.gate.decision == "fail" and .gate.blocks_release'
+}
+
 stage_agent() {
   [ -x "$SEAMLINE" ] || build_harness
   run="$WORK/agent.json"
@@ -169,11 +186,11 @@ stage_down() {
   docker compose down -v
 }
 
-[ $# -gt 0 ] || set -- up negative smoke plugins run agent down
+[ $# -gt 0 ] || set -- up negative smoke plugins run tls agent down
 for stage in "$@"; do
   case "$stage" in
-    up | negative | smoke | plugins | run | agent | down) ;;
-    *) echo "unknown stage: $stage (stages: up negative smoke plugins run agent down)" >&2; exit 64 ;;
+    up | negative | smoke | plugins | run | tls | agent | down) ;;
+    *) echo "unknown stage: $stage (stages: up negative smoke plugins run tls agent down)" >&2; exit 64 ;;
   esac
   printf '\n== %s\n' "$stage"
   "stage_$stage"

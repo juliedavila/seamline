@@ -1,5 +1,6 @@
 {
   "listen": ":8080",
+  "upstream_ca_file": "/etc/seamline/demo-ca.pem",
   "broker": {
     "url": "http://broker:8090",
     "token_env": "SEAMLINE_BROKER_TOKEN"
@@ -43,6 +44,23 @@
         "services": [
           "model"
         ]
+      },
+      {
+        "app": "orders-api",
+        "env": "local-tls",
+        "hosts": [
+          "demo-api:9443"
+        ],
+        "methods": [
+          "GET",
+          "HEAD",
+          "OPTIONS",
+          "POST"
+        ],
+        "deny_paths": [
+          "/internal"
+        ],
+        "intercept_tls": true
       }
     ],
     "max_service_requests": 200
