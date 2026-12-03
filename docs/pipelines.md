@@ -6,7 +6,7 @@ How a release pipeline asks for a scan, and why it cannot choose what the scan t
 
 `seamline run` takes the app's name, version, commit and environment from the pipeline, and everything else from the harness's registry (`deploy/local/registry.json`): the target and its hosts, personas, the sign-in check path, allowed methods, denied paths, which plugins run and their budgets. The scanned repository supplies none of it. Plugins marked `read_only` get a ticket that allows only GET, HEAD and OPTIONS.
 
-Before any plugin runs, the orchestrator runs a sign-in check as every persona. If one cannot sign in, the run is an error and no plugin is started: an unauthenticated scan that finds nothing is not a pass. A plugin's findings are accepted only if each one matches the spec and names the job that plugin was given.
+Before any plugin runs, the orchestrator runs a sign-in check as every persona. If one cannot sign in, the run is an error and no plugin is started: an unauthenticated scan that finds nothing is not a pass. The same check runs again after the last plugin, and the result is in the run record as `canary_after`. If a persona can no longer sign in by then, the run is an error: its sessions were lost part-way, so a plugin that found nothing may have been testing as nobody. A plugin's findings are accepted only if each one matches the spec and names the job that plugin was given.
 
 ## Pipelines
 

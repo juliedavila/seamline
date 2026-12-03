@@ -178,6 +178,9 @@ func TestRunEndToEnd(t *testing.T) {
 	if rec.Canary == nil || rec.Canary.Status != orchestrator.StatusComplete {
 		t.Fatalf("canary: %+v", rec.Canary)
 	}
+	if rec.CanaryAfter == nil || rec.CanaryAfter.Status != orchestrator.StatusComplete {
+		t.Fatalf("sign-in check after the plugins: %+v", rec.CanaryAfter)
+	}
 	if len(rec.Plugins) != 1 || rec.Plugins[0].JobID != rec.RunID+"-persona-swap" || rec.Plugins[0].Findings != 2 {
 		t.Fatalf("plugins: %+v", rec.Plugins)
 	}
