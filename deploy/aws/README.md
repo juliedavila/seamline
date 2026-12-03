@@ -21,13 +21,13 @@ Terraform for running Seamline on ECS Fargate: the harness service, the scope pr
 | `plugin` | The plugin image, unchanged | Runs the plugin's own command, started through the helper so its exit is recorded |
 | `collect` | `seamline-io` | Waits for the plugin to exit, uploads its output, and ends the task |
 
-The harness uploads the job file to the transit bucket, then starts the task with per-run overrides: the job ticket for `plugin`, and presigned S3 URLs for `fetch` and `collect`. Afterwards it downloads the output archive and unpacks it as untrusted input.
+The harness uploads the job file and the plugin's proxy address, which carries its ticket, to the transit bucket. It then starts the task with per-run overrides: presigned S3 URLs for `fetch` and `collect`, and for `plugin` only the path of the file `fetch` will write. The ticket itself is never in the overrides, because CloudTrail records them and `DescribeTasks` shows them to anyone with read access. Afterwards it downloads the output archive and unpacks it as untrusted input.
 
 ## What keeps a plugin contained
 
 - **Network.** The plugin security group allows traffic out to the scope proxy, to S3 through the gateway endpoint, and to the interface endpoints Fargate needs to pull the image and write logs. Nothing else, and the VPC has no route to the internet.
 - **No credentials.** The task has no task role. Reaching an AWS endpoint gets a plugin nothing.
-- **Storage by URL.** Each presigned URL allows one method on one object until shortly after the plugin's time limit. They are given to the helper containers, not to the plugin container.
+- **Storage by URL.** Each presigned URL allows one method on one object until shortly after the plugin's time limit. They are given to the helper containers, not to the plugin container. The transit bucket's policy refuses any object read or write that does not come through this VPC's S3 endpoint, so a URL copied from CloudTrail is useless outside the VPC.
 - **Targets.** Only the proxy's security group may reach `target_cidr_blocks`, and the proxy enforces the ticket and its own scopes on top.
 
 ## What you must add

@@ -55,7 +55,7 @@ const HelperPath = "bin/seamline-io"
 // the OpenAPI document if there is one, into dir/in, creates dir/work
 // writable by the plugin, which runs as another user, and installs a copy
 // of the running program at dir/bin/seamline-io.
-func Fetch(dir, jobURL, openapiURL string, allowHTTP bool) error {
+func Fetch(dir, jobURL, openapiURL, proxyURL string, allowHTTP bool) error {
 	in, work := filepath.Join(dir, "in"), filepath.Join(dir, "work")
 	if err := os.MkdirAll(in, 0o755); err != nil {
 		return err
@@ -80,7 +80,45 @@ func Fetch(dir, jobURL, openapiURL string, allowHTTP bool) error {
 			return fmt.Errorf("OpenAPI document: %w", err)
 		}
 	}
+	if proxyURL != "" {
+		// The plugin's proxy address, which carries its ticket. It comes
+		// by file so that it is never in the task's own description.
+		if err := download(proxyURL, filepath.Join(in, ProxyFile), allowHTTP); err != nil {
+			return fmt.Errorf("proxy address: %w", err)
+		}
+	}
 	return nil
+}
+
+// ProxyFile is the name, under in/, of the file holding the plugin's proxy
+// address. ProxyFileEnv names the variable that tells Run where it is.
+const (
+	ProxyFile    = "proxy"
+	ProxyFileEnv = "SEAMLINE_PROXY_FILE"
+)
+
+// pluginEnv is the environment the plugin starts with. When the proxy
+// address was delivered as a file, it is read into SEAMLINE_PROXY here and
+// the file is removed, so the plugin sees what it would see under any
+// other runner.
+func pluginEnv() ([]string, error) {
+	env := os.Environ()
+	file := os.Getenv(ProxyFileEnv)
+	if file == "" {
+		return env, nil
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return nil, errors.New("the proxy address file could not be read")
+	}
+	_ = os.Remove(file)
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, ProxyFileEnv+"=") && !strings.HasPrefix(kv, "SEAMLINE_PROXY=") {
+			out = append(out, kv)
+		}
+	}
+	return append(out, "SEAMLINE_PROXY="+strings.TrimSpace(string(raw))), nil
 }
 
 func installHelper(self, dest string) error {
@@ -116,7 +154,11 @@ func Run(workDir string, argv []string) int {
 	} else {
 		cmd := exec.Command(argv[0], argv[1:]...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-		err := cmd.Run()
+		env, err := pluginEnv()
+		if err == nil {
+			cmd.Env = env
+			err = cmd.Run()
+		}
 		var ee *exec.ExitError
 		switch {
 		case err == nil:

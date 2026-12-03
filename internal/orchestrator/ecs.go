@@ -129,6 +129,22 @@ func (r ECSRunner) Run(ctx context.Context, s Spec) (int, error) {
 		}
 	}
 
+	// The proxy address carries the ticket. It travels as a file beside
+	// the job, not as a task override: overrides are recorded in CloudTrail
+	// and shown by DescribeTasks to anyone with read access.
+	tmp, err := os.MkdirTemp("", "seamline-ecs-")
+	if err != nil {
+		return -1, err
+	}
+	defer os.RemoveAll(tmp)
+	proxyFile := filepath.Join(tmp, "proxy")
+	if err := os.WriteFile(proxyFile, []byte(s.ProxyURL+"\n"), 0o600); err != nil {
+		return -1, err
+	}
+	if _, err := r.aws(control, "s3", "cp", proxyFile, bucket+base+"in/"+jobio.ProxyFile, "--only-show-errors"); err != nil {
+		return -1, err
+	}
+
 	creds, err := r.credentials(control)
 	if err != nil {
 		return -1, err
@@ -144,7 +160,8 @@ func (r ECSRunner) Run(ctx context.Context, s Spec) (int, error) {
 		u, err = sigv4.Presign(creds, store, method, base+key, now, ttl)
 		return u
 	}
-	fetchEnv := []kv{{"SEAMLINE_IO_DIR", ecsDir}, {"SEAMLINE_IO_JOB_URL", sign("GET", "in/job.json")}}
+	fetchEnv := []kv{{"SEAMLINE_IO_DIR", ecsDir}, {"SEAMLINE_IO_JOB_URL", sign("GET", "in/job.json")},
+		{"SEAMLINE_IO_PROXY_URL", sign("GET", "in/"+jobio.ProxyFile)}}
 	if s.OpenAPI != "" {
 		fetchEnv = append(fetchEnv, kv{"SEAMLINE_IO_OPENAPI_URL", sign("GET", "in/openapi.json")})
 	}
@@ -156,6 +173,10 @@ func (r ECSRunner) Run(ctx context.Context, s Spec) (int, error) {
 	var pluginVars []kv
 	for _, e := range pluginEnv(s, r.Paths(s)) {
 		name, value, _ := strings.Cut(e, "=")
+		if name == "SEAMLINE_PROXY" {
+			// Where to find it, not what it is.
+			name, value = jobio.ProxyFileEnv, ecsDir+"/in/"+jobio.ProxyFile
+		}
 		pluginVars = append(pluginVars, kv{name, value})
 	}
 	overrides, _ := json.Marshal(map[string]any{"containerOverrides": []map[string]any{
@@ -163,13 +184,8 @@ func (r ECSRunner) Run(ctx context.Context, s Spec) (int, error) {
 		{"name": ecsPlugin, "environment": pluginVars},
 		{"name": ecsCollect, "environment": collectEnv},
 	}})
-	// The overrides carry the ticket and the URLs. They go to the CLI in a
-	// private file, not on its command line, and the file is removed.
-	tmp, err := os.MkdirTemp("", "seamline-ecs-")
-	if err != nil {
-		return -1, err
-	}
-	defer os.RemoveAll(tmp)
+	// The overrides carry the signed URLs. They go to the CLI in a private
+	// file, not on its command line, and the file is removed.
 	overridesFile := filepath.Join(tmp, "overrides.json")
 	if err := os.WriteFile(overridesFile, overrides, 0o600); err != nil {
 		return -1, err
