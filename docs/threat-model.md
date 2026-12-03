@@ -32,7 +32,7 @@ Test identity credentials and live sessions; the scanning network's reach; the p
 | T10 | Fail-open abuse: crash or flood the harness so scans are skipped | Medium | Rate limits, server-side budgets, alert on every fail-open release |
 | T11 | A reused runner still holds the previous job's files | Medium | Wipe the work directory at start and end; new proxy token per job |
 | T12 | A session minted for one app is used on another | Medium | Proxy binds each session to its hosts and token audience |
-| T13 | Exfiltration from the sandbox through evidence, DNS, out-of-band callbacks or prompts | Medium | No DNS from the sandbox; callbacks off by default; evidence size caps; gateway logging |
+| T13 | Exfiltration from the sandbox through evidence, DNS, out-of-band callbacks or prompts | Medium | The sandbox resolves only the stack's own names and the AWS endpoints it needs (a DNS firewall in the AWS reference; internal networks in the local stack); callbacks off by default; evidence size caps; gateway logging |
 | T14 | Evidence exposure | Medium | Per-app access, secret scrubbing, retention limits, separate key |
 | T15 | Real attack traffic disguised as scanner traffic | Medium | Defenders correlate source address with the proxy's job log; no blanket suppression for scanner ranges |
 | T16 | Operator abuse | Medium | Two-person change control, break-glass access to evidence, separate audit log |

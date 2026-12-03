@@ -20,6 +20,12 @@ variable "target_cidr_blocks" {
   type        = list(string)
 }
 
+variable "resolvable_domains" {
+  description = "Names the VPC resolver may answer for, besides this stack's own namespace and this region's AWS endpoints. List your targets' and broker's host names here if the proxy reaches them by name, for example [\"*.staging.example.internal\"]. Every other lookup returns nothing."
+  type        = list(string)
+  default     = []
+}
+
 variable "target_ports" {
   description = "Ports the scope proxy may open to the targets."
   type        = list(number)
@@ -38,6 +44,11 @@ variable "images" {
     harness = string
     io      = string
   })
+
+  validation {
+    condition     = alltrue([for image in values(var.images) : can(regex("@sha256:[0-9a-f]{64}$", image))])
+    error_message = "Name each image by digest (repository@sha256:...), not by tag. A tag can be moved to another image after you have reviewed this one."
+  }
 }
 
 variable "plugins" {

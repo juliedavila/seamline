@@ -33,6 +33,8 @@ The harness uploads the job file to the transit bucket, then starts the task wit
 ## What you must add
 
 - **Routing to your pre-production targets**: a peering connection or transit gateway attachment, and a rule on the targets' side admitting the proxy's security group. Never route this VPC to production.
+- **Names the VPC may resolve.** A DNS firewall answers only for this stack's own namespace and this region's AWS endpoints. If the proxy reaches your targets or broker by name, list those names in `resolvable_domains`.
+- **A way for the harness to read your CI system's signing keys.** To check a pipeline's workload token the harness fetches the issuer's keys, for GitHub from `token.actions.githubusercontent.com`. This VPC has no route to the internet, so that fetch fails and every scan request is refused until you add one: an egress proxy or NAT that allows only the issuer's host, with its name in `resolvable_domains`. Do not give the VPC general internet access to solve this.
 - **TLS and ingress for the harness service.** It listens on plain HTTP inside the VPC. Put a load balancer or gateway with a certificate in front, and make sure your CI runners can reach it.
 - **The identity broker and identity provider**, if you use personas. Pass the broker's address and network range in.
 - **Images.** Build and push `seamline-proxy`, `seamline-io` and each plugin with `deploy/local/Dockerfile` and the plugin Dockerfiles, and the harness with `deploy/aws/Dockerfile.harness`.

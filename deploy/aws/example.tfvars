@@ -1,4 +1,6 @@
-# Example values. Every name, address and ID here is a placeholder.
+# Example values. Every name, address, ID and digest here is a placeholder.
+# Images are named by digest: take each from the release's digest list, or
+# from `docker buildx imagetools inspect` on what you pushed.
 
 availability_zones = ["eu-west-1a", "eu-west-1b"]
 
@@ -7,31 +9,31 @@ target_cidr_blocks          = ["10.20.0.0/16"]
 harness_ingress_cidr_blocks = ["10.30.0.0/24"]
 
 images = {
-  proxy   = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/seamline-proxy:0.1.0"
-  harness = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/seamline-harness:0.1.0"
-  io      = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/seamline-io:0.1.0"
+  proxy   = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/seamline-proxy@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  harness = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/seamline-harness@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  io      = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/seamline-io@sha256:0000000000000000000000000000000000000000000000000000000000000000"
 }
 
 plugins = {
   canary = {
-    image     = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/seamline-plugin-canary:0.1.0"
+    image     = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/seamline-plugin-canary@sha256:0000000000000000000000000000000000000000000000000000000000000000"
     command   = ["/app"]
     read_only = true
     cpu       = 256
     memory    = 512
   }
   persona-swap = {
-    image     = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/seamline-plugin-persona-swap:0.1.0"
+    image     = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/seamline-plugin-persona-swap@sha256:0000000000000000000000000000000000000000000000000000000000000000"
     command   = ["/app"]
     read_only = true
   }
   schemathesis = {
-    image   = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/seamline-plugin-schemathesis:0.1.0"
+    image   = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/seamline-plugin-schemathesis@sha256:0000000000000000000000000000000000000000000000000000000000000000"
     command = ["/usr/local/bin/seamline-plugin"]
     memory  = 2048
   }
   nuclei = {
-    image     = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/seamline-plugin-nuclei:0.1.0"
+    image     = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/seamline-plugin-nuclei@sha256:0000000000000000000000000000000000000000000000000000000000000000"
     command   = ["/usr/local/bin/seamline-plugin"]
     read_only = true
     memory    = 2048
