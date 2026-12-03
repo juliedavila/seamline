@@ -2,7 +2,6 @@
 package main
 
 import (
-	"crypto/x509"
 	"flag"
 	"log/slog"
 	"net/http"
@@ -28,17 +27,9 @@ func main() {
 	}
 	var opts proxy.Options
 	if cfg.UpstreamCAFile != "" {
-		pool, err := x509.SystemCertPool()
-		if err != nil || pool == nil {
-			pool = x509.NewCertPool()
-		}
-		pem, err := os.ReadFile(cfg.UpstreamCAFile)
+		pool, err := proxy.UpstreamRoots(cfg.UpstreamCAFile)
 		if err != nil {
 			fatal(err)
-		}
-		if !pool.AppendCertsFromPEM(pem) {
-			log.Error("startup", "err", "no certificates found in "+cfg.UpstreamCAFile)
-			os.Exit(1)
 		}
 		opts.UpstreamRoots = pool
 	}

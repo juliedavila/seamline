@@ -156,6 +156,8 @@ type Config struct {
 	Listen string `json:"listen"`
 	// UpstreamCAFile is a PEM file of extra certificate authorities to trust
 	// when connecting to targets, for environments with a private CA.
+	// "env:NAME" reads the PEM from an environment variable instead, for
+	// a container with no file system of its own to put it on.
 	UpstreamCAFile string `json:"upstream_ca_file,omitempty"`
 	// Broker is the identity broker that supplies sessions for personas
 	// marked "broker".

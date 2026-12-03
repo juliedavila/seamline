@@ -35,7 +35,7 @@ The scope proxy is the only route from a plugin to anything. This page covers it
 
 **Job credentials.** A plugin uses the proxy with its job ID as the username and its job token as the password: `http://<job_id>:<token>@proxy:8080`. The configuration stores only the token's hash.
 
-**HTTPS.** With `intercept_tls`, the proxy terminates TLS so method, path, budget and persona rules apply to HTTPS exactly as they do to HTTP. It still verifies the target's own certificate (add a private CA with `upstream_ca_file`). The interception CA is created in memory at startup, so its key is never on disk, and it is name-constrained to the hosts in scope: it cannot issue a certificate a client would accept for any other name. Plugins fetch its certificate from `http://proxy:8080/.seamline/ca.pem`. **Only plugin containers should trust it.**
+**HTTPS.** With `intercept_tls`, the proxy terminates TLS so method, path, budget and persona rules apply to HTTPS exactly as they do to HTTP. It still verifies the target's own certificate (add a private CA with `upstream_ca_file`, a file path or `env:NAME` to read the PEM from an environment variable). The interception CA is created in memory at startup, so its key is never on disk, and it is name-constrained to the hosts in scope: it cannot issue a certificate a client would accept for any other name. Plugins fetch its certificate from `http://proxy:8080/.seamline/ca.pem`. **Only plugin containers should trust it.**
 
 Without `intercept_tls`, `CONNECT` is refused unless a job sets `allow_tunnel`, and a tunnel is not inspected.
 

@@ -107,7 +107,11 @@ resource "aws_ecs_task_definition" "proxy" {
     readonlyRootFilesystem = true
     portMappings           = [{ containerPort = 8080, protocol = "tcp" }]
     linuxParameters        = { capabilities = { drop = ["ALL"] } }
-    environment            = [{ name = "SEAMLINE_TICKET_PUBLIC_KEY", value = var.ticket_public_key }]
+    environment = concat(
+      [{ name = "SEAMLINE_TICKET_PUBLIC_KEY", value = var.ticket_public_key }],
+      # A CA certificate is public, so it travels as a plain variable.
+      var.upstream_ca_pem == "" ? [] : [{ name = "SEAMLINE_UPSTREAM_CA", value = var.upstream_ca_pem }],
+    )
     secrets = concat(
       [{ name = "SEAMLINE_PROXY_CONFIG", valueFrom = aws_secretsmanager_secret.proxy_config.arn }],
       var.broker_token_secret_arn == "" ? [] : [{ name = "SEAMLINE_BROKER_TOKEN", valueFrom = var.broker_token_secret_arn }],
