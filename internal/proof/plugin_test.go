@@ -40,6 +40,13 @@ func runPersonaSwap(t *testing.T, app http.Handler, jobPersonas []string, maxReq
 
 func runPersonaSwapWithDoc(t *testing.T, app http.Handler, jobPersonas []string, maxRequests int, openAPI []byte) pluginRun {
 	t.Helper()
+	return runPersonaSwapWithMethods(t, app, jobPersonas, maxRequests, openAPI, nil)
+}
+
+// runPersonaSwapWithMethods also sets the methods the job's scope allows;
+// nil leaves the proxy's default of GET, HEAD and OPTIONS.
+func runPersonaSwapWithMethods(t *testing.T, app http.Handler, jobPersonas []string, maxRequests int, openAPI []byte, methods []string) pluginRun {
+	t.Helper()
 	appSrv := httptest.NewServer(app)
 	t.Cleanup(appSrv.Close)
 	appURL, _ := url.Parse(appSrv.URL)
@@ -47,7 +54,7 @@ func runPersonaSwapWithDoc(t *testing.T, app http.Handler, jobPersonas []string,
 	sum := sha256.Sum256([]byte(jobToken))
 	p, err := proxy.NewWithOptions(proxy.Config{Jobs: []proxy.Policy{{
 		JobID: jobID, TokenSHA256: hex.EncodeToString(sum[:]),
-		AllowedHosts: []string{appURL.Host}, Personas: personas, AllowLoopback: true,
+		AllowedHosts: []string{appURL.Host}, Personas: personas, AllowLoopback: true, Methods: methods,
 	}}}, nil, proxy.Options{LookupEnv: func(k string) (string, bool) { v, ok := demoSessions[k]; return v, ok }})
 	if err != nil {
 		t.Fatal(err)
@@ -267,7 +274,7 @@ func TestIntentIsNeverFetchedFromTheRunningApp(t *testing.T) {
 func TestUndeclaredOperationsAreReported(t *testing.T) {
 	declared := runPersonaSwap(t, demoapi.New().Handler(), allPersonas, 500)
 	s := declared.summary
-	if s.IntentDeclared != 4 || s.IntentTotal != 4 || len(s.Undeclared) != 0 {
+	if s.IntentDeclared != 5 || s.IntentTotal != 5 || len(s.Undeclared) != 0 {
 		t.Fatalf("demo document: declared %d of %d, undeclared %v", s.IntentDeclared, s.IntentTotal, s.Undeclared)
 	}
 	if len(s.IntentDocumentSHA256) != 64 {
@@ -302,7 +309,8 @@ func TestUndeclaredOperationsAreReported(t *testing.T) {
 	}
 	b := bare.summary
 	want := []string{"GET /admin/users", "GET /orders", "GET /orders/{id}", "GET /whoami"}
-	if b.IntentDeclared != 0 || b.IntentTotal != 4 || strings.Join(b.Undeclared, ",") != strings.Join(want, ",") {
+	// Only the reads were stripped; the one write keeps its declaration.
+	if b.IntentDeclared != 1 || b.IntentTotal != 5 || strings.Join(b.Undeclared, ",") != strings.Join(want, ",") {
 		t.Fatalf("stripped document: declared %d of %d, undeclared %v", b.IntentDeclared, b.IntentTotal, b.Undeclared)
 	}
 	if b.IntentDocumentSHA256 == s.IntentDocumentSHA256 {

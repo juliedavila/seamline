@@ -1,7 +1,7 @@
 {
   "spec_version": "0.1",
   "name": "persona-swap",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "kind": "crawler",
   "needs": ["base_url", "openapi", "personas"],
   "runtime": { "max_duration_seconds": 300, "memory_mb": 128 },
