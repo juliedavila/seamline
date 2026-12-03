@@ -32,6 +32,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: scripts/check-pins.sh
+      # The checker itself is checked: each kind of unpinned reference must be caught.
+      - run: scripts/check-pins-test.sh
 
   # The AWS target is not deployed from CI: there is no AWS account behind
   # this repository. This job checks what can be checked without one.

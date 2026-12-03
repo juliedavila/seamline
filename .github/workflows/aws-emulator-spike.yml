@@ -36,8 +36,11 @@ jobs:
           curl -fsSLo aws-emulator_amd64.deb.sig "$base/aws-emulator_amd64.deb.sig"
           curl -fsSLo aws-publishing.asc https://downloads.aws.com/keys/gpg/current.asc
           gpg --import aws-publishing.asc
-          gpg --fingerprint ssm-publishing@amazon.com | tr -d ' ' | grep -q 98BCF336A3BE53B734E967C52E5BF49BD940F624
-          gpg --verify aws-emulator_amd64.deb.sig aws-emulator_amd64.deb
+          # The signature must be valid and made by this exact key. A plain
+          # "gpg --verify" accepts any key in the keyring, and the keyring
+          # was just filled from the same host as the package.
+          gpg --status-fd 1 --verify aws-emulator_amd64.deb.sig aws-emulator_amd64.deb 2>/dev/null |
+            grep -Eq '^\[GNUPG:\] VALIDSIG .*98BCF336A3BE53B734E967C52E5BF49BD940F624'
           sha256sum aws-emulator_amd64.deb
           sudo apt-get install -y ./aws-emulator_amd64.deb
           aws-emulator -v
