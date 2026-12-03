@@ -17,9 +17,29 @@ permissions:
   contents: read
 
 jobs:
-  images:
+  # A pull request that changes this workflow, its script or a Dockerfile
+  # builds every image and publishes nothing. It holds no permission to.
+  dry-run:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Tests pass at this commit
+        run: go test ./...
+      - name: Build every image, publish nothing
+        run: scripts/release-images.sh 0.0.0
+
+  images:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The release environment accepts only version tags and waits for a
+    # reviewer's approval before this job starts.
+    environment: release
     permissions:
       contents: read
       packages: write # push images to the registry
@@ -30,7 +50,6 @@ jobs:
         with:
           fetch-depth: 0 # the next step needs main's history
       - name: The tagged commit is on main
-        if: github.event_name == 'push'
         # Anyone who can push a tag could otherwise publish signed images
         # from a commit that was never reviewed.
         run: |
@@ -44,13 +63,8 @@ jobs:
           go-version-file: go.mod
       - name: Tests pass at this commit
         run: go test ./...
-      - name: Dry run - build every image, publish nothing
-        if: github.event_name == 'pull_request'
-        run: scripts/release-images.sh 0.0.0
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        if: github.event_name == 'push'
       - name: Build, push and sign
-        if: github.event_name == 'push'
         env:
           TOKEN: ${{ github.token }}
           ACTOR: ${{ github.actor }}
@@ -74,7 +88,6 @@ jobs:
           sed -E 's/^(.*)@sha256:([0-9a-f]{64})$/\2  \1/' release-digests.txt > release-checksums.txt
       # Last, so a failure here leaves the images published and signed.
       - name: Attest how each image was built
-        if: github.event_name == 'push'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: release-checksums.txt
