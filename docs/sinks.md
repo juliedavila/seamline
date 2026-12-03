@@ -12,7 +12,7 @@ A run directory on the harness is not somewhere other systems can look. List sin
 
 | Sink | Receives |
 | --- | --- |
-| `s3` | `run.json`, `findings.jsonl`, the gate decision and the OpenAPI document, under `PREFIX/app=APP/env=ENV/date=YYYY-MM-DD/run=RUN_ID/`. That layout can be queried by app, environment and date. Evidence files are stored only with `"include_evidence": true`, because they hold requests and responses from the app |
+| `s3` | `run.json` (which holds the gate's decision), `findings.jsonl` and the OpenAPI document, plus `gate.json` once `seamline gate` has judged the run again, under `PREFIX/app=APP/env=ENV/date=YYYY-MM-DD/run=RUN_ID/`. That layout can be queried by app, environment and date. Evidence files are stored only with `"include_evidence": true`, because they hold requests and responses from the app |
 | `webhook` | A JSON event: run ID, release, status, finding count, the gate's decision with its blocking flaws, and where the files were stored |
 | `sqs` | The same event, as a message |
 

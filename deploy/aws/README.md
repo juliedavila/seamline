@@ -2,7 +2,7 @@
 
 Terraform for running Seamline on ECS Fargate: the harness service, the scope proxy, and one task per plugin per scan.
 
-> **Run once on AWS, in part.** Version 0.1.1 was applied to a test account in one region, scanned a target inside the VPC, and was destroyed. That run passed the [first deployment checks](#first-deployment-checks), with the limits listed under [What the test run covered](#what-the-test-run-covered). CI still only checks that this Terraform is valid, builds the images, and exercises the task layout under Docker. Treat your first deployment as a test and work through the same checks. A separate, opt-in workflow (`aws-emulator-spike.yml`) probes AWS's local emulator with the same AWS calls; an emulator does not evaluate IAM policies, so it is not a substitute for those checks.
+> **Run twice on AWS, in a test account.** The stack was applied in one region, scanned a target inside the VPC, and was destroyed, twice. The first run passed the [first deployment checks](#first-deployment-checks). The second added personas through a broker, TLS interception, the service's HTTP API and sinks, and found four defects that are now fixed. [What the test runs covered](#what-the-test-runs-covered) lists both, and what neither reached. CI still only checks that this Terraform is valid, builds the images, and exercises the task layout under Docker. Treat your first deployment as a test and work through the same checks. A separate, opt-in workflow (`aws-emulator-spike.yml`) probes AWS's local emulator with the same AWS calls; an emulator does not evaluate IAM policies, so it is not a substitute for those checks.
 
 ## What it builds
 
@@ -64,9 +64,9 @@ These are the assumptions that only a real account can confirm. Check them in th
 6. **Containment holds.** From a plugin task, confirm that a target is unreachable except through the proxy and that the internet is unreachable. The local stack's `deploy/local/smoke.sh` shows the checks to repeat.
 7. **Secrets Manager size.** The registry is stored as one secret, which holds up to 64 KB.
 
-## What the test run covered
+## What the test runs covered
 
-One apply of 0.1.1 in a single region, with the images copied into ECR by digest, a deployer role limited to this stack's services, and a demo target running in the same VPC.
+**First run.** One apply of 0.1.1 in a single region, with the images copied into ECR by digest, a deployer role limited to this stack's services, and a demo target running in the same VPC.
 
 | Check | Result |
 | --- | --- |
@@ -78,12 +78,28 @@ One apply of 0.1.1 in a single region, with the images copied into ECR by digest
 | 6. Containment | Passed from a task in the plugin security group: outside names did not resolve, the internet, the target and the harness could not be reached directly, the proxy refused a request with no ticket, and only the ECR and logs endpoints accepted a connection |
 | 7. Secrets Manager size | The registry for one app was under 1 KB |
 
-**Not covered by that run:**
+**Second run.** The same stack with the fixes it led to, plus an identity provider, a policy engine, the broker and an HTTPS target signed by a private CA, all inside the VPC and added by hand as [What you must add](#what-you-must-add) describes.
 
-- Personas and the identity broker. The app had none, so the sign-in check and the broker's network path did not run.
-- TLS interception. The target was plain HTTP inside the VPC.
-- The harness service's HTTP API with a pipeline's workload token. The scan was started with `seamline run` as a one-off task from the harness task definition.
-- Sinks from inside the VPC, more than one plugin in a run, and a target reached over peering or a transit gateway.
+| What | Result |
+| --- | --- |
+| The service's HTTP API | A pipeline's workload token started a run and read it back. Requests with no token, a token that does not verify, another commit, an unlisted profile, a token used twice, and a second run of the same app were each refused with the documented status |
+| Personas | All three signed in through the broker, before and after the plugins |
+| TLS interception | persona-swap, Schemathesis and Nuclei scanned the HTTPS target through the proxy, which verified it against the private CA |
+| Sinks | Every run was stored in S3 and announced on SQS from inside the VPC |
+| An unchanged plan | Empty, after the fix below |
+
+It found four defects, each fixed since:
+
+- The proxy on AWS had no way to trust a private CA. `upstream_ca_pem` is new.
+- Schemathesis refused every connection over intercepted HTTPS, because it was never given the proxy's CA certificate.
+- Every `apply` replaced all task definitions and restarted the proxy and the harness.
+- A broker token stored with a trailing newline failed every sign-in.
+
+**Not covered by either run:**
+
+- A pipeline on GitHub. The workload tokens came from the identity provider inside the VPC, so the route to a CI system's signing keys, and TLS and ingress in front of the harness, are still yours to prove.
+- A target reached over peering or a transit gateway. The target ran in the stack's own VPC.
+- `openapi_source`, the agent plugin, and more than one app or region.
 
 ## Known limits
 
