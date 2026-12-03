@@ -25,6 +25,10 @@ on:
       - internal/plugins/agent/**
       - internal/redact/**
       - internal/proxy/service.go
+      # The stack this workflow starts. A change there broke it once unseen.
+      - deploy/local/compose.yaml
+      - deploy/local/compose.real-model.yaml
+      - deploy/local/proxy.json
       - "!**_test.go"
 
 permissions:
@@ -59,6 +63,7 @@ jobs:
         if: steps.key.outputs.present == 'true'
         run: |
           go run ./cmd/seamline keygen -out deploy/local/keys
+          deploy/local/make-certs.sh
           go build -o "$RUNNER_TEMP/seamline" ./cmd/seamline
           # The proxy holds the key and allows one host and one path.
           jq '.services.model = {host: "api.anthropic.com:443", header: "x-api-key",
@@ -75,6 +80,13 @@ jobs:
         run: |
           docker compose up --build -d
           docker compose --profile plugins build canary agent
+          # A proxy that refused its configuration has exited by now. Say so
+          # here, not as a failed sign-in several steps later.
+          sleep 3
+          if [ -z "$(docker compose ps --status running -q proxy)" ]; then
+            docker compose logs proxy | tail -n 20
+            echo "the scope proxy is not running" >&2; exit 1
+          fi
           # Waits for Keycloak, and proves test sessions are refused elsewhere.
           docker compose run --rm negative-test > /dev/null
       - name: Run the agent with a real model

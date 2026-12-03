@@ -10,6 +10,7 @@
 #   jq '.services.model = {host: "api.anthropic.com:443", header: "x-api-key",
 #        value_env: "SEAMLINE_MODEL_KEY", path_prefixes: ["/v1/messages"]}' \
 #     deploy/local/proxy.json > deploy/local/proxy.real-model.json
+#   deploy/local/make-certs.sh
 #   docker compose -f deploy/local/compose.yaml -f deploy/local/compose.real-model.yaml up --build -d
 services:
   proxy:
