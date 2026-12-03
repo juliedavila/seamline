@@ -13,6 +13,7 @@ This page is for the security or platform engineer who will run Seamline. It des
 | Command | `deploy/local/check.sh` | `seamline run` | `seamline serve` and the GitHub Action | `seamline serve` on ECS |
 | Where plugins run | Docker on your machine | Docker on one host | Docker on one host | One Fargate task per plugin |
 | Where results go | A local directory | A local directory | S3, a signed webhook or SQS | S3, a signed webhook or SQS |
+| Sinks proven | Not used | Not used | The webhook, in CI. S3 and SQS against a stand-in only | Not yet run on AWS |
 | Who holds the signing key | You | The host | The harness service only | The harness service only |
 | Proven in this repository | Yes, in CI on every change | The command is; your app's wiring is yours to check | Yes, in CI, with real GitHub workload tokens | Validated only. Not yet run on AWS |
 
@@ -41,18 +42,18 @@ Follow [Get started](../README.md#get-started) in the README. Nothing is configu
 
 **What you configure.** Each step names the file in `deploy/local/` to copy and change.
 
-1. **Describe the app in the registry** (`registry.json`): its environment's `base_url` and `hosts`, its `personas`, a `canary_path` that answers 2xx only to a signed-in caller, allowed `methods`, `deny_paths` (always include logout and account-closing paths), and a profile listing the plugins and their budgets. Reference: [the registry](pipelines.md#the-registry).
+1. **Describe the app in the registry** (`registry.json`): its environment's `base_url` and `hosts`, its `personas`, a `canary_path` that answers 2xx only to a signed-in caller, allowed `methods`, `deny_paths` (always include logout and account-closing paths), and a profile named `release-fast` listing the plugins and their budgets. Reference: [the registry](pipelines.md#the-registry).
 2. **Give the proxy a matching scope** (`proxy.json`, under `tickets.scopes`): the same app, environment and hosts. The scope is a ceiling, so a ticket asking for more is refused. Set `allowed_issuers` to your non-production issuer. Reference: [job tickets](proxy.md#job-tickets).
 3. **Tell the broker how to sign in** (`broker.json`): the issuer, the app's client ID and redirect URI, and each persona's username and the name of the environment variable holding its password. Reference: [identity broker](broker.md).
 4. **Allow the personas in policy** (`opa/data.json`): the app, its issuer, its environments and its personas.
-5. **Give the proxy a route to the app.** Every network in the local Compose file is internal, so the proxy cannot reach anything outside it. Attach the proxy, and only the proxy, to a network that reaches your pre-production app and nothing in production.
+5. **Give the proxy a route to the app.** Every network in the local Compose file is internal, so the proxy cannot reach anything outside it. Attach the proxy, and only the proxy, to a network that reaches your pre-production app and nothing in production: in your copy of `compose.yaml`, add a second, non-internal network to the `proxy` service alone. In the same copy, remove the demo services (`demo-api`, `keycloak`, `prodlike-api`) and the proxy's fixed demo job. Build the plugin images the registry names with `docker compose --profile plugins build`.
 6. **Create the signing key**: `seamline keygen -out <dir>`. Mount `ticket.pub` into the proxy. Keep `ticket.key` readable only by the account that runs `seamline run`.
 7. **Set a gate policy** for the app, starting with `"mode": "warn"`. Reference: [release gate](gate.md).
 
 **Check it.**
 
 1. Run the negative test against a real production URL: `seamline-broker -config <file> -negative-test`. It must report every session refused.
-2. Scan one release: `seamline run -registry <file> -key <ticket.key> -app <name> -version <v> -commit <sha> -env <env> -openapi <file>`.
+2. Scan one release: `seamline run -registry <file> -key <ticket.key> -app <name> -version <v> -commit <sha> -env <env> -openapi <file> [-profile <name>]`. Without `-profile` it uses the app's `release-fast` profile. Run records go to `-out` (default `seamline-runs`) and what the gate remembers between runs to `-state` (default `seamline-state`).
 3. In the printed run record, confirm `canary.status` and `canary_after.status` are both `complete`. That is the proof every persona could sign in before the plugins ran and still could afterwards. Then read `gate.decision`.
 
 **Limits at this level.** Results stay in a directory on the host. Whoever can run the command can scan any app in the registry. Steps 1 to 5 against an app other than the demo are not exercised by this repository's CI, so treat your first scan as the test of your wiring.
@@ -73,7 +74,7 @@ Follow [Get started](../README.md#get-started) in the README. Nothing is configu
 4. **Send results to a central store** by listing sinks in the registry. Reference: [sinks](sinks.md). A run that cannot be recorded becomes an error, so check the sink before relying on the gate.
 5. **Move each app's gate from `warn` to `enforce`** once its team has seen a few runs and dealt with the first findings. In `enforce`, a confirmed flaw at or above `block_severity` fails the pipeline job.
 
-**Check it.** From a pipeline that is not bound to the app, request a scan and confirm the service answers 403. From the bound pipeline, name a commit other than the one the job is running at and confirm 403. The pipeline checks in `.github/actions/scan/test/pipeline-checks.sh` show the exact requests.
+**Check it.** From a pipeline that is not bound to the app, request a scan and confirm the service answers 403 (or 401, if that pipeline's tokens come from another issuer or audience). From the bound pipeline, name a commit other than the one the job is running at and confirm 403. The pipeline checks in `.github/actions/scan/test/pipeline-checks.sh` show the exact requests.
 
 **Size it.** These are the numbers that bound throughput on one host.
 

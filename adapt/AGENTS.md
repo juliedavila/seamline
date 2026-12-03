@@ -34,7 +34,7 @@ Runner backend, storage, event transport, CI system and its workload identity, i
 
 **Agent plugin and models.** You may point the `model` service at another provider or an internal gateway and change the model, the limits and which apps allow it. Do not give the plugin an API key, do not widen a service to a whole host, do not add tools that reach anything but the target, and do not let a finding count as confirmed without the replay rule.
 
-**Identity provider.** The reference stack uses Keycloak and OPA. To use another provider, set the issuer, client and redirect URI in the broker configuration, and adapt the login step in `internal/broker` if the provider's login page is not a single username-and-password form. Keep the authorization code flow with PKCE; do not switch to the password grant to make the login easier. Never add a production issuer to `allowed_issuers`, in the broker or the proxy, for any reason. Point `negative_tests` at a real production endpoint and schedule the run.
+**Identity provider.** The reference stack uses Keycloak and OPA. To use another provider, set the issuer, client and redirect URI in the broker configuration, and if the provider's login page is not a single username-and-password form, record that in `GAPS.md` as needing an upstream change to `internal/broker` or a patch the operator approves. Keep the authorization code flow with PKCE; do not switch to the password grant to make the login easier. Never add a production issuer to `allowed_issuers`, in the broker or the proxy, for any reason. Point `negative_tests` at a real production endpoint and schedule the run.
 
 ## Procedure
 
@@ -58,7 +58,7 @@ Write `environment.json` in the overlay so it validates against `spec/environmen
 
 ### 3. Map
 
-For each interface (runner, storage, events, CI identity, identity issuer), either select an existing Seamline adapter or write one in the overlay. An adapter is done when the public conformance tests pass against it.
+For each interface (runner, storage, events, CI identity, identity issuer), select an existing Seamline adapter and configure it. Today these are configuration only: the runner is `docker`, `ecs` or `exec`, and the sinks are S3, a webhook or SQS. Seamline has no way to load an adapter from an overlay, so record anything else in `GAPS.md` as needing an upstream change.
 
 ### 4. Re-run the threat model
 
@@ -66,7 +66,7 @@ Work through every threat in `docs/threat-model.md`. For each one, state whether
 
 ### 5. Verify
 
-Run `go test ./...` in Seamline, the conformance tests against your adapters, then the proof tests against the single non-production app the operator named. Record exact commands and results.
+Run `go test ./...` and `deploy/local/check.sh` in Seamline. Then run one `seamline run` against the single non-production app the operator named, and confirm `canary.status` and `canary_after.status` are both `complete` in the run record. Record exact commands and results.
 
 ### 6. Hand over
 

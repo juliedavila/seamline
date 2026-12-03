@@ -26,7 +26,9 @@ An app's gate policy lives in the registry, so the scanned repository cannot set
 | `fail` | A confirmed flaw at or above `block_severity`, or a broken floor rule | 3 |
 | `review` | The release widens who may reach something, or declares an operation that no test persona may call, and security has not approved it | 4 |
 
-In `warn` mode the same decision is reported and nothing is blocked.
+In `warn` mode the same decision is reported and the gate blocks nothing. The exit code then says only whether the scan can be trusted: 0 complete, 2 partial, 1 error.
+
+`block_severity` is on the findings' scale of 1 (informational) to 5 (critical). The default is 4.
 
 **Findings.** One flaw reported by several plugins counts once. Flaws below the threshold, and unconfirmed ones, are warnings.
 
@@ -42,4 +44,4 @@ In `warn` mode the same decision is reported and nothing is blocked.
 
 **When a run turns into an error.** A document becomes the baseline only after a scan that completed, was recorded at every required sink and was accepted by the gate. If a required sink fails after another has taken the result, the run is rewritten as an error and sent to every sink again, so a stored record or event that said `pass` is followed by one that says `error`. The record lists those second deliveries under `corrections`. A receiver should act on the latest event for a run.
 
-Current limits: a new operation is reported but not flagged, so sensitive paths need a floor rule; and the state directory and registry must be writable only by the harness.
+Current limits: a new operation is reported but not flagged, so sensitive paths need a floor rule; and the state directory (`-state`, default `seamline-state`, where the gate keeps what it remembers between runs) and the registry must be writable only by the harness.

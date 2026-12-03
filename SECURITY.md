@@ -32,4 +32,4 @@ The threat model is in [docs/threat-model.md](docs/threat-model.md), with the kn
 
 ## Supported versions
 
-Seamline is early and has no supported release yet. Fixes land on `main`.
+Seamline is early. Only the latest release is supported: fixes land on `main` and ship in the next release.

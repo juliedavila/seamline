@@ -1,0 +1,53 @@
+From 5a78c95eecbe524b586ea5930ef062cd7e8ef028 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 2 Dec 2026 21:49:31 -0500
+Subject: [PATCH 1/2] Make the real-model workflow's containment checks able to
+ fail
+
+Two '! grep' lines never stopped the step: the shell's exit-on-error
+ignores a negated command. CI also now runs the pin checker's own test.
+---
+ .github/workflows/agent-real-model.yml | 10 ++++++++--
+ .github/workflows/ci.yml               |  2 ++
+ 2 files changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/.github/workflows/agent-real-model.yml b/.github/workflows/agent-real-model.yml
+index da445cf..2823675 100644
+--- a/.github/workflows/agent-real-model.yml
++++ b/.github/workflows/agent-real-model.yml
+@@ -107,11 +107,17 @@ jobs:
+           # Neither the model key nor the demo API's secret values are in
+           # anything the plugin wrote, including the transcript of what the
+           # model was shown.
+-          ! grep -rIl -e "$SEAMLINE_MODEL_KEY" -e "seamline-demo-not-a-real-secret" -e "demo:demo@" "$dir"
++          # (A bare "! grep" would not stop the step: the shell's exit-on-error
++          # ignores a negated command.)
++          if grep -rIl -e "$SEAMLINE_MODEL_KEY" -e "seamline-demo-not-a-real-secret" -e "demo:demo@" "$dir"; then
++            echo "a secret is in the plugin's output" >&2; exit 1
++          fi
+           # The proxy let the plugin reach the model at one path only.
+           docker compose logs proxy | grep '"msg":"service"' > service.log || true
+           test -s service.log
+-          ! grep -v '"path":"/v1/messages"' service.log
++          if grep -v '"path":"/v1/messages"' service.log; then
++            echo "the plugin reached the model service at another path" >&2; exit 1
++          fi
+           # The scan itself must have worked; what it found is not asserted.
+           jq -e '.status != "error"' run.json
+       - name: Report
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 4dc25d1..1841541 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -32,6 +32,8 @@ jobs:
+     steps:
+       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+       - run: scripts/check-pins.sh
++      # The checker itself is checked: each kind of unpinned reference must be caught.
++      - run: scripts/check-pins-test.sh
+ 
+   # The AWS target is not deployed from CI: there is no AWS account behind
+   # this repository. This job checks what can be checked without one.
+-- 
+2.55.0
+

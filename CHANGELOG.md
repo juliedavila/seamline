@@ -40,7 +40,7 @@ The first public release. It implements spec 0.1.
 - **Orchestrator and CLI.** `seamline run` turns a release into a run: a sign-in check for every persona, then each plugin with its own job and ticket, then validated findings.
 - **Release gate.** Pass, review, fail or error from the harness's own policy: blocking severity, suppressions that expire, floor rules, and detection of widened access in an app's declared authorization intent.
 - **Harness service and GitHub Action.** `seamline serve` takes scan requests from pipelines that prove their identity with a workload token. An alternative binding reads the commit from a release record, for CI systems that cannot issue per-job tokens.
-- **Sinks.** Every finished run goes to S3, a signed webhook or SQS; a run that cannot be recorded is an error.
+- **Sinks.** Every finished run goes to S3, a signed webhook or SQS; a run that cannot be recorded is an error. The webhook runs in the end-to-end check; S3 and SQS are tested against a stand-in for the AWS CLI.
 - **Plugins.** A sign-in check, persona-swap (authorization flaws), adapters for Schemathesis and Nuclei, and an AI agent with two tools whose claims are confirmed by replay.
 - **Demo API** with four seeded, documented flaws, all found by the plugins.
 
