@@ -24,8 +24,21 @@ jobs:
       contents: read
       packages: write # push images to the registry
       id-token: write # sign them with this workflow's identity
+      attestations: write # record how each image was built
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the next step needs main's history
+      - name: The tagged commit is on main
+        if: github.event_name == 'push'
+        # Anyone who can push a tag could otherwise publish signed images
+        # from a commit that was never reviewed.
+        run: |
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main. Nothing is published."
+            exit 1
+          fi
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -57,3 +70,11 @@ jobs:
             cat release-digests.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          # "image@sha256:hex" lines become "hex  image" for the next step.
+          sed -E 's/^(.*)@sha256:([0-9a-f]{64})$/\2  \1/' release-digests.txt > release-checksums.txt
+      # Last, so a failure here leaves the images published and signed.
+      - name: Attest how each image was built
+        if: github.event_name == 'push'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: release-checksums.txt
