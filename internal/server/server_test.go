@@ -281,3 +281,35 @@ func TestPipelineBindingsAreValidated(t *testing.T) {
 		}
 	}
 }
+
+// Claim: the pipeline does not choose which plugins run. A profile is a
+// list of plugins, so a pipeline gets the default profile, or one the
+// harness has listed for it in the registry.
+func TestAPipelineCannotPickItsOwnProfile(t *testing.T) {
+	deep := func(allowed ...string) func(*orchestrator.Registry) {
+		return func(g *orchestrator.Registry) {
+			app := g.Apps["orders-api"]
+			app.Profiles["release-deep"] = orchestrator.Profile{Plugins: []string{"fake"}, MaxRequests: 10, MaxMinutes: 1}
+			app.Pipeline.Profiles = allowed
+			g.Apps["orders-api"] = app
+		}
+	}
+	ask := func(profile string) server.Request { q := good; q.Profile = profile; return q }
+
+	r := newRig(t, false, deep())
+	if status, out := r.submit(r.token(nil), ask("release-deep")); status != http.StatusForbidden {
+		t.Fatalf("a profile the harness did not list: status %d %v", status, out)
+	}
+	if entries, _ := os.ReadDir(r.runs); len(entries) != 0 {
+		t.Fatal("a refused profile left a run behind")
+	}
+	// Naming the default is the same as naming none.
+	if status, out := r.submit(r.token(nil), ask(orchestrator.DefaultProfile)); status != http.StatusAccepted {
+		t.Fatalf("the default profile, named: status %d %v", status, out)
+	}
+
+	r = newRig(t, false, deep("release-deep"))
+	if status, out := r.submit(r.token(nil), ask("release-deep")); status != http.StatusAccepted {
+		t.Fatalf("a profile the harness listed: status %d %v", status, out)
+	}
+}

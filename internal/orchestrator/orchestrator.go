@@ -164,7 +164,7 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 		return rec, fmt.Errorf("app %q has no environment %q in the registry", rel.App, rel.Env)
 	}
 	if rel.Profile == "" {
-		rel.Profile = "release-fast"
+		rel.Profile = DefaultProfile
 		rec.Release.Profile = rel.Profile
 	}
 	profile, ok := app.Profiles[rel.Profile]
