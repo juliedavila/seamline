@@ -192,3 +192,24 @@ func TestTicketConfigIsValidated(t *testing.T) {
 		t.Error("proxy started with tickets enabled and no key")
 	}
 }
+
+// Claim: a job that has spent its budget stays out of budget, however its
+// ticket is respelled.
+func TestARespelledTicketGetsNoNewBudget(t *testing.T) {
+	r := newTicketRig(t, nil)
+	tok := r.sign(r.claims()) // a budget of 5
+	for i := 0; i < 5; i++ {
+		r.get("run1-swap", tok, "/a", nil)
+	}
+	wantBlocked(t, r.get("run1-swap", tok, "/a", nil), 429, ReasonBudgetExhausted)
+	const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	last := strings.IndexByte(alphabet, tok[len(tok)-1])
+	for name, alias := range map[string]string{
+		"spare bits set": tok[:len(tok)-1] + string(alphabet[last^1]),
+		"a line break":   tok[:len(tok)-3] + "\n" + tok[len(tok)-3:],
+	} {
+		if resp := r.get("run1-swap", alias, "/a", nil); resp.StatusCode != http.StatusProxyAuthRequired {
+			t.Errorf("%s: status %d, want the ticket refused", name, resp.StatusCode)
+		}
+	}
+}

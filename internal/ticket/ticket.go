@@ -86,7 +86,7 @@ func Verify(keys []ed25519.PublicKey, token string, now time.Time, maxTTL time.D
 		return c, errors.New("ticket is malformed")
 	}
 	body, sigPart := token[:dot], token[dot+1:]
-	sig, err := base64.RawURLEncoding.DecodeString(sigPart)
+	sig, err := decodeExact(sigPart)
 	if err != nil || len(sig) != ed25519.SignatureSize {
 		return c, errors.New("ticket is malformed")
 	}
@@ -100,7 +100,7 @@ func Verify(keys []ed25519.PublicKey, token string, now time.Time, maxTTL time.D
 	if !signed {
 		return c, errors.New("ticket signature is not valid")
 	}
-	payload, err := base64.RawURLEncoding.DecodeString(body[len(prefix):])
+	payload, err := decodeExact(body[len(prefix):])
 	if err != nil {
 		return c, errors.New("ticket is malformed")
 	}
@@ -120,6 +120,21 @@ func Verify(keys []ed25519.PublicKey, token string, now time.Time, maxTTL time.D
 		return c, errors.New("ticket claims are incomplete")
 	}
 	return c, nil
+}
+
+// decodeExact decodes base64 and accepts only the one spelling Issue writes.
+// The decoder alone ignores line breaks and the unused bits of the last
+// character, so one ticket would have many spellings, and the proxy, which
+// keeps a job's budget under the ticket's text, would give each a new budget.
+func decodeExact(s string) ([]byte, error) {
+	b, err := base64.RawURLEncoding.Strict().DecodeString(s)
+	if err != nil {
+		return nil, err
+	}
+	if base64.RawURLEncoding.EncodeToString(b) != s {
+		return nil, errors.New("not in canonical form")
+	}
+	return b, nil
 }
 
 // GenerateKey returns a new signing key pair.
