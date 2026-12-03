@@ -68,6 +68,10 @@ const (
 	StatusComplete = "complete"
 	StatusPartial  = "partial"
 	StatusError    = "error"
+	// StatusRunning is on disk from the moment a run starts until it is
+	// judged. A record still saying so after the harness has restarted is
+	// a run that was cut off.
+	StatusRunning = "running"
 )
 
 // PluginResult is what one plugin's job came to.
@@ -221,6 +225,12 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 	}
 	runDir := filepath.Join(outAbs, rec.RunID)
 	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		return rec, err
+	}
+	// The run exists on disk from now on, so a restart cannot lose it.
+	started := rec
+	started.Status = StatusRunning
+	if err := writeRecord(started, runDir); err != nil {
 		return rec, err
 	}
 	rec.FindingsFile = filepath.Join(runDir, "findings.jsonl")
@@ -392,4 +402,42 @@ func HarnessVersion() string {
 		return "unknown"
 	}
 	return version
+
+// Interrupted is the problem recorded for a run the harness did not finish.
+const Interrupted = "the harness stopped while this run was in progress, so the scan did not complete"
+
+// RecoverInterrupted finds runs that were cut off, for example by a restart,
+// records each as an error and tells the sinks. Call it once at startup,
+// before any new run. It returns the IDs of the runs it closed.
+func (o *Orchestrator) RecoverInterrupted(ctx context.Context) ([]string, error) {
+	entries, err := os.ReadDir(o.OutDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var closed []string
+	for _, e := range entries {
+		if !e.IsDir() || !ValidRunID(e.Name()) {
+			continue
+		}
+		runDir := filepath.Join(o.OutDir, e.Name())
+		raw, err := os.ReadFile(filepath.Join(runDir, "run.json"))
+		var rec Record
+		if err != nil || json.Unmarshal(raw, &rec) != nil || rec.Status != StatusRunning {
+			continue
+		}
+		rec.Finished = time.Now().UTC()
+		rec.MarkError(Interrupted)
+		if err := writeRecord(rec, runDir); err != nil {
+			return closed, err
+		}
+		if len(o.Registry.Sinks) > 0 {
+			rec.Deliveries = o.Publish(ctx, rec, runDir, EventRunFinished)
+			_ = writeRecord(rec, runDir)
+		}
+		closed = append(closed, rec.RunID)
+	}
+	return closed, nil
 }

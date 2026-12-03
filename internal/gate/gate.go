@@ -455,28 +455,23 @@ func ReadFindings(file string) ([]Finding, error) {
 		if len(bytes.TrimSpace(sc.Bytes())) == 0 {
 			continue
 		}
-		var doc struct {
-			Severity int `json:"severity_id"`
-			Info     struct {
-				UID   string `json:"uid"`
-				Title string `json:"title"`
-			} `json:"finding_info"`
-			Unmapped struct {
-				Seamline struct {
-					Correlation string `json:"correlation_key"`
-					Confirmed   bool   `json:"confirmed"`
-					Plugin      struct {
-						Name string `json:"name"`
-					} `json:"plugin"`
-				} `json:"seamline"`
-			} `json:"unmapped"`
-		}
+		// Read into a map and take each field by its exact name. That is
+		// how the validator read the line before it was accepted. Decoding
+		// into a struct matches names without regard to case, so a second
+		// key such as "Severity_ID" would override the one that was checked.
+		var doc map[string]any
 		if err := json.Unmarshal(sc.Bytes(), &doc); err != nil {
 			return nil, fmt.Errorf("findings file: %w", err)
 		}
-		s := doc.Unmapped.Seamline
-		out = append(out, Finding{Fingerprint: doc.Info.UID, Correlation: s.Correlation, Title: doc.Info.Title,
-			Severity: doc.Severity, Confirmed: s.Confirmed, Plugin: s.Plugin.Name})
+		info, _ := doc["finding_info"].(map[string]any)
+		unmapped, _ := doc["unmapped"].(map[string]any)
+		seam, _ := unmapped["seamline"].(map[string]any)
+		plugin, _ := seam["plugin"].(map[string]any)
+		str := func(m map[string]any, k string) string { v, _ := m[k].(string); return v }
+		severity, _ := doc["severity_id"].(float64)
+		confirmed, _ := seam["confirmed"].(bool)
+		out = append(out, Finding{Fingerprint: str(info, "uid"), Correlation: str(seam, "correlation_key"), Title: str(info, "title"),
+			Severity: int(severity), Confirmed: confirmed, Plugin: str(plugin, "name")})
 	}
 	return out, sc.Err()
 }

@@ -423,16 +423,39 @@ func normalizeHostPort(hostport, defaultPort string) (string, error) {
 	return net.JoinHostPort(host, port), nil
 }
 
-// pathDenied reports whether urlPath falls under any denied prefix. The path
-// is cleaned first, so "/a/../logout" matches a "/logout" rule. Matching is
-// case-insensitive and on segment boundaries: "/logout" matches "/logout"
-// and "/logout/now" but not "/logout2".
+// pathDenied reports whether urlPath falls under any denied prefix.
+// Matching is case-insensitive and on segment boundaries: "/logout" matches
+// "/logout" and "/logout/now" but not "/logout2".
+//
+// The path is first reduced to what a lenient server would route on,
+// because the app decides what a path means and the proxy cannot ask it:
+//
+//	/a/../logout          dot segments are resolved
+//	/logout;jsessionid=1  a segment ends at ";" (matrix parameters, as Java servers read them)
+//	/logout\x             a backslash is a separator to some servers
+//	/logout.json          a format suffix on the last segment is ignored by some routers
+//
+// Each spelling is denied along with the plain one. This errs toward
+// refusing: a deny rule exists to keep plugins away from a path.
 func pathDenied(denied []string, urlPath string) bool {
-	clean := strings.ToLower(path.Clean("/" + urlPath))
+	segments := strings.Split(strings.ReplaceAll(urlPath, "\\", "/"), "/")
+	for i, seg := range segments {
+		if cut := strings.IndexByte(seg, ';'); cut >= 0 {
+			segments[i] = seg[:cut]
+		}
+	}
+	clean := strings.ToLower(path.Clean("/" + strings.Join(segments, "/")))
+	candidates := []string{clean}
+	// The same path without a format suffix on its last segment.
+	if dot := strings.LastIndexByte(clean, '.'); dot > strings.LastIndexByte(clean, '/')+1 {
+		candidates = append(candidates, clean[:dot])
+	}
 	for _, d := range denied {
 		d = strings.ToLower(path.Clean(d))
-		if d == "/" || clean == d || strings.HasPrefix(clean, d+"/") {
-			return true
+		for _, c := range candidates {
+			if d == "/" || c == d || strings.HasPrefix(c, d+"/") {
+				return true
+			}
 		}
 	}
 	return false
