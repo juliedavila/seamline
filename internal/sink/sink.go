@@ -144,6 +144,11 @@ func Deliver(ctx context.Context, sinks []Config, run Run, opts Options) []Deliv
 	if opts.HTTP == nil {
 		opts.HTTP = &http.Client{Timeout: 15 * time.Second}
 	}
+	// A redirect is not a delivery. Following one can drop the body and
+	// the signature, and the final 2xx would then count as received.
+	noRedirect := *opts.HTTP
+	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	opts.HTTP = &noRedirect
 	if opts.AWS == "" {
 		opts.AWS = "aws"
 	}

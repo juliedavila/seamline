@@ -19,6 +19,8 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/juliedavila/seamline/internal/gate"
@@ -78,11 +80,18 @@ type PluginResult struct {
 	Problem  string          `json:"problem,omitempty"`
 	Summary  json.RawMessage `json:"summary,omitempty"`
 	Dir      string          `json:"dir"`
+	// Image and TaskDefinition say what ran, as the registry named it.
+	// Deployed by digest, they identify the plugin build exactly.
+	Image          string `json:"image,omitempty"`
+	TaskDefinition string `json:"task_definition,omitempty"`
 }
 
 // Record is the account of one run.
 type Record struct {
-	RunID    string        `json:"run_id"`
+	RunID string `json:"run_id"`
+	// Harness is the version of the harness that ran the scan, so that
+	// when a detection flaw is fixed the passes it affected can be listed.
+	Harness  string        `json:"harness_version,omitempty"`
 	Release  Release       `json:"release"`
 	Status   string        `json:"status"`
 	Problem  string        `json:"problem,omitempty"`
@@ -195,6 +204,7 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 	}
 
 	rec.Started = time.Now().UTC()
+	rec.Harness = HarnessVersion()
 	rec.RunID = rel.RunID
 	if rec.RunID == "" {
 		id, err := NewRunID()
@@ -358,4 +368,28 @@ func writeRecord(rec Record, runDir string) error {
 		return err
 	}
 	return os.WriteFile(filepath.Join(runDir, "run.json"), append(data, '\n'), 0o644)
+}
+
+// HarnessVersion is the module version this binary was built from, with the
+// commit when the build recorded one. "unknown" when neither is available.
+func HarnessVersion() string {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return "unknown"
+	}
+	version := info.Main.Version
+	for _, s := range info.Settings {
+		if s.Key == "vcs.revision" && len(s.Value) >= 12 {
+			if version == "" || version == "(devel)" {
+				return s.Value[:12]
+			}
+			if !strings.Contains(version, s.Value[:12]) {
+				return version + "+" + s.Value[:12]
+			}
+		}
+	}
+	if version == "" || version == "(devel)" {
+		return "unknown"
+	}
+	return version
 }

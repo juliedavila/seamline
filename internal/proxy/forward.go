@@ -152,6 +152,7 @@ func (p *Proxy) intercept(w http.ResponseWriter, r *http.Request, j *job, hostpo
 		return
 	}
 	_, _ = client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
+	endAtExpiry(client, j)
 
 	conn := tls.Server(&bufferedConn{Conn: client, r: buf.Reader}, &tls.Config{
 		MinVersion: tls.VersionTLS12,
@@ -215,6 +216,8 @@ func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, j *job, hostport 
 	p.log.Info("tunnel", "decision", "allow", "job", j.policy.JobID, "host", hostport,
 		"note", "encrypted tunnel: methods, paths and personas are not applied")
 	_, _ = client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
+	endAtExpiry(client, j)
+	endAtExpiry(upstream, j)
 
 	done := make(chan struct{}, 2)
 	go func() { _, _ = io.Copy(upstream, buf); done <- struct{}{} }()
@@ -317,3 +320,12 @@ func (l *oneConnListener) Close() error {
 }
 
 func (l *oneConnListener) Addr() net.Addr { return l.conn.LocalAddr() }
+
+// endAtExpiry makes a connection stop working when the job's ticket
+// expires. Expiry is checked when a connection is admitted; without this, a
+// connection opened in time would go on carrying requests after it.
+func endAtExpiry(c net.Conn, j *job) {
+	if !j.expires.IsZero() {
+		_ = c.SetDeadline(j.expires)
+	}
+}
