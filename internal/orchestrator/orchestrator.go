@@ -402,6 +402,7 @@ func HarnessVersion() string {
 		return "unknown"
 	}
 	return version
+}
 
 // Interrupted is the problem recorded for a run the harness did not finish.
 const Interrupted = "the harness stopped while this run was in progress, so the scan did not complete"
