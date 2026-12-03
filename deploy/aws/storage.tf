@@ -51,6 +51,17 @@ resource "aws_s3_bucket_policy" "transit" {
       Action    = "s3:*"
       Resource  = [aws_s3_bucket.transit.arn, "${aws_s3_bucket.transit.arn}/*"]
       Condition = { Bool = { "aws:SecureTransport" = "false" } }
+      },
+      {
+        # Objects move only through this VPC's S3 endpoint. The signed
+        # URLs handed to a task are recorded in CloudTrail and shown by
+        # DescribeTasks; this makes one useless to anyone outside the VPC.
+        Sid       = "ObjectsOnlyThroughTheVPCEndpoint"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = ["s3:GetObject", "s3:PutObject"]
+        Resource  = "${aws_s3_bucket.transit.arn}/*"
+        Condition = { StringNotEquals = { "aws:SourceVpce" = aws_vpc_endpoint.s3.id } }
     }]
   })
 }

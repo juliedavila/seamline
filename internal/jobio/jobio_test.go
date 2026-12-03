@@ -43,7 +43,7 @@ func TestFetchCollectUnpackRoundTrip(t *testing.T) {
 	defer srv.Close()
 
 	task := t.TempDir() // the task's shared volume
-	if err := Fetch(task, srv.URL+"/job.json", srv.URL+"/openapi.json", true); err != nil {
+	if err := Fetch(task, srv.URL+"/job.json", srv.URL+"/openapi.json", "", true); err != nil {
 		t.Fatal(err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(task, "in", "job.json")); string(b) != `{"job_id":"j1"}` {
@@ -96,7 +96,7 @@ func TestFetchFailures(t *testing.T) {
 		"plain HTTP refused":   {"http://example.test/job.json", ""},
 		"bad OpenAPI URL":      {srv.URL + "/job.json", srv.URL + "/missing"},
 	} {
-		err := Fetch(t.TempDir(), c.job, c.doc, name != "plain HTTP refused" && name != "no URL")
+		err := Fetch(t.TempDir(), c.job, c.doc, "", name != "plain HTTP refused" && name != "no URL")
 		if err == nil {
 			t.Errorf("%s: fetch succeeded", name)
 		} else if strings.Contains(err.Error(), "secretsig") {

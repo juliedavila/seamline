@@ -11,6 +11,8 @@
 //	SEAMLINE_IO_DIR          shared directory (default /seamline)
 //	SEAMLINE_IO_JOB_URL      fetch: presigned URL of job.json
 //	SEAMLINE_IO_OPENAPI_URL  fetch: presigned URL of the OpenAPI document (optional)
+//	SEAMLINE_IO_PROXY_URL    fetch: presigned URL of the file holding the plugin's proxy address (optional)
+//	SEAMLINE_PROXY_FILE      run: read SEAMLINE_PROXY from this file, then remove it (optional)
 //	SEAMLINE_IO_OUT_URL      collect: presigned URL to upload the output archive to
 //	SEAMLINE_IO_WAIT_SECONDS collect: how long to wait for the plugin before uploading what there is
 //	SEAMLINE_WORK            run: the plugin's work directory, where the exit marker goes
@@ -37,7 +39,7 @@ func main() {
 	var err error
 	switch {
 	case len(os.Args) == 2 && os.Args[1] == "fetch":
-		err = jobio.Fetch(dir, os.Getenv("SEAMLINE_IO_JOB_URL"), os.Getenv("SEAMLINE_IO_OPENAPI_URL"), allowHTTP)
+		err = jobio.Fetch(dir, os.Getenv("SEAMLINE_IO_JOB_URL"), os.Getenv("SEAMLINE_IO_OPENAPI_URL"), os.Getenv("SEAMLINE_IO_PROXY_URL"), allowHTTP)
 	case len(os.Args) >= 3 && os.Args[1] == "run" && os.Args[2] == "--":
 		os.Exit(jobio.Run(os.Getenv("SEAMLINE_WORK"), os.Args[3:]))
 	case len(os.Args) == 2 && os.Args[1] == "collect":
