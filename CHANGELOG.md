@@ -5,7 +5,6 @@ Notable changes to Seamline. Versions follow [semantic versioning](https://semve
 ## Unreleased
 
 - **First run on AWS.** 0.1.1 was applied to a test account, scanned a target inside the VPC and passed the first deployment checks, without personas, TLS interception or the service's HTTP API. `deploy/aws/README.md` says what was and was not covered.
-- **Every `terraform apply` on AWS restarted the proxy and the harness.** ECS fills in defaults the task definitions left out, so each plan saw a difference and replaced all of them, even with nothing changed. A restart drops request budgets and runs in progress. The defaults are now written out, and a second plan against a live stack is empty.
 - **Opt-in tests against AWS** for the S3 and SQS sinks and for presigned URLs. They are skipped unless a bucket and queue are named in the environment.
 
 ## 0.1.1
