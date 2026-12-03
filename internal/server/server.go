@@ -51,7 +51,9 @@ type Server struct {
 	runs      map[string]*run
 	busy      map[string]string // app/env -> run ID in progress
 	seen      map[string]time.Time
-	base      context.Context
+	// seenLoaded says the list of used tokens has been read from disk.
+	seenLoaded bool
+	base       context.Context
 }
 
 type run struct {
@@ -301,6 +303,11 @@ func (s *Server) reserve(runID, slot string, req Request, binding *orchestrator.
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
+	if err := s.loadSeen(); err != nil {
+		// Without the list a used token could start another run.
+		s.Log.Error("request", "event", "used_tokens_unreadable", "err", err.Error())
+		return &httpError{http.StatusInternalServerError, "the harness cannot read its list of used tokens"}
+	}
 	for id, exp := range s.seen {
 		if now.After(exp) {
 			delete(s.seen, id)
@@ -326,7 +333,7 @@ func (s *Server) reserve(runID, slot string, req Request, binding *orchestrator.
 	if jti == "" {
 		jti = claimString(claims["iat"]) + "/" + req.Commit + "/" + claimString(claims["sub"])
 	}
-	used := binding.Issuer + "\x00" + jti
+	used := usedKey(binding.Issuer, jti)
 	if _, replay := s.seen[used]; replay && binding.CommitFrom != orchestrator.CommitFromReleaseSource {
 		return &httpError{http.StatusConflict, "this workload token has already been used to request a run"}
 	}
@@ -341,6 +348,11 @@ func (s *Server) reserve(runID, slot string, req Request, binding *orchestrator.
 		exp = time.Unix(int64(e), 0).Add(time.Minute)
 	}
 	s.seen[used] = exp
+	if err := s.saveSeen(); err != nil {
+		delete(s.seen, used)
+		s.Log.Error("request", "event", "used_tokens_unwritable", "err", err.Error())
+		return &httpError{http.StatusInternalServerError, "the harness cannot record that this token was used"}
+	}
 	s.busy[slot] = runID
 	s.runs[runID] = &run{app: req.App, done: make(chan struct{})}
 	return nil

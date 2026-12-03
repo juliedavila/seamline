@@ -65,7 +65,7 @@ These are the assumptions that only a real account can confirm. Check them in th
 
 ## Known limits
 
-- One proxy task and one harness task. Budgets, runs in progress and used workload tokens are held in memory.
+- One proxy task and one harness task. Budgets and runs in progress are held in memory. Used workload tokens are also kept in the state directory, which is on the shared file system, so they survive a restart.
 - Plugin output in CloudWatch Logs is not copied into the run directory; the run's `stdout.log` names the task instead.
 - The ECS runner drives the AWS CLI, so the harness image carries it.
 - Presigned URLs are signed with the harness role's temporary credentials and stop working if those expire first.
