@@ -24,6 +24,10 @@ import (
 // PUT on a card and DELETE on a board are always correct.
 type boardsApp struct {
 	flawed bool
+	// jitter makes a board read differently every time, as an app with a
+	// "last viewed" stamp would.
+	jitter bool
+	reads  int
 
 	mu     sync.Mutex
 	boards map[string]map[string]string // board -> {owner, title}
@@ -88,7 +92,12 @@ func (a *boardsApp) Handler() http.Handler {
 			reply(w, 404, map[string]string{"error": "no such board"})
 			return
 		}
-		reply(w, 200, board(r.PathValue("boardId")))
+		out := board(r.PathValue("boardId"))
+		if a.jitter {
+			a.reads++
+			out["viewed"] = fmt.Sprint(a.reads)
+		}
+		reply(w, 200, out)
 	}))
 	mux.HandleFunc("PUT /boards/{boardId}", auth(func(w http.ResponseWriter, r *http.Request, user string) {
 		if !may(r, user) && !a.flawed {

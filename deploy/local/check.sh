@@ -6,7 +6,7 @@
 #   deploy/local/check.sh              every stage, then stop the stack
 #   deploy/local/check.sh up plugins   only the stages named, in that order
 #
-# Stages: up negative smoke plugins run agent down
+# Stages: up negative smoke plugins run tls agent down
 # Needs: docker with compose, go, jq, python3, openssl. Run from anywhere.
 #
 # Each check prints one line. "guard" lines protect a security property of

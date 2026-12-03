@@ -298,12 +298,18 @@
     },
     "gate": {
       "type": "object",
-      "description": "The release decision, when the app has a gate policy. See docs/gate.md for the fields under intent, blocking, warnings and suppressed.",
+      "description": "The release decision, when the app has a gate policy. docs/gate.md explains each part. The API's reduced record keeps decision, mode and blocks_release and empties the rest.",
+      "additionalProperties": false,
       "required": [
         "decision",
         "mode",
         "blocks_release",
-        "reasons"
+        "reasons",
+        "blocking",
+        "warnings",
+        "suppressed",
+        "expired_suppressions",
+        "intent"
       ],
       "properties": {
         "decision": {
@@ -321,12 +327,281 @@
           ]
         },
         "blocks_release": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "True when the mode is enforce and the decision is anything but pass."
         },
         "reasons": {
           "type": "array",
           "items": {
             "type": "string"
+          }
+        },
+        "blocking": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "description": "One flaw: every finding with the same correlation key, from whichever plugins reported it.",
+            "additionalProperties": false,
+            "required": [
+              "correlation_key",
+              "title",
+              "severity",
+              "confirmed",
+              "plugins",
+              "fingerprints"
+            ],
+            "properties": {
+              "correlation_key": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "severity": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "confirmed": {
+                "type": "boolean"
+              },
+              "plugins": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fingerprints": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "description": "Confirmed flaws at or above the blocking severity."
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "description": "One flaw: every finding with the same correlation key, from whichever plugins reported it.",
+            "additionalProperties": false,
+            "required": [
+              "correlation_key",
+              "title",
+              "severity",
+              "confirmed",
+              "plugins",
+              "fingerprints"
+            ],
+            "properties": {
+              "correlation_key": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "severity": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "confirmed": {
+                "type": "boolean"
+              },
+              "plugins": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "fingerprints": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "description": "Flaws below the blocking severity, or unconfirmed."
+        },
+        "suppressed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "fingerprint",
+              "correlation_key",
+              "title",
+              "severity",
+              "confirmed",
+              "plugin",
+              "reason",
+              "approved_by",
+              "expires"
+            ],
+            "properties": {
+              "fingerprint": {
+                "type": "string"
+              },
+              "correlation_key": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "severity": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "confirmed": {
+                "type": "boolean"
+              },
+              "plugin": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "approved_by": {
+                "type": "string"
+              },
+              "expires": {
+                "type": "string",
+                "description": "A date, YYYY-MM-DD."
+              }
+            }
+          }
+        },
+        "expired_suppressions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "fingerprint",
+              "reason",
+              "approved_by",
+              "expires"
+            ],
+            "properties": {
+              "fingerprint": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "approved_by": {
+                "type": "string"
+              },
+              "expires": {
+                "type": "string",
+                "description": "A date, YYYY-MM-DD."
+              }
+            }
+          }
+        },
+        "intent": {
+          "type": "object",
+          "description": "What the gate concluded about declared access.",
+          "additionalProperties": false,
+          "required": [
+            "baseline",
+            "widened",
+            "new_operations",
+            "undeclared",
+            "untestable",
+            "floor_violations",
+            "accepted"
+          ],
+          "properties": {
+            "document_sha256": {
+              "type": "string"
+            },
+            "baseline_sha256": {
+              "type": "string"
+            },
+            "baseline": {
+              "enum": [
+                "previous",
+                "first",
+                "none",
+                "withheld"
+              ],
+              "description": "What the document was compared with: the last accepted document, nothing because this is the first, or nothing because the release had no document. \"withheld\" is what the API's reduced record says."
+            },
+            "widened": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "operation": {
+                    "type": "string"
+                  },
+                  "personas": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "new_operations": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "undeclared": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "untestable": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "approved_by": {
+              "type": "string"
+            },
+            "floor_violations": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "rule",
+                  "operation",
+                  "problem"
+                ],
+                "properties": {
+                  "rule": {
+                    "type": "string"
+                  },
+                  "operation": {
+                    "type": "string"
+                  },
+                  "problem": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "accepted": {
+              "type": "boolean",
+              "description": "This document may become the next baseline."
+            }
           }
         }
       }

@@ -21,7 +21,7 @@ func TestARunCutOffByARestartIsAnError(t *testing.T) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	left := orchestrator.Record{RunID: id, Status: orchestrator.StatusRunning,
+	left := orchestrator.Record{SpecVersion: orchestrator.SpecVersion, RunID: id, Status: orchestrator.StatusRunning,
 		Release: orchestrator.Release{App: "orders-api", Env: "staging", Version: "1.4.0", Commit: sha}}
 	raw, _ := json.Marshal(left)
 	if err := os.WriteFile(filepath.Join(dir, "run.json"), raw, 0o644); err != nil {

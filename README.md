@@ -4,7 +4,7 @@
 
 Seamline is a small harness for running dynamic application security tests (DAST) at release time. A release triggers a job; the harness runs containerized attack plugins against the new build; every plugin emits the same finding objects. Scanners and AI agents are interchangeable plugins. Identity, scope and evidence belong to the harness, not to any plugin.
 
-> **Status: early (spec 0.1).** Everything below works and is verified locally under Docker and in CI. The AWS target (ECS Fargate, Terraform) is validated in CI and has been applied three times to a test account, not yet in production use. Interfaces may still change.
+> **Status: early (spec 1.0, harness not yet 1.0).** Everything below works and is verified locally under Docker and in CI. The AWS target (ECS Fargate, Terraform) is validated in CI and has been applied three times to a test account, not yet in production use. Interfaces may still change.
 
 > **This is an attack tool.** Use it only against systems you own or are authorized to test, and only in pre-production. Read [docs/responsible-use.md](docs/responsible-use.md).
 
@@ -132,7 +132,7 @@ This takes about 10 minutes the first time, most of it building images and waiti
 | Plugins | Persona-swap (authorization flaws), and adapters for Schemathesis and Nuclei | [docs/design.md](docs/design.md#plugin-contract) |
 | Interfaces | The seven interfaces 1.0 freezes, and the compatibility rule | [docs/interfaces.md](docs/interfaces.md) |
 | Agent plugin | An AI model probing the app with two tools, boxed in by the plugin and the proxy | [docs/agent.md](docs/agent.md) |
-| Spec 0.1 | JSON Schemas for the job, plugin manifest, finding and environment profile | `spec/` |
+| Spec 1.0 | JSON Schemas for the job, plugin manifest, finding, environment profile and run record | `spec/` |
 | Demo API | A vulnerable orders API with four seeded, documented flaws | [demo/FLAWS.md](demo/FLAWS.md) |
 | Local stack | Docker Compose reference deployment | [docs/local-stack.md](docs/local-stack.md) |
 | AWS target | ECS Fargate runner and Terraform. Validated in CI; applied three times to a test account | [deploy/aws/README.md](deploy/aws/README.md) |

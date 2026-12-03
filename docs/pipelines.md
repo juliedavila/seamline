@@ -13,7 +13,7 @@ The registry's fields, with `deploy/local/registry.json` as the worked example:
 | `proxy_url` | Where plugins reach the scope proxy |
 | `runner` | How plugins are started: `kind` is `docker`, `ecs` or `exec`, with the Docker `network` or the ECS cluster, subnets, security groups and transit bucket |
 | `canary` | The plugin that runs the sign-in check |
-| `plugins` | Each plugin's `image` (or `task_definition` on ECS, or `command` for `exec`), whether it is `read_only`, and any model `services` it may call |
+| `plugins` | Each plugin's `image` (or `task_definition` on ECS, or `command` for `exec`), whether it is `read_only`, any model `services` it may call with `service_requests` as their budget, and `env`, extra non-secret settings handed to the plugin (names beginning `SEAMLINE_PROXY`, and `SEAMLINE_JOB` and `SEAMLINE_WORK`, are the harness's own and are refused) |
 | `apps.<name>.environments` | Per environment, the `base_url` and the `hosts` a plugin may reach |
 | `apps.<name>.personas`, `canary_path`, `methods`, `deny_paths` | Who the plugins test as, the path that proves a sign-in, and what they may and may not send |
 | `apps.<name>.persona_identities` | Optional. What the app puts in a resource's owner field for each persona's test account, so persona-swap can tell whose a shared resource is ([design](design.md#declaring-authorization-intent)) |
@@ -70,11 +70,11 @@ In `enforce` mode the step fails unless the gate passes. In `warn` mode, or with
 
 | Request | Answer |
 | --- | --- |
-| `POST /v1/runs` with `Authorization: Bearer <workload token>` and a JSON body of `app`, `version`, `commit`, `env`, and optionally `profile`, `openapi` (the document as text) or `release_id` | `202` with `run_id` |
+| `POST /v1/runs` with `Authorization: Bearer <workload token>` and a JSON body of `app`, `version`, `commit`, `env`, and optionally `profile`, `openapi` (the document as text) or `release_id` | `202` with `run_id` and `state` of `running` |
 | `GET /v1/runs/<run_id>` with a fresh token from the same pipeline | `200` with `state` of `running` or `finished`, and the `record` once finished |
 | `GET /healthz` | `200` |
 
-Refusals carry an `error` text: `400` a malformed request, `401` a token that does not verify, `403` a pipeline not bound to the app or naming another commit or profile, `404` an unknown run, `409` a token already used or a scan of that app already running, `429` the harness at its limit, `502` the release record system unreachable.
+Refusals carry an `error` text: `400` a malformed request, `401` a token that does not verify, `403` a pipeline not bound to the app or naming another commit or profile, `404` an unknown run, `409` a token already used or a scan of that app already running, `429` the harness at its limit, with a `Retry-After` header, `500` a fault in the harness, `502` the release record system or the OpenAPI document's source unreachable.
 
 **Profiles.** A profile is a named list of plugins and budgets in the registry. A release is scanned with the app's `release-fast` profile. A pipeline may ask for another one only if the app's binding lists it under `profiles`, for example `"profiles": ["release-deep"]` for a nightly job; any other name is refused with 403. This keeps the choice of plugins with the harness.
 
@@ -96,7 +96,7 @@ Other CI systems that issue OIDC workload tokens fit the same binding: set `issu
 
 Some CI systems give a job no identity of its own. The usual case is a shared build server: every job on it can obtain the same application credential, so a token shows which application is asking, but not which job, branch or commit. A token like that cannot carry the binding above.
 
-**For these pipelines the harness takes one thing from the request, a release ID, and looks the release up itself** in the organization's release record system. The commit and version come from the record. Nothing else the pipeline says is believed.
+**For these pipelines the harness takes one thing from the request, a release ID, and looks the release up itself** in the organization's release record system. The commit and version come from the record; when the record has no version, the run is named after the release ID. Nothing else the pipeline says is believed.
 
 Tell the harness how to read a record, once, in the registry:
 

@@ -35,6 +35,7 @@ func newReleaseRig(t *testing.T) *releaseRig {
 	rr := &releaseRig{}
 	records := map[string]string{
 		"/v1/releases/REL-1042": `{"status":"open","component":{"name":"ledger"},"artifact":{"commit":"` + recordCommit + `","version":"7.2.0"}}`,
+		"/v1/releases/REL-1043": `{"status":"open","component":{"name":"ledger"},"artifact":{"commit":"` + recordCommit + `"}}`,
 		"/v1/releases/REL-0900": `{"status":"closed","component":{"name":"ledger"},"artifact":{"commit":"` + recordCommit + `"}}`,
 		"/v1/releases/REL-2000": `{"status":"open","component":{"name":"payments"},"artifact":{"commit":"` + recordCommit + `"}}`,
 	}

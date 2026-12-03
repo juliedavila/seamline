@@ -18,6 +18,19 @@ Notable changes to Seamline. Versions follow [semantic versioning](https://semve
   - **Plugins ignore job fields they do not know.** The job schema stays exact for the harness that writes it.
   - **The run record has a schema** (`spec/run.schema.json`) and carries `spec_version`.
   - **Each plugin result carries `image_digest`**, the digest of the image that ran, where the runner can learn it.
+- **A second independent review, and what it changed.** Each of these changes behaviour:
+  - **An allowed-personas list no longer switches off the ownership check.** On a path with parameters, persona-swap ran only the role check once an operation had a list, so a list naming every test persona hid a cross-owner flaw. Both checks now run.
+  - **A privileged persona never sends a write**, and the ownership check sends one only as a persona the operation's list allows.
+  - **An accepted write is called confirmed more carefully**: not when the owner's read was already changing by itself, and not on an error other than 404 or 410 after a DELETE. Up to three resources are tried, not one.
+  - **An ID from the app that is not one path segment is dropped**, such as `..`.
+  - **A profile that runs plugins together cannot include one that sends writes.** Such a registry no longer loads.
+  - **The harness ignores finding fields it does not know**, as the compatibility rule says a reader does. Known fields are checked as before.
+  - **`seamline gate` and the service refuse a stored run record that is not `spec_version` 1.x.** Records written by 0.1.1 have none and are refused.
+  - **The run schema describes the whole gate decision**, and the API's reduced record fills every list (empty) with `intent.baseline` of `withheld`. An error record from the service always has a `plugins` list.
+  - **With a release record system, the version a pipeline sends is never used.** Before, it was used when the record had none.
+  - **A command line that does not parse exits 1, not 2.** 2 means a partial scan.
+  - **The agent plugin refuses a step or token limit that is not a positive number.** Before, a typo was read as the default.
+  - **The release workflow did not parse** after the change that attached image digests, so a tag would have published nothing. It is repaired, and CI now lints every workflow, runs static analysis and checks for known vulnerabilities.
 - **Ownership can be declared.** `x-seamline-owner-field` at the root of the OpenAPI document names the field that holds a resource's owner, and `persona_identities` on an app in the registry says who each persona is to the app. persona-swap then tests writes on resources every caller can list, which listings alone cannot judge. The gate flags removing or renaming the field. The job gains an optional `persona_identities` field: plugins built before this release refuse a job that carries it, so rebuild plugin images before setting it. A delete that leaves a resource readable but changed is now confirmed, and IDs are escaped when put in a path.
 - **persona-swap tests nested resources and, when turned on, writes.** It lists each parent collection in turn to reach paths with several parameters. With `SEAMLINE_PERSONA_SWAP_WRITES=1` in the plugin's `env` and the method allowed in the job's scope, it sends PUT, PATCH, POST and DELETE as a persona that should be refused, never as the owner, with deletes last. Listings wrapped under the resource's own name are read. Its intent counts now cover every operation, not only GET, so `intent_total` rises for the same document. Plugin version 0.2.0.
 - **An OpenAPI document with extension fields under `paths` is accepted.** A field such as `x-codegen-contextRoot`, which code generators write, made persona-swap and the gate refuse the whole document. Found by scanning an open-source app that was not built for Seamline; the deployment guide records what else that showed.

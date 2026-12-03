@@ -32,6 +32,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -74,15 +75,26 @@ func usage() {
 	os.Exit(1)
 }
 
+// parse reads a command's flags. A flag that does not parse is exit code 1,
+// "could not start": the flag package's own choice, 2, means a partial scan.
+func parse(fs *flag.FlagSet, args []string) {
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			os.Exit(0)
+		}
+		os.Exit(1)
+	}
+}
+
 func die(err error) {
 	fmt.Fprintln(os.Stderr, "seamline:", err)
 	os.Exit(1)
 }
 
 func keygen(args []string) {
-	fs := flag.NewFlagSet("keygen", flag.ExitOnError)
+	fs := flag.NewFlagSet("keygen", flag.ContinueOnError)
 	out := fs.String("out", ".", "directory to write ticket.key and ticket.pub to")
-	_ = fs.Parse(args)
+	parse(fs, args)
 	pub, priv, err := ticket.GenerateKey()
 	if err != nil {
 		die(err)
@@ -110,7 +122,7 @@ func keygen(args []string) {
 }
 
 func run(args []string) {
-	fs := flag.NewFlagSet("run", flag.ExitOnError)
+	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	registry := fs.String("registry", "", "the harness registry file")
 	keyFile := fs.String("key", os.Getenv("SEAMLINE_TICKET_KEY_FILE"), "the ticket signing key (default $SEAMLINE_TICKET_KEY_FILE)")
 	out := fs.String("out", "seamline-runs", "directory for run output")
@@ -122,7 +134,7 @@ func run(args []string) {
 	fs.StringVar(&rel.Env, "env", "", "pre-production environment the release went to")
 	fs.StringVar(&rel.Profile, "profile", "", "scan profile (default release-fast)")
 	fs.StringVar(&rel.OpenAPIFile, "openapi", "", "the app's OpenAPI document, from the repository at the released commit")
-	_ = fs.Parse(args)
+	parse(fs, args)
 	if *registry == "" || *keyFile == "" || rel.App == "" || rel.Env == "" {
 		usage()
 	}
@@ -176,7 +188,7 @@ func exitCode(status string, d *gate.Decision) int {
 }
 
 func serve(args []string) {
-	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	registry := fs.String("registry", "", "the harness registry file")
 	keyFile := fs.String("key", os.Getenv("SEAMLINE_TICKET_KEY_FILE"), "the ticket signing key (default $SEAMLINE_TICKET_KEY_FILE)")
 	listen := fs.String("listen", "127.0.0.1:8070", "address to listen on")
@@ -185,7 +197,7 @@ func serve(args []string) {
 	out := fs.String("out", "seamline-runs", "directory for run output")
 	state := fs.String("state", "seamline-state", "directory for what the harness remembers between runs")
 	maxRuns := fs.Int("max-concurrent", 4, "most scans in progress at once")
-	_ = fs.Parse(args)
+	parse(fs, args)
 	if *registry == "" || *keyFile == "" {
 		usage()
 	}
@@ -252,11 +264,11 @@ func serve(args []string) {
 }
 
 func regate(args []string) {
-	fs := flag.NewFlagSet("gate", flag.ExitOnError)
+	fs := flag.NewFlagSet("gate", flag.ContinueOnError)
 	registry := fs.String("registry", "", "the harness registry file")
 	runDir := fs.String("run", "", "the run directory to judge again")
 	state := fs.String("state", "seamline-state", "directory for what the harness remembers between runs")
-	_ = fs.Parse(args)
+	parse(fs, args)
 	if *registry == "" || *runDir == "" {
 		usage()
 	}
@@ -264,13 +276,9 @@ func regate(args []string) {
 	if err != nil {
 		die(err)
 	}
-	raw, err := os.ReadFile(filepath.Join(*runDir, "run.json"))
+	rec, err := orchestrator.ReadRecord(filepath.Join(*runDir, "run.json"))
 	if err != nil {
 		die(err)
-	}
-	var rec orchestrator.Record
-	if err := json.Unmarshal(raw, &rec); err != nil {
-		die(fmt.Errorf("run.json: %w", err))
 	}
 	app, ok := reg.Apps[rec.Release.App]
 	if !ok || app.Gate == nil {

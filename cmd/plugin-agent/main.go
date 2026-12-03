@@ -35,8 +35,20 @@ func main() {
 		os.Exit(pluginkit.ExitFailed)
 	}
 	limits := agent.Limits{}
-	limits.MaxSteps, _ = strconv.Atoi(os.Getenv("SEAMLINE_AGENT_MAX_STEPS"))
-	limits.MaxTokens, _ = strconv.Atoi(os.Getenv("SEAMLINE_AGENT_MAX_TOKENS"))
+	// Unset means the default. A value that is not a positive number is a
+	// mistake, and is not quietly read as the default.
+	for name, into := range map[string]*int{"SEAMLINE_AGENT_MAX_STEPS": &limits.MaxSteps, "SEAMLINE_AGENT_MAX_TOKENS": &limits.MaxTokens} {
+		v := os.Getenv(name)
+		if v == "" {
+			continue
+		}
+		n, err := strconv.Atoi(v)
+		if err != nil || n <= 0 {
+			fmt.Fprintf(os.Stderr, "agent: %s must be a positive whole number, not %q\n", name, v)
+			os.Exit(pluginkit.ExitFailed)
+		}
+		*into = n
+	}
 
 	client := &agent.Client{API: api, BaseURL: base, Model: model, MaxTokens: 2048,
 		Send: func(ctx context.Context, url string, headers map[string]string, body []byte) (int, []byte, error) {
