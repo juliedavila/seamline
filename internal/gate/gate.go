@@ -162,12 +162,16 @@ type IntentResult struct {
 	// Baseline says what the document was compared with: "previous" (the
 	// last accepted document), "first" (none existed) or "none" (the release
 	// had no document).
-	Baseline      string           `json:"baseline"`
-	Widened       []intent.Change  `json:"widened"`
-	NewOperations []string         `json:"new_operations"`
-	Undeclared    []string         `json:"undeclared"`
-	ApprovedBy    string           `json:"approved_by,omitempty"`
-	Floor         []FloorViolation `json:"floor_violations"`
+	Baseline      string          `json:"baseline"`
+	Widened       []intent.Change `json:"widened"`
+	NewOperations []string        `json:"new_operations"`
+	Undeclared    []string        `json:"undeclared"`
+	// Untestable lists authenticated operations declared open to no persona
+	// the harness has, so no plugin can test who else gets in. Like
+	// widening, they need an approval.
+	Untestable []string         `json:"untestable"`
+	ApprovedBy string           `json:"approved_by,omitempty"`
+	Floor      []FloorViolation `json:"floor_violations"`
 	// Accepted says this document may become the next baseline.
 	Accepted bool `json:"accepted"`
 }
@@ -201,6 +205,9 @@ type Input struct {
 	// Baseline is the last accepted OpenAPI document for this app and
 	// environment, or nil when there is none.
 	Baseline []byte
+	// Personas are the app's test identities. The gate uses them to spot an
+	// operation whose declaration names nobody the harness can sign in as.
+	Personas []string
 	Now      time.Time
 }
 
@@ -208,7 +215,7 @@ type Input struct {
 func Evaluate(p Policy, in Input) Decision {
 	d := Decision{Mode: p.Mode, Reasons: []string{}, Blocking: []Flaw{}, Warnings: []Flaw{},
 		Suppressed: []Suppressed{}, ExpiredSuppressions: []Suppression{},
-		Intent: IntentResult{Baseline: "none", Widened: []intent.Change{}, NewOperations: []string{}, Undeclared: []string{}, Floor: []FloorViolation{}}}
+		Intent: IntentResult{Baseline: "none", Widened: []intent.Change{}, NewOperations: []string{}, Undeclared: []string{}, Untestable: []string{}, Floor: []FloorViolation{}}}
 	threshold := p.BlockSeverity
 	if threshold == 0 {
 		threshold = 4
@@ -296,6 +303,7 @@ func Evaluate(p Policy, in Input) Decision {
 		} else {
 			d.Intent.DocumentSHA256 = doc.SHA256
 			d.Intent.Undeclared = append(d.Intent.Undeclared, doc.Undeclared()...)
+			d.Intent.Untestable = append(d.Intent.Untestable, doc.Untestable(in.Personas)...)
 			d.Intent.Floor = append(d.Intent.Floor, floorViolations(p.Floor, doc)...)
 			d.Intent.Baseline = "first"
 			if in.Baseline != nil {
@@ -317,7 +325,10 @@ func Evaluate(p Policy, in Input) Decision {
 	} else if len(p.Floor) > 0 {
 		intentProblem = "the policy has floor rules but the release came with no OpenAPI document to check them against"
 	}
-	unapproved := len(d.Intent.Widened) > 0 && d.Intent.ApprovedBy == ""
+	// An operation nobody can be signed in to reach is not tested at all.
+	// Declaring one is the app team's to do and security's to approve, the
+	// same as widening: otherwise an empty list would switch a check off.
+	unapproved := len(d.Intent.Widened)+len(d.Intent.Untestable) > 0 && d.Intent.ApprovedBy == ""
 	// An approval covers widening. It never covers a floor rule: only the
 	// harness can change the floor.
 	d.Intent.Accepted = in.Document != nil && intentProblem == "" && !unapproved && len(d.Intent.Floor) == 0
@@ -343,7 +354,13 @@ func Evaluate(p Policy, in Input) Decision {
 	if n := len(d.Intent.Floor); n > 0 {
 		d.Reasons = append(d.Reasons, fmt.Sprintf("%d floor rule violation(s)", n))
 	}
+	if n := len(d.Intent.Untestable); n > 0 && d.Intent.ApprovedBy == "" {
+		d.Reasons = append(d.Reasons, fmt.Sprintf("%d operation(s) are declared open to no test persona, so their access control was not tested; security must approve document %s", n, d.Intent.DocumentSHA256))
+	} else if n > 0 {
+		d.Reasons = append(d.Reasons, fmt.Sprintf("%d operation(s) declared open to no test persona were not tested, approved by %s", n, d.Intent.ApprovedBy))
+	}
 	switch {
+	case len(d.Intent.Widened) == 0:
 	case unapproved:
 		d.Reasons = append(d.Reasons, fmt.Sprintf("the release widens declared access in %d place(s); security must approve document %s", len(d.Intent.Widened), d.Intent.DocumentSHA256))
 	case len(d.Intent.Widened) > 0:

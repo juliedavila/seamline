@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -49,18 +50,37 @@ func Parse(raw []byte) (Document, error) {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return d, fmt.Errorf("OpenAPI document is not JSON: %w", err)
 	}
-	d.Privileged = stringList(doc[PrivilegedPersonas])
-	paths, _ := doc["paths"].(map[string]any)
+	var err error
+	if d.Privileged, err = stringList(doc[PrivilegedPersonas]); err != nil {
+		return d, fmt.Errorf("%s: %w", PrivilegedPersonas, err)
+	}
+	paths, ok := doc["paths"].(map[string]any)
+	if _, present := doc["paths"]; present && !ok {
+		return d, errors.New("OpenAPI document: paths is not an object")
+	}
 	for path, item := range paths {
-		byMethod, _ := item.(map[string]any)
+		byMethod, ok := item.(map[string]any)
+		if !ok {
+			return d, fmt.Errorf("OpenAPI document: path %s is not an object", path)
+		}
 		for _, m := range methods {
-			op, ok := byMethod[m].(map[string]any)
-			if !ok {
+			raw, present := byMethod[m]
+			if !present {
 				continue
+			}
+			op, ok := raw.(map[string]any)
+			if !ok {
+				return d, fmt.Errorf("OpenAPI document: %s %s is not an object", strings.ToUpper(m), path)
 			}
 			o := Operation{Authenticated: requiresAuth(doc, op)}
 			if v, declared := op[AllowedPersonas]; declared {
-				o.Declared, o.Allowed = true, stringList(v)
+				// A declaration that cannot be read is refused. Reading it as
+				// an empty list would take the operation out of every check.
+				allowed, err := stringList(v)
+				if err != nil {
+					return d, fmt.Errorf("%s %s: %s: %w", strings.ToUpper(m), path, AllowedPersonas, err)
+				}
+				o.Declared, o.Allowed = true, allowed
 			}
 			d.Operations[strings.ToUpper(m)+" "+path] = o
 		}
@@ -91,12 +111,47 @@ func requiresAuth(doc, op map[string]any) bool {
 	return true
 }
 
-func stringList(v any) []string {
-	list, _ := v.([]any)
+// stringList reads a list of persona handles. Anything else is an error:
+// a string, a number or a list holding either is never read as "nobody".
+func stringList(v any) ([]string, error) {
+	if v == nil {
+		return nil, nil
+	}
+	list, ok := v.([]any)
+	if !ok {
+		return nil, errors.New("must be a list of persona names")
+	}
 	var out []string
 	for _, item := range list {
-		if s, ok := item.(string); ok && s != "" {
-			out = append(out, s)
+		s, ok := item.(string)
+		if !ok || s == "" {
+			return nil, errors.New("must be a list of persona names")
+		}
+		out = append(out, s)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// Untestable lists authenticated operations whose declaration names no
+// persona the harness can sign in as. Nobody can reach such an operation
+// to show that it works, so access by others cannot be judged and the
+// operation drops out of authorization testing. personas are the app's test
+// identities; nil means they are not known, and only an empty list counts.
+func (d Document) Untestable(personas []string) []string {
+	var out []string
+	for name, op := range d.Operations {
+		if !op.Authenticated || !op.Declared || contains(op.Allowed, Any) {
+			continue
+		}
+		reachable := false
+		for _, p := range op.Allowed {
+			if personas == nil || contains(personas, p) {
+				reachable = true
+			}
+		}
+		if !reachable {
+			out = append(out, name)
 		}
 	}
 	sort.Strings(out)

@@ -25,7 +25,7 @@ func (o *Orchestrator) Gate(rec Record, runDir string, app App) (*gate.Decision,
 		return nil, errors.New("the gate needs a state directory")
 	}
 	store := gate.Store{Dir: o.StateDir}
-	in := gate.Input{RunStatus: rec.Status, RunProblem: rec.Problem}
+	in := gate.Input{RunStatus: rec.Status, RunProblem: rec.Problem, Personas: app.Personas}
 	var err error
 	if in.Findings, err = gate.ReadFindings(filepath.Join(runDir, "findings.jsonl")); err != nil {
 		return nil, err
