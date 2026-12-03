@@ -27,6 +27,9 @@ func (m *modelStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	m.mu.Unlock()
 	_, _ = io.Copy(io.Discard, r.Body)
 	w.Header().Set("Set-Cookie", "tracking=1")
+	// A service that echoes the caller's key, as some do when debugging.
+	w.Header().Set("X-Debug-Key", r.Header.Get("x-api-key"))
+	w.Header().Set("X-Request-Kind", "messages")
 	_, _ = w.Write([]byte(`{"ok":true}`))
 }
 
@@ -96,6 +99,9 @@ func TestServiceCallGetsTheCredentialFromTheProxy(t *testing.T) {
 	}
 	if resp.Header.Get("Set-Cookie") != "" {
 		t.Fatal("a cookie from the service reached the plugin")
+	}
+	if resp.Header.Get("X-Debug-Key") != "" || resp.Header.Get("X-Request-Kind") != "messages" {
+		t.Fatalf("the service's key came back to the plugin in a header, or a harmless header was dropped: %v", resp.Header)
 	}
 	if s, _ := r.proxy.Stats("run1-agent"); s.ServiceRequests != 1 || s.Requests != 0 {
 		t.Fatalf("service calls must be counted apart from target requests: %+v", s)

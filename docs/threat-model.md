@@ -52,7 +52,7 @@ Test identity credentials and live sessions; the scanning network's reach; the p
 | T10 | One run per app and environment at a time, a cap on concurrent runs, and no replay of a workload token. Request budgets per job, set by the orchestrator and capped by the proxy. A failed sign-in check, a failed plugin or an invalid finding makes the run an error, never a pass |
 | T11 | Partly: a new job ID, ticket and work directory per plugin per run; tickets expire shortly after the plugin's time limit |
 | T12 | A persona's session can be bound to specific hosts, and a job cannot use another job's personas. The broker gives sessions only to a caller holding its token and only for personas the policy allows; plugins have no network route to it |
-| T13 | Partly: sessions never reach the plugin; `Set-Cookie` is stripped from persona responses. Response bodies are not scrubbed |
+| T13 | Partly: sessions never reach the plugin; `Set-Cookie` is stripped from persona responses, and so is any response header that echoes the session or a service key the proxy attached. Response bodies are not scrubbed |
 | T17 | Suppressions live in the harness registry, need a reason, an approver and an expiry date, apply to one fingerprint, lapse on their date, and are ignored if they run more than 180 days. Every run record lists what was suppressed and by whom. Not covered: who may edit the registry |
 
 Everything else is design, not code. Do not rely on a control this document lists unless the code or your own environment provides it.

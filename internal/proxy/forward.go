@@ -100,6 +100,11 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, j *job, hostport
 		// Sessions stay in the proxy: a cookie the app sets for a persona is
 		// not handed to the plugin.
 		resp.Header.Del("Set-Cookie")
+		// Nor is the session the proxy attached, if the app echoes it back.
+		if dropped := dropHeadersCarrying(resp.Header, sessionValue, strings.TrimPrefix(sessionValue, sess.prefix)); len(dropped) > 0 {
+			p.log.Warn("request", "decision", "strip", "job", j.policy.JobID, "host", hostport, "persona", persona,
+				"reason", "the response echoed the persona's session", "headers", dropped)
+		}
 	}
 	for k, vv := range resp.Header {
 		for _, v := range vv {
