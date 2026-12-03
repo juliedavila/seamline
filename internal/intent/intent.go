@@ -20,6 +20,10 @@ import (
 const (
 	AllowedPersonas    = "x-seamline-allowed-personas"
 	PrivilegedPersonas = "x-seamline-privileged-personas"
+	// OwnerField names the field of a resource that holds its owner's
+	// identity. Declaring it also declares that only the owner, and
+	// privileged personas, may write to a resource.
+	OwnerField = "x-seamline-owner-field"
 	// Any is the allowed-persona entry that means every signed-in persona.
 	Any = "*"
 )
@@ -37,6 +41,7 @@ type Operation struct {
 type Document struct {
 	SHA256     string               `json:"sha256"`
 	Privileged []string             `json:"privileged,omitempty"`
+	OwnerField string               `json:"owner_field,omitempty"`
 	Operations map[string]Operation `json:"operations"` // by "METHOD /path"
 }
 
@@ -53,6 +58,13 @@ func Parse(raw []byte) (Document, error) {
 	var err error
 	if d.Privileged, err = stringList(doc[PrivilegedPersonas]); err != nil {
 		return d, fmt.Errorf("%s: %w", PrivilegedPersonas, err)
+	}
+	if v, present := doc[OwnerField]; present {
+		name, isString := v.(string)
+		if !isString || name == "" {
+			return d, fmt.Errorf("%s: must be the name of a field", OwnerField)
+		}
+		d.OwnerField = name
 	}
 	paths, ok := doc["paths"].(map[string]any)
 	if _, present := doc["paths"]; present && !ok {
@@ -183,6 +195,7 @@ const (
 	DeclarationRemoved = "declaration_removed" // an operation lost its allowed list
 	SignInRemoved      = "sign_in_removed"     // an operation stopped requiring a session
 	PrivilegedAdded    = "privileged_added"    // a persona became privileged
+	OwnerFieldChanged  = "owner_field_changed" // the owner field was removed or renamed
 )
 
 // Change is one way the new document allows more than the old one.
@@ -207,6 +220,11 @@ func Compare(old, new Document) Diff {
 	diff := Diff{Widened: []Change{}, NewOperations: []string{}}
 	if added := minus(new.Privileged, old.Privileged); len(added) > 0 {
 		diff.Widened = append(diff.Widened, Change{Kind: PrivilegedAdded, Personas: added})
+	}
+	// Without the field, or with a different one, writes by someone other
+	// than the owner are no longer checked the way they were.
+	if old.OwnerField != "" && new.OwnerField != old.OwnerField {
+		diff.Widened = append(diff.Widened, Change{Kind: OwnerFieldChanged})
 	}
 	names := make([]string, 0, len(new.Operations))
 	for name := range new.Operations {

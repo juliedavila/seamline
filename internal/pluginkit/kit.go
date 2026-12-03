@@ -57,8 +57,11 @@ type Job struct {
 		OpenAPI string `json:"openapi"`
 	} `json:"target"`
 	Personas []string `json:"personas"`
-	Profile  string   `json:"profile"`
-	Budget   struct {
+	// PersonaIdentities says who each persona is to the app, when the
+	// registry gives it.
+	PersonaIdentities map[string]string `json:"persona_identities,omitempty"`
+	Profile           string            `json:"profile"`
+	Budget            struct {
 		MaxRequests int64 `json:"max_requests"`
 		MaxMinutes  int   `json:"max_minutes"`
 	} `json:"budget"`

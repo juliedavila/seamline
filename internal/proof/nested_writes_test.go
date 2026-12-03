@@ -276,7 +276,7 @@ func TestPersonaSwapReadsNestedResources(t *testing.T) {
 func TestPersonaSwapSendsWritesAsAnotherPersona(t *testing.T) {
 	t.Setenv(personaswap.WritesEnv, "1")
 	app := newNotesApp(true)
-	run := runPersonaSwapWithMethods(t, app.Handler(), allPersonas, 500, notesDoc(), writeMethods)
+	run := runPersonaSwapWithMethods(t, app.Handler(), allPersonas, 500, notesDoc(), writeMethods, nil)
 	if run.err != nil || run.summary.Partial {
 		t.Fatalf("plugin: err %v, partial %v", run.err, run.summary.Partial)
 	}
@@ -335,7 +335,7 @@ func TestPersonaSwapSendsWritesAsAnotherPersona(t *testing.T) {
 	// The same app with the checks in place: every write is refused,
 	// nothing changes, nothing is reported.
 	fixedApp := newNotesApp(false)
-	fixed := runPersonaSwapWithMethods(t, fixedApp.Handler(), allPersonas, 500, notesDoc(), writeMethods)
+	fixed := runPersonaSwapWithMethods(t, fixedApp.Handler(), allPersonas, 500, notesDoc(), writeMethods, nil)
 	if fixed.err != nil || len(fixed.findings) != 0 {
 		t.Fatalf("fixed app: err %v, findings %v", fixed.err, keysOf(t, fixed.findings))
 	}

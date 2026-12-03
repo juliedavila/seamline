@@ -40,12 +40,13 @@ func runPersonaSwap(t *testing.T, app http.Handler, jobPersonas []string, maxReq
 
 func runPersonaSwapWithDoc(t *testing.T, app http.Handler, jobPersonas []string, maxRequests int, openAPI []byte) pluginRun {
 	t.Helper()
-	return runPersonaSwapWithMethods(t, app, jobPersonas, maxRequests, openAPI, nil)
+	return runPersonaSwapWithMethods(t, app, jobPersonas, maxRequests, openAPI, nil, nil)
 }
 
 // runPersonaSwapWithMethods also sets the methods the job's scope allows;
 // nil leaves the proxy's default of GET, HEAD and OPTIONS.
-func runPersonaSwapWithMethods(t *testing.T, app http.Handler, jobPersonas []string, maxRequests int, openAPI []byte, methods []string) pluginRun {
+// identities is the job's persona_identities; nil leaves it out.
+func runPersonaSwapWithMethods(t *testing.T, app http.Handler, jobPersonas []string, maxRequests int, openAPI []byte, methods []string, identities map[string]string) pluginRun {
 	t.Helper()
 	appSrv := httptest.NewServer(app)
 	t.Cleanup(appSrv.Close)
@@ -75,6 +76,9 @@ func runPersonaSwapWithMethods(t *testing.T, app http.Handler, jobPersonas []str
 		"target":   map[string]any{"base_url": appSrv.URL, "openapi": docFile},
 		"personas": jobPersonas, "profile": "release-fast",
 		"budget": map[string]any{"max_requests": maxRequests, "max_minutes": 1},
+	}
+	if identities != nil {
+		job["persona_identities"] = identities
 	}
 	raw, _ := json.Marshal(job)
 	jobFile := filepath.Join(work, "job.json")

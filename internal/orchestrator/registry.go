@@ -70,6 +70,9 @@ const MaxParallel = 8
 type App struct {
 	Environments map[string]Environment `json:"environments"`
 	Personas     []string               `json:"personas,omitempty"`
+	// PersonaIdentities says who each persona is to the app: the value the
+	// app puts in a resource's owner field for that test account.
+	PersonaIdentities map[string]string `json:"persona_identities,omitempty"`
 	// CanaryPath is an endpoint that answers 2xx only to a signed-in caller.
 	// Required when the app has personas.
 	CanaryPath string             `json:"canary_path,omitempty"`
@@ -210,6 +213,20 @@ func (r Registry) Validate() error {
 			if err := app.Gate.Validate(); err != nil {
 				return fmt.Errorf("registry: app %q: %w", name, err)
 			}
+		}
+		identities := map[string]string{}
+		for persona, identity := range app.PersonaIdentities {
+			known := false
+			for _, p := range app.Personas {
+				known = known || p == persona
+			}
+			if !known || identity == "" {
+				return fmt.Errorf("registry: app %q: persona_identities needs a non-empty identity for a persona the app lists, got %q", name, persona)
+			}
+			if other, taken := identities[identity]; taken {
+				return fmt.Errorf("registry: app %q: personas %q and %q have the same identity", name, other, persona)
+			}
+			identities[identity] = persona
 		}
 		if len(app.Personas) > 0 && !strings.HasPrefix(app.CanaryPath, "/") {
 			return fmt.Errorf("registry: app %q has personas, so it needs a canary_path", name)
