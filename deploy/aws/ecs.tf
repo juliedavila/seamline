@@ -28,6 +28,19 @@ locals {
   } }
 
   shared = [{ sourceVolume = "seamline", containerPath = "/seamline", readOnly = false }]
+
+  # ECS fills these in when a container leaves them out, and Terraform then
+  # sees a difference on every plan and replaces the task definition, which
+  # restarts the proxy and the harness. Writing them out keeps a plan with
+  # no changes empty.
+  container_defaults = {
+    environment    = []
+    mountPoints    = []
+    portMappings   = []
+    systemControls = []
+    volumesFrom    = []
+  }
+  drop_all = { capabilities = { add = [], drop = ["ALL"] } }
 }
 
 # --- Plugin tasks -------------------------------------------------------
@@ -49,7 +62,7 @@ resource "aws_ecs_task_definition" "plugin" {
     name = "seamline"
   }
 
-  container_definitions = jsonencode([
+  container_definitions = jsonencode([for c in [
     {
       # Downloads the job file and installs the helper on the volume. Runs
       # as root so it can make the work directory writable for the plugin.
@@ -71,7 +84,7 @@ resource "aws_ecs_task_definition" "plugin" {
       essential        = false
       dependsOn        = [{ containerName = "fetch", condition = "SUCCESS" }]
       mountPoints      = local.shared
-      linuxParameters  = { capabilities = { drop = ["ALL"] } }
+      linuxParameters  = local.drop_all
       logConfiguration = local.logs["plugin"]
     },
     {
@@ -86,7 +99,7 @@ resource "aws_ecs_task_definition" "plugin" {
       mountPoints      = local.shared
       logConfiguration = local.logs["plugin"]
     },
-  ])
+  ] : merge(local.container_defaults, c)])
 }
 
 # --- Scope proxy --------------------------------------------------------
@@ -99,14 +112,14 @@ resource "aws_ecs_task_definition" "proxy" {
   memory                   = 1024
   execution_role_arn       = aws_iam_role.execution.arn
 
-  container_definitions = jsonencode([{
+  container_definitions = jsonencode([merge(local.container_defaults, {
     name                   = "proxy"
     image                  = var.images.proxy
     command                = ["-config", "env:SEAMLINE_PROXY_CONFIG"]
     essential              = true
     readonlyRootFilesystem = true
-    portMappings           = [{ containerPort = 8080, protocol = "tcp" }]
-    linuxParameters        = { capabilities = { drop = ["ALL"] } }
+    portMappings           = [{ containerPort = 8080, hostPort = 8080, protocol = "tcp" }]
+    linuxParameters        = local.drop_all
     environment = concat(
       [{ name = "SEAMLINE_TICKET_PUBLIC_KEY", value = var.ticket_public_key }],
       # A CA certificate is public, so it travels as a plain variable.
@@ -117,7 +130,7 @@ resource "aws_ecs_task_definition" "proxy" {
       var.broker_token_secret_arn == "" ? [] : [{ name = "SEAMLINE_BROKER_TOKEN", valueFrom = var.broker_token_secret_arn }],
     )
     logConfiguration = local.logs["proxy"]
-  }])
+  })])
 }
 
 resource "aws_service_discovery_service" "proxy" {
@@ -179,7 +192,7 @@ resource "aws_ecs_task_definition" "harness" {
     }
   }
 
-  container_definitions = jsonencode([{
+  container_definitions = jsonencode([merge(local.container_defaults, {
     name  = "harness"
     image = var.images.harness
     command = [
@@ -189,15 +202,15 @@ resource "aws_ecs_task_definition" "harness" {
     ]
     user            = "65532:65532"
     essential       = true
-    portMappings    = [{ containerPort = 8070, protocol = "tcp" }]
+    portMappings    = [{ containerPort = 8070, hostPort = 8070, protocol = "tcp" }]
     mountPoints     = [{ sourceVolume = "data", containerPath = "/var/lib/seamline", readOnly = false }]
-    linuxParameters = { capabilities = { drop = ["ALL"] } }
+    linuxParameters = local.drop_all
     secrets = [
       { name = "SEAMLINE_REGISTRY", valueFrom = aws_secretsmanager_secret.registry.arn },
       { name = "SEAMLINE_TICKET_KEY", valueFrom = var.ticket_private_key_secret_arn },
     ]
     logConfiguration = local.logs["harness"]
-  }])
+  })])
 }
 
 resource "aws_service_discovery_service" "harness" {
