@@ -241,7 +241,9 @@ func Evaluate(p Policy, in Input) Decision {
 		switch {
 		case err != nil || !in.Now.Before(expires.Add(24*time.Hour)):
 			d.ExpiredSuppressions = append(d.ExpiredSuppressions, s)
-		case expires.Sub(in.Now) > MaxSuppressionDays*24*time.Hour:
+		// A suppression applies through the end of its expiry date, so
+		// that is where its length is measured to.
+		case expires.Add(24*time.Hour).Sub(in.Now) > MaxSuppressionDays*24*time.Hour:
 			// A suppression that runs too long is treated as not there.
 			d.ExpiredSuppressions = append(d.ExpiredSuppressions, s)
 			d.Reasons = append(d.Reasons, fmt.Sprintf("suppression %s is ignored: it runs more than %d days", s.Fingerprint, MaxSuppressionDays))

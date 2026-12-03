@@ -179,6 +179,17 @@ func (v *Verifier) client() *http.Client {
 func (v *Verifier) key(kid string) (*rsa.PublicKey, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	// A cached key is trusted for an hour. After that the issuer is asked
+	// again, so a key it has withdrawn stops being accepted. If the issuer
+	// cannot be reached the old set serves for up to a day.
+	if v.keys != nil && time.Since(v.fetched) > keyTTL {
+		if keys, err := FetchKeys(v.client(), v.Issuer); err == nil {
+			v.keys, v.fetched = keys, time.Now()
+		} else if time.Since(v.fetched) > keyStaleLimit {
+			v.keys = nil
+			return nil, fmt.Errorf("fetch issuer keys: %w", err)
+		}
+	}
 	if k, ok := v.keys[kid]; ok {
 		return k, nil
 	}
@@ -195,6 +206,13 @@ func (v *Verifier) key(kid string) (*rsa.PublicKey, error) {
 	}
 	return nil, errors.New("token is signed with a key the issuer does not publish")
 }
+
+// How long a fetched key set is used before the issuer is asked again, and
+// how long it may still serve when the issuer cannot be reached.
+var (
+	keyTTL        = time.Hour
+	keyStaleLimit = 24 * time.Hour
+)
 
 // Discovery is the part of an issuer's metadata Seamline uses.
 type Discovery struct {

@@ -158,6 +158,9 @@ type Broker struct {
 
 	mu    sync.Mutex
 	cache map[string]Session
+	// signIn holds one lock per app and persona, so a slow identity
+	// provider delays only that persona and not every other app's sign-in.
+	signIn map[string]*sync.Mutex
 }
 
 // DeniedError is a refusal by rule or policy, as opposed to a failure.
@@ -233,17 +236,39 @@ func (b *Broker) SessionFor(ctx context.Context, req Request) (Session, error) {
 	}
 
 	key := req.App + "/" + req.Persona
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if s, ok := b.cache[key]; ok && time.Until(time.Unix(s.ExpiresAt, 0)) > time.Minute {
+	cached := func() (Session, bool) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		s, ok := b.cache[key]
+		return s, ok && time.Until(time.Unix(s.ExpiresAt, 0)) > time.Minute
+	}
+	if s, ok := cached(); ok {
 		return s, nil
+	}
+	// One sign-in at a time for this persona; others are not held up.
+	b.mu.Lock()
+	if b.signIn == nil {
+		b.signIn = map[string]*sync.Mutex{}
+	}
+	one := b.signIn[key]
+	if one == nil {
+		one = &sync.Mutex{}
+		b.signIn[key] = one
+	}
+	b.mu.Unlock()
+	one.Lock()
+	defer one.Unlock()
+	if s, ok := cached(); ok {
+		return s, nil // signed in while this request waited
 	}
 	s, err := b.login(ctx, app, id.Username, b.passwords[key])
 	if err != nil {
 		b.log.Error("login", "app", req.App, "persona", req.Persona, "err", err.Error())
 		return Session{}, err
 	}
+	b.mu.Lock()
 	b.cache[key] = s
+	b.mu.Unlock()
 	b.log.Info("login", "app", req.App, "persona", req.Persona, "issuer", s.Issuer, "expires_at", s.ExpiresAt)
 	return s, nil
 }
