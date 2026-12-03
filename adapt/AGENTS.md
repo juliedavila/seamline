@@ -30,7 +30,7 @@ These are not tailorable. If the environment cannot meet one, record it in the g
 
 Runner backend, storage, event transport, CI system and its workload identity, identity provider product, profiles, budgets, deny lists, and findings consumers.
 
-**AWS.** `deploy/aws` is a starting point that has not been run on AWS; follow its first deployment checks. You may change instance sizes, add a load balancer, or move state to other storage. Do not give plugin tasks a task role, do not add a NAT or internet gateway to their subnets, do not hand the storage URLs to the plugin container, and never route the VPC to production.
+**AWS.** `deploy/aws` is a starting point that has been run in a test account only; follow its first deployment checks. You may change instance sizes, add a load balancer, or move state to other storage. Do not give plugin tasks a task role, do not add a NAT or internet gateway to their subnets, do not hand the storage URLs to the plugin container, and never route the VPC to production.
 
 **Agent plugin and models.** You may point the `model` service at another provider or an internal gateway and change the model, the limits and which apps allow it. Do not give the plugin an API key, do not widen a service to a whole host, do not add tools that reach anything but the target, and do not let a finding count as confirmed without the replay rule.
 
