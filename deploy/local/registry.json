@@ -75,6 +75,16 @@
           "max_requests": 500,
           "max_minutes": 5
         },
+        "release-together": {
+          "plugins": [
+            "persona-swap",
+            "schemathesis",
+            "nuclei"
+          ],
+          "max_requests": 500,
+          "max_minutes": 5,
+          "parallel": 3
+        },
         "release-deep": {
           "plugins": [
             "agent"

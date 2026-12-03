@@ -55,7 +55,16 @@ type Profile struct {
 	Plugins     []string `json:"plugins"`
 	MaxRequests int64    `json:"max_requests"`
 	MaxMinutes  int      `json:"max_minutes"`
+	// Parallel is how many of the profile's plugins run at the same time.
+	// 0 or 1 runs them one after another, in the order listed. Plugins that
+	// run together send their traffic together, and one that changes data
+	// can change what another sees, so raise it only for a target that
+	// can take both.
+	Parallel int `json:"parallel,omitempty"`
 }
+
+// MaxParallel is the most plugins one run may have in progress at once.
+const MaxParallel = 8
 
 // App is everything the harness knows about one application.
 type App struct {
@@ -209,7 +218,16 @@ func (r Registry) Validate() error {
 			if len(p.Plugins) == 0 || p.MaxRequests <= 0 || p.MaxMinutes <= 0 {
 				return fmt.Errorf("registry: app %q profile %q needs plugins, max_requests and max_minutes", name, pname)
 			}
+			if p.Parallel < 0 || p.Parallel > MaxParallel {
+				return fmt.Errorf("registry: app %q profile %q: parallel must be between 0 and %d", name, pname, MaxParallel)
+			}
+			listed := map[string]bool{}
 			for _, plugin := range p.Plugins {
+				// Each plugin has one directory in a run, named after it.
+				if listed[plugin] {
+					return fmt.Errorf("registry: app %q profile %q lists plugin %q twice", name, pname, plugin)
+				}
+				listed[plugin] = true
 				def, ok := r.Plugins[plugin]
 				if !ok {
 					return fmt.Errorf("registry: app %q profile %q names unknown plugin %q", name, pname, plugin)

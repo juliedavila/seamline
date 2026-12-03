@@ -16,11 +16,13 @@ import (
 	"errors"
 	"fmt"
 	"github.com/juliedavila/seamline/internal/envname"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/juliedavila/seamline/internal/gate"
@@ -275,11 +277,12 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 	}
 
 	rec.Status = StatusComplete
-	for _, name := range profile.Plugins {
-		res := o.runJob(ctx, j, pluginJob{
-			name: name, plugin: o.Registry.Plugins[name],
-			maxRequests: profile.MaxRequests, maxMinutes: profile.MaxMinutes, findings: all,
-		})
+	results, err := o.runPlugins(ctx, j, profile, all)
+	if err != nil {
+		return rec, err
+	}
+	for i, res := range results {
+		name := profile.Plugins[i]
 		rec.Plugins = append(rec.Plugins, res)
 		rec.Findings += res.Findings
 		switch {
@@ -304,6 +307,72 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 		}
 	}
 	return o.finish(rec, runDir, app)
+}
+
+// runPlugins runs the profile's plugins, up to profile.Parallel at a time,
+// and returns their results in the order the profile lists them. Each
+// plugin's findings are kept apart while it runs and joined in that same
+// order afterwards, so the record and the findings file read the same
+// however the plugins overlapped.
+func (o *Orchestrator) runPlugins(ctx context.Context, j jobParams, profile Profile, all *os.File) ([]PluginResult, error) {
+	limit := profile.Parallel
+	if limit < 1 {
+		limit = 1
+	}
+	results := make([]PluginResult, len(profile.Plugins))
+	parts := make([]*os.File, len(profile.Plugins))
+	defer func() {
+		for _, part := range parts {
+			if part != nil {
+				part.Close()
+				os.Remove(part.Name())
+			}
+		}
+	}()
+	for i := range profile.Plugins {
+		part, err := os.CreateTemp(j.runDir, ".findings-*")
+		if err != nil {
+			return nil, err
+		}
+		parts[i] = part
+	}
+	slots := make(chan struct{}, limit)
+	var wg sync.WaitGroup
+	// A panic in a plugin's goroutine would end the process, past whatever
+	// the caller does to turn a failed run into an error. It is carried
+	// back and raised again here, on the caller's own goroutine.
+	var panicked any
+	var once sync.Once
+	for i, name := range profile.Plugins {
+		slots <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			defer func() {
+				if p := recover(); p != nil {
+					once.Do(func() { panicked = p })
+				}
+			}()
+			results[i] = o.runJob(ctx, j, pluginJob{
+				name: name, plugin: o.Registry.Plugins[name],
+				maxRequests: profile.MaxRequests, maxMinutes: profile.MaxMinutes, findings: parts[i],
+			})
+		}()
+	}
+	wg.Wait()
+	if panicked != nil {
+		panic(panicked)
+	}
+	for _, part := range parts {
+		if _, err := part.Seek(0, io.SeekStart); err != nil {
+			return nil, err
+		}
+		if _, err := io.Copy(all, part); err != nil {
+			return nil, err
+		}
+	}
+	return results, nil
 }
 
 // MarkError makes a run an error and takes its gate decision with it. A

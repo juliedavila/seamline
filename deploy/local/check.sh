@@ -151,7 +151,8 @@ stage_run() {
 stage_tls() {
   [ -x "$SEAMLINE" ] || build_harness
   run="$WORK/run-tls.json"
-  SCAN_ENV=local-tls scan "$run" deploy/local/registry.json
+  # The three plugins also run at the same time here, each in its own container.
+  SCAN_ENV=local-tls scan "$run" deploy/local/registry.json -profile release-together
   guard "over intercepted TLS, all three personas still sign in" has "$run" \
     '.release.env == "local-tls" and .canary.status == "complete"'
   check "over intercepted TLS, all three plugins find the same four flaws" has "$run" \
@@ -160,6 +161,8 @@ stage_tls() {
     '[.plugins[] | select(.plugin == "schemathesis") | .summary | .requests > 0 and .authenticated_responses > 0] == [true]'
   guard "the gate reaches the same verdict as over plain HTTP" has "$run" \
     '.gate.decision == "fail" and .gate.blocks_release'
+  check "the plugins ran together and are recorded in the order the profile lists" has "$run" \
+    '.release.profile == "release-together" and [.plugins[].plugin] == ["persona-swap", "schemathesis", "nuclei"]'
 }
 
 stage_agent() {
