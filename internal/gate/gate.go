@@ -71,10 +71,7 @@ type Policy struct {
 	Mode string `json:"mode"`
 	// BlockSeverity is the lowest OCSF severity (1 informational to 5
 	// critical) that blocks a release. Default 4, high.
-	BlockSeverity int `json:"block_severity,omitempty"`
-	// AllowPartial lets a run that stopped early still be judged on what it
-	// found. By default a partial run is an error.
-	AllowPartial    bool             `json:"allow_partial,omitempty"`
+	BlockSeverity   int              `json:"block_severity,omitempty"`
 	Floor           []FloorRule      `json:"floor,omitempty"`
 	Suppressions    []Suppression    `json:"suppressions,omitempty"`
 	IntentApprovals []IntentApproval `json:"intent_approvals,omitempty"`
@@ -221,8 +218,6 @@ func Evaluate(p Policy, in Input) Decision {
 	untrusted := ""
 	switch {
 	case in.RunStatus == "complete":
-	case in.RunStatus == "partial" && p.AllowPartial:
-		d.Reasons = append(d.Reasons, "the scan stopped early; it is judged on what it covered")
 	case in.RunStatus == "partial":
 		untrusted = "the scan stopped early, so its coverage is incomplete"
 	default:
