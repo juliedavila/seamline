@@ -118,6 +118,9 @@ func writeJobFile(file string, j jobParams, pj pluginJob, jobID, openAPI string)
 		"personas": personas, "profile": j.rel.Profile,
 		"budget": map[string]any{"max_requests": pj.maxRequests, "max_minutes": pj.maxMinutes},
 	}
+	if len(j.app.PersonaIdentities) > 0 {
+		job["persona_identities"] = j.app.PersonaIdentities
+	}
 	raw, _ := json.MarshalIndent(job, "", "  ")
 	var doc any
 	_ = json.Unmarshal(raw, &doc)

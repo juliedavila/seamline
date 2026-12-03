@@ -77,9 +77,17 @@ One limit applies whoever writes the declaration: ownership is inferred from wha
 - An accepted write is the finding. It is confirmed when the owner then reads the resource back changed or gone, and unconfirmed when the document has no read for that path.
 - Run it against an environment whose data you can lose. A flawed DELETE deletes.
 
+**Declaring who owns a resource.** Many apps let every signed-in caller list and read every resource and restrict only writes. Listings then say nothing about ownership. Two declarations fill the gap:
+
+- In the document, at the root: `"x-seamline-owner-field": "owner"` names the field of a resource that holds its owner's identity. Declaring it also declares that only the owner, and privileged personas, may write to a resource.
+- In the registry, on the app: `"persona_identities": {"customer_basic": "alice", "customer_other": "bob"}` says what the app puts in that field for each test account. It reaches plugins in the job as `persona_identities`.
+
+With both, a write is sent by a persona the owner field does not name. The field is read from the resource's listing entry, then from the resource itself, then from each parent: a note with no owner of its own belongs to whoever owns its project. Reads are still judged by listings, because a resource another persona can list is one it is meant to read. Removing or renaming the owner field in a later release is flagged by the gate for security review, like removing any other declaration.
+
 **What it still does not test.** Each case is listed per operation under `operations_skipped`, with the reason:
 
-- **Resources every persona can list.** Ownership is inferred from listings. Where everyone lists everything and only writes are owner-only, there is nothing to tell an owner by, so neither reads nor writes across owners are judged. This is the largest gap.
+- **Shared resources with no declared owner.** Without `x-seamline-owner-field`, ownership is inferred from listings, and a resource every persona can list has no owner to swap.
+- **Resources owned by nobody in the job.** An owner field that names an account other than a test persona is left alone.
 - **Resources nobody owns yet.** A freshly installed app has nothing to swap. Seed test data for each persona first.
 - **Writes the app answers with neither a refusal nor a success.** An app that checks the body before the caller answers an empty write with 400, which says nothing about who may call it.
 - **Operations with no declaration and no path parameter**, and parameters with no listing operation above them.

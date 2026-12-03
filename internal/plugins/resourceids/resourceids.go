@@ -9,6 +9,48 @@ import (
 	"strings"
 )
 
+// Field returns a string field of the listed item whose ID is id, or of the
+// body itself when it is one object and not a listing. It is how a plugin
+// reads who a resource belongs to.
+func Field(body []byte, param, id, field string) string {
+	var v any
+	if json.Unmarshal(body, &v) != nil {
+		return ""
+	}
+	items, ok := v.([]any)
+	if obj, isObj := v.(map[string]any); isObj {
+		for _, key := range []string{"items", "data", "results"} {
+			if arr, isArr := obj[key].([]any); isArr {
+				items, ok = arr, true
+				break
+			}
+		}
+		if !ok {
+			if items = onlyObjectArray(obj); items != nil {
+				ok = true
+			}
+		}
+		if !ok {
+			return idString(obj[field])
+		}
+	}
+	for _, item := range items {
+		obj, isObj := item.(map[string]any)
+		if !isObj {
+			continue
+		}
+		for _, key := range []string{param, "id"} {
+			if got := idString(obj[key]); got != "" {
+				if got == id {
+					return idString(obj[field])
+				}
+				break
+			}
+		}
+	}
+	return ""
+}
+
 // FromCollection pulls resource IDs out of a collection response: a JSON array
 // of objects, or an object wrapping one. The wrapper's key is "items",
 // "data" or "results", or else the only field that holds an array of

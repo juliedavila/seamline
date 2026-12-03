@@ -16,6 +16,7 @@ The registry's fields, with `deploy/local/registry.json` as the worked example:
 | `plugins` | Each plugin's `image` (or `task_definition` on ECS, or `command` for `exec`), whether it is `read_only`, and any model `services` it may call |
 | `apps.<name>.environments` | Per environment, the `base_url` and the `hosts` a plugin may reach |
 | `apps.<name>.personas`, `canary_path`, `methods`, `deny_paths` | Who the plugins test as, the path that proves a sign-in, and what they may and may not send |
+| `apps.<name>.persona_identities` | Optional. What the app puts in a resource's owner field for each persona's test account, so persona-swap can tell whose a shared resource is ([design](design.md#declaring-authorization-intent)) |
 | `apps.<name>.profiles` | Named lists of `plugins` with `max_requests` and `max_minutes`. A release is scanned with `release-fast` unless another is named, so every app needs a profile with that name. `parallel` (optional, up to 8) runs that many of the profile's plugins at the same time; without it they run one after another. The record and the findings file keep the listed order either way. Plugins that run together send their traffic together, and one that writes data can change what another reads, so use it for a target that can take both |
 | `apps.<name>.allow_services` | Model services this app's plugins may use |
 | `apps.<name>.gate` | The [release gate](gate.md) policy |

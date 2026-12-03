@@ -83,6 +83,11 @@
         "pattern": "^[a-z][a-z0-9_]*$"
       }
     },
+    "persona_identities": {
+      "description": "Who each persona is to the app: the value the app puts in a resource's owner field for that test account. Optional.",
+      "type": "object",
+      "additionalProperties": { "type": "string", "minLength": 1 }
+    },
     "profile": {
       "type": "string",
       "minLength": 1

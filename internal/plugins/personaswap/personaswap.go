@@ -28,6 +28,14 @@
 //	x-seamline-allowed-personas     on an operation: only these may call it
 //	                                (["*"] means any persona in the job)
 //	x-seamline-privileged-personas  at the root: may read other owners' data
+//	x-seamline-owner-field          at the root: the field of a resource that
+//	                                names its owner; only the owner and
+//	                                privileged personas may write to it
+//
+// Many apps let every caller list every resource and restrict only writes.
+// Listings then say nothing about ownership, and the owner field does: the
+// harness's registry says who each persona is to the app, and a resource
+// whose owner field names a persona belongs to that persona.
 //
 // The document is read from a file the harness supplies from the repository
 // at the released commit. It is never fetched from the running app, which is
@@ -41,6 +49,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -107,6 +116,8 @@ type runner struct {
 	k          *pluginkit.Kit
 	ctx        context.Context
 	privileged map[string]bool
+	ownerField string            // the document's x-seamline-owner-field
+	personaOf  map[string]string // identity in an owner field -> persona
 	writes     bool
 	lists      map[string]bool                // GET path templates in the document
 	cache      map[string]*pluginkit.Response // GET answers, by persona and path
@@ -128,6 +139,11 @@ func Run(ctx context.Context, k *pluginkit.Kit) (Summary, error) {
 	}
 	for _, p := range doc.Privileged {
 		r.privileged[p] = true
+	}
+	r.ownerField = doc.OwnerField
+	r.personaOf = map[string]string{}
+	for persona, identity := range k.Job.PersonaIdentities {
+		r.personaOf[identity] = persona
 	}
 	r.writes = os.Getenv(WritesEnv) == "1"
 	r.sum.WritesEnabled = r.writes
@@ -328,7 +344,8 @@ func fill(template string, values []string) string {
 	n := 0
 	for i, seg := range segs {
 		if isParam(seg) && n < len(values) {
-			segs[i] = values[n]
+			// IDs come from the app's own answers and can hold anything.
+			segs[i] = url.PathEscape(values[n])
 			n++
 		}
 	}
@@ -402,6 +419,80 @@ func (r *runner) listsChain(persona string, lv []level, chain []string) (bool, e
 type owned struct {
 	owner string
 	chain []string
+	basis string // how the owner is known, for the finding's text
+}
+
+// inJob says whether the persona is one of this job's.
+func (r *runner) inJob(persona string) bool {
+	for _, p := range r.k.Job.Personas {
+		if p == persona {
+			return true
+		}
+	}
+	return false
+}
+
+// ownerOf reads who a resource belongs to from the document's owner field.
+// It looks at the resource's own listing entry, then at the resource
+// itself, then does the same for each parent: a note with no owner of its
+// own belongs to whoever owns its project. It returns a persona of this
+// job, or "".
+func (r *runner) ownerOf(persona string, lv []level, chain []string) (string, error) {
+	for i := len(lv) - 1; i >= 0; i-- {
+		resp, err := r.list(persona, fill(lv[i].collection, chain[:i]))
+		if err != nil {
+			return "", err
+		}
+		identity := ""
+		if resp.OK() {
+			identity = resourceids.Field(resp.Body, lv[i].param, chain[i], r.ownerField)
+		}
+		if one := lv[i].collection + "/{" + lv[i].param + "}"; identity == "" && r.lists[one] {
+			resp, err := r.list(persona, fill(one, chain[:i+1]))
+			if err != nil {
+				return "", err
+			}
+			if resp.OK() {
+				identity = resourceids.Field(resp.Body, lv[i].param, chain[i], r.ownerField)
+			}
+		}
+		if identity == "" {
+			continue
+		}
+		if p := r.personaOf[identity]; r.inJob(p) {
+			return p, nil
+		}
+		return "", nil // owned by someone who is not a persona in this job
+	}
+	return "", nil
+}
+
+// ownedByField finds resources whose owner field names a persona of this
+// job. Any persona's listing will do to find them.
+func (r *runner) ownedByField(lv []level) ([]owned, error) {
+	var out []owned
+	seen := map[string]bool{}
+	for _, p := range r.k.Job.Personas {
+		chains, err := r.chains(p, lv, maxIDsPerPersona)
+		if err != nil {
+			return nil, err
+		}
+		for _, chain := range chains {
+			key := strings.Join(chain, "/")
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			owner, err := r.ownerOf(p, lv, chain)
+			if err != nil {
+				return nil, err
+			}
+			if owner != "" {
+				out = append(out, owned{owner: owner, chain: chain, basis: "whose " + r.ownerField + " field names"})
+			}
+		}
+	}
+	return out, nil
 }
 
 // ownedBy finds resources for the template that exactly one persona lists.
@@ -431,7 +522,7 @@ func (r *runner) ownedBy(lv []level) ([]owned, error) {
 				}
 			}
 			if !shared {
-				out = append(out, owned{owner: p, chain: chain})
+				out = append(out, owned{owner: p, chain: chain, basis: "listed only by"})
 			}
 		}
 	}
@@ -464,6 +555,25 @@ func (r *runner) withResources(op operation, declared bool) error {
 			return nil
 		}
 		return r.functionLevel(op, concrete)
+	}
+	if op.method != "GET" && r.ownerField != "" {
+		// The document says who owns a resource, and that only the owner
+		// writes to it. That is better evidence than a listing. Reads stay
+		// with listings: a resource another persona can list is one it is
+		// meant to read.
+		if len(r.personaOf) == 0 {
+			r.skip(op, "the document names an owner field, but the registry gives no persona_identities to match it with")
+			return nil
+		}
+		targets, err := r.ownedByField(lv)
+		if err != nil {
+			return err
+		}
+		if len(targets) == 0 {
+			r.skip(op, "no listed resource has an owner field that names a persona in this job")
+			return nil
+		}
+		return r.crossOwnerWrite(op, lv, targets)
 	}
 	targets, err := r.ownedBy(lv)
 	if err != nil {
@@ -734,7 +844,7 @@ func (r *runner) crossOwnerWrite(op operation, lv []level, targets []owned) erro
 			switch {
 			case op.method == "DELETE" && !after.OK():
 				confirmed, effect = true, "The owner can no longer read it."
-			case op.method != "DELETE" && after.OK() && !bytes.Equal(after.Body, before.Body):
+			case after.OK() && !bytes.Equal(after.Body, before.Body):
 				confirmed, effect = true, "What the owner reads back has changed."
 			default:
 				effect = "The app accepted the write, but what the owner reads back did not change."
@@ -748,8 +858,8 @@ func (r *runner) crossOwnerWrite(op operation, lv []level, targets []owned) erro
 			CWE:      "CWE-639",
 			Method:   op.method,
 			Path:     op.path,
-			Description: fmt.Sprintf("%s on a resource listed only by persona %s answered successfully for persona %s. %s",
-				op.name(), t.owner, other, effect),
+			Description: fmt.Sprintf("%s on a resource %s persona %s answered successfully for persona %s. %s",
+				op.name(), t.basis, t.owner, other, effect),
 			Parameter:     lv[len(lv)-1].param,
 			Persona:       other,
 			Authenticated: true,
