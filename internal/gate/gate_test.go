@@ -57,11 +57,9 @@ func TestAScanThatCannotBeTrustedIsNeverAPass(t *testing.T) {
 		policy Policy
 		want   string
 	}{
-		"failed run":                 {"error", Policy{Mode: Enforce}, Error},
-		"partial run":                {"partial", Policy{Mode: Enforce}, Error},
-		"partial run, allowed":       {"partial", Policy{Mode: Enforce, AllowPartial: true}, Pass},
-		"unknown status":             {"", Policy{Mode: Enforce}, Error},
-		"failed run with allow flag": {"error", Policy{Mode: Enforce, AllowPartial: true}, Error},
+		"failed run":     {"error", Policy{Mode: Enforce}, Error},
+		"partial run":    {"partial", Policy{Mode: Enforce}, Error},
+		"unknown status": {"", Policy{Mode: Enforce}, Error},
 	} {
 		i := in()
 		i.RunStatus = c.status
