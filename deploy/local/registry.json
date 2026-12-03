@@ -42,6 +42,12 @@
           "hosts": [
             "demo-api:9000"
           ]
+        },
+        "local-tls": {
+          "base_url": "https://demo-api:9443",
+          "hosts": [
+            "demo-api:9443"
+          ]
         }
       },
       "personas": [

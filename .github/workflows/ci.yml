@@ -95,6 +95,8 @@ jobs:
         run: deploy/local/check.sh plugins
       - name: Scan a release with the orchestrator
         run: deploy/local/check.sh run
+      - name: Scan the same release over intercepted TLS
+        run: deploy/local/check.sh tls
       - name: Agent plugin against a scripted model
         run: deploy/local/check.sh agent
       # The pipeline path, for real: the harness service is bound to this
