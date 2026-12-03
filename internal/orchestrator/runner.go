@@ -168,7 +168,12 @@ func (r DockerRunner) Run(ctx context.Context, s Spec) (int, error) {
 	// Stopping the docker CLI does not stop the container, so on timeout
 	// the container is killed by name.
 	cmd.Cancel = func() error {
-		kill := exec.Command(r.binary(), "kill", "seamline-"+s.JobID)
+		// Bounded: a daemon that does not answer must not hold the run,
+		// and with it the app's slot, for good.
+		killCtx, done := context.WithTimeout(context.Background(), 20*time.Second)
+		defer done()
+		kill := exec.CommandContext(killCtx, r.binary(), "kill", "seamline-"+s.JobID)
+		kill.WaitDelay = 5 * time.Second
 		_ = kill.Run()
 		return cmd.Process.Kill()
 	}

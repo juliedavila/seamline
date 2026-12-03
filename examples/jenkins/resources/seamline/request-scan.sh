@@ -62,7 +62,7 @@ printf '{"app":"%s","env":"%s","release_id":"%s","profile":"%s"}' \
 # The token goes to curl in a file, not on its command line, where other
 # processes on the build agent could read it.
 printf 'header = "Authorization: Bearer %s"\n' "$(token)" > "$work/auth"
-code="$(curl -sS -o "$work/submit.json" -w '%{http_code}' -X POST "$url/v1/runs" \
+code="$(curl -sS --connect-timeout 10 --max-time 60 -o "$work/submit.json" -w '%{http_code}' -X POST "$url/v1/runs" \
   -K "$work/auth" -H 'Content-Type: application/json' --data-binary "@$work/request.json")" || code=000
 if [ "$code" != 202 ]; then
   reason="$(sed -n 's/.*"error":"\([^"]*\)".*/\1/p' "$work/submit.json" 2> /dev/null || true)"
@@ -76,7 +76,7 @@ echo "seamline: run $run_id started for release $SEAMLINE_RELEASE_ID"
 deadline=$(($(date +%s) + ${SEAMLINE_TIMEOUT_MINUTES:-30} * 60))
 while :; do
   printf 'header = "Authorization: Bearer %s"\n' "$(token)" > "$work/auth"
-  code="$(curl -sS -o "$work/status.json" -w '%{http_code}' "$url/v1/runs/$run_id" -K "$work/auth")" || code=000
+  code="$(curl -sS --connect-timeout 10 --max-time 60 -o "$work/status.json" -w '%{http_code}' "$url/v1/runs/$run_id" -K "$work/auth")" || code=000
   if [ "$code" != 200 ]; then
     echo "seamline: could not read run $run_id (HTTP $code)" >&2
     exit 1
