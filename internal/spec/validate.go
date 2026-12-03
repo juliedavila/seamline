@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"regexp"
 	"sort"
+	"strings"
 
 	schemas "github.com/juliedavila/seamline/spec"
 )
@@ -180,8 +181,23 @@ func hasType(doc any, t string) bool {
 	return false
 }
 
+// ValidateNamedAsReader is ValidateNamed for whoever reads a document a
+// newer writer may have produced: fields the schema does not know are
+// ignored, and everything else is checked. Writers use ValidateNamed, so
+// that what they write is exactly what the schema allows.
+func ValidateNamedAsReader(name string, doc any) ([]string, error) {
+	problems, err := ValidateNamed(name, doc)
+	var kept []string
+	for _, p := range problems {
+		if !strings.Contains(p, ": unknown field ") {
+			kept = append(kept, p)
+		}
+	}
+	return kept, err
+}
+
 // ValidateNamed validates doc against one of the embedded Seamline schemas:
-// "job", "plugin", "finding" or "environment".
+// "job", "plugin", "finding", "environment" or "run".
 func ValidateNamed(name string, doc any) ([]string, error) {
 	raw, err := schemas.FS.ReadFile(name + ".schema.json")
 	if err != nil {

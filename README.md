@@ -130,6 +130,7 @@ This takes about 10 minutes the first time, most of it building images and waiti
 | Release gate | Pass, review, fail or error, from the harness's policy; flags widened access | [docs/gate.md](docs/gate.md) |
 | Sinks | Sends every finished run to S3, a signed webhook or SQS | [docs/sinks.md](docs/sinks.md) |
 | Plugins | Persona-swap (authorization flaws), and adapters for Schemathesis and Nuclei | [docs/design.md](docs/design.md#plugin-contract) |
+| Interfaces | The seven interfaces 1.0 freezes, and the compatibility rule | [docs/interfaces.md](docs/interfaces.md) |
 | Agent plugin | An AI model probing the app with two tools, boxed in by the plugin and the proxy | [docs/agent.md](docs/agent.md) |
 | Spec 0.1 | JSON Schemas for the job, plugin manifest, finding and environment profile | `spec/` |
 | Demo API | A vulnerable orders API with four seeded, documented flaws | [demo/FLAWS.md](demo/FLAWS.md) |

@@ -1,0 +1,59 @@
+{
+  "spec_version": "1.0",
+  "run_id": "r20260115t101500-0123456789ab",
+  "harness_version": "1.0.0",
+  "release": {
+    "app": "orders-api",
+    "version": "1.4.2",
+    "commit": "9f3c1e7",
+    "env": "qa",
+    "profile": "release-fast",
+    "openapi_from": "harness"
+  },
+  "status": "complete",
+  "started": "2026-01-15T10:15:00Z",
+  "finished": "2026-01-15T10:17:12Z",
+  "canary": {
+    "plugin": "canary",
+    "job_id": "r20260115t101500-0123456789ab-canary",
+    "status": "complete",
+    "exit_code": 0,
+    "findings": 0,
+    "dir": "seamline-runs/r20260115t101500-0123456789ab/canary",
+    "image": "registry.example.test/seamline/plugin-canary@sha256:4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f",
+    "image_digest": "sha256:4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f"
+  },
+  "plugins": [
+    {
+      "plugin": "persona-swap",
+      "job_id": "r20260115t101500-0123456789ab-persona-swap",
+      "status": "complete",
+      "exit_code": 0,
+      "findings": 1,
+      "summary": {
+        "plugin": "persona-swap",
+        "requests": 10
+      },
+      "dir": "seamline-runs/r20260115t101500-0123456789ab/persona-swap",
+      "image": "registry.example.test/seamline/plugin-persona-swap@sha256:4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f",
+      "image_digest": "sha256:4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f4f"
+    }
+  ],
+  "findings": 1,
+  "findings_file": "seamline-runs/r20260115t101500-0123456789ab/findings.jsonl",
+  "gate": {
+    "decision": "fail",
+    "mode": "enforce",
+    "blocks_release": true,
+    "reasons": [
+      "1 confirmed flaw(s) at or above severity 4"
+    ]
+  },
+  "deliveries": [
+    {
+      "sink": "s3",
+      "ok": true,
+      "location": "s3://seamline-runs/orders-api/qa/r20260115t101500-0123456789ab/"
+    }
+  ]
+}

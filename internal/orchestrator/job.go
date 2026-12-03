@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -39,6 +40,12 @@ type pluginJob struct {
 	readOnly    bool              // hold the job to read-only methods whatever the app allows
 	findings    *os.File          // the run's findings file; nil when findings are not kept
 }
+
+// SpecVersion is the version of the spec this harness writes: jobs, and
+// the events sent to sinks. Readers accept any version with the same major.
+const SpecVersion = "1.0"
+
+var imageDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 
 var readOnlyMethods = []string{"GET", "HEAD", "OPTIONS"}
 
@@ -84,8 +91,15 @@ func (o *Orchestrator) runJob(ctx context.Context, j jobParams, pj pluginJob) Pl
 
 	runCtx, cancel := context.WithTimeout(ctx, sp.Timeout+allowance)
 	defer cancel()
+	var digest string
+	sp.ImageDigest = &digest
 	code, runErr := o.Runner.Run(runCtx, sp)
 	res.ExitCode = code
+	// A runner's word for what ran is recorded only in the one shape a
+	// digest has.
+	if imageDigest.MatchString(digest) {
+		res.ImageDigest = digest
+	}
 
 	// The plugin could write to its work directory, so what it left there
 	// is read as hostile input: plain files only, within a size limit.
@@ -112,7 +126,7 @@ func writeJobFile(file string, j jobParams, pj pluginJob, jobID, openAPI string)
 		personas = []string{}
 	}
 	job := map[string]any{
-		"spec_version": "0.1", "job_id": jobID,
+		"spec_version": SpecVersion, "job_id": jobID,
 		"release":  map[string]any{"app": j.rel.App, "version": j.rel.Version, "commit": j.rel.Commit, "env": j.rel.Env},
 		"target":   target,
 		"personas": personas, "profile": j.rel.Profile,

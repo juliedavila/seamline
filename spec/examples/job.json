@@ -1,5 +1,5 @@
 {
-  "spec_version": "0.1",
+  "spec_version": "1.0",
   "job_id": "01JDEXAMPLE0000000000000000",
   "release": {
     "app": "orders-api",

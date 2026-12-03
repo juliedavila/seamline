@@ -86,7 +86,7 @@ func TestBrokeredSessionsEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw, _ := json.Marshal(map[string]any{
-		"spec_version": "0.1", "job_id": "01JDBROKER",
+		"spec_version": "1.0", "job_id": "01JDBROKER",
 		"release":  map[string]any{"app": "orders-api", "version": "1.0.0", "commit": "abcdef1", "env": "qa"},
 		"target":   map[string]any{"base_url": app.URL, "openapi": docFile},
 		"personas": allPersonas, "profile": "release-fast",

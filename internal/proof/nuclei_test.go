@@ -83,7 +83,7 @@ func runNuclei(t *testing.T, app http.Handler) (nuclei.Summary, error, []map[str
 	_ = os.WriteFile(filepath.Join(templates, "t.yaml"), []byte("id: t\n"), 0o644)
 
 	job := map[string]any{
-		"spec_version": "0.1", "job_id": "01JDPROOF",
+		"spec_version": "1.0", "job_id": "01JDPROOF",
 		"release":  map[string]any{"app": "orders-api", "version": "1.0.0", "commit": "abcdef1", "env": "qa"},
 		"target":   map[string]any{"base_url": appSrv.URL},
 		"personas": allPersonas, "profile": "release-fast",

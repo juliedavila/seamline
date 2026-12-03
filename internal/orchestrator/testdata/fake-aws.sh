@@ -67,7 +67,9 @@ case "$1 $2" in
     echo '{"tasks":[{"lastStatus":"RUNNING","containers":[{"name":"fetch","exitCode":0},{"name":"plugin"},{"name":"collect"}]}]}'
     exit 0
   fi
-  container() { if [ -f "$state/exit.$1" ]; then echo "{\"name\":\"$1\",\"exitCode\":$(cat "$state/exit.$1")}"; else echo "{\"name\":\"$1\"}"; fi; }
+  # Each container reports its own image digest, as ECS does.
+  digest() { case "$1" in fetch) c=a ;; plugin) c=1 ;; *) c=b ;; esac; printf 'sha256:'; printf "%064d" 0 | tr 0 "$c"; }
+  container() { if [ -f "$state/exit.$1" ]; then echo "{\"name\":\"$1\",\"imageDigest\":\"$(digest "$1")\",\"exitCode\":$(cat "$state/exit.$1")}"; else echo "{\"name\":\"$1\"}"; fi; }
   echo "{\"tasks\":[{\"lastStatus\":\"STOPPED\",\"stoppedReason\":\"Essential container in task exited\",\"containers\":[$(container fetch),$(container plugin),$(container collect)]}]}"
   ;;
 "ecs stop-task")

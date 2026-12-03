@@ -23,7 +23,7 @@ func load(t *testing.T, path string) any {
 	return v
 }
 
-var names = []string{"job", "plugin", "finding", "environment"}
+var names = []string{"job", "plugin", "finding", "environment", "run"}
 
 func TestSchemasUseOnlySupportedKeywords(t *testing.T) {
 	for _, n := range names {

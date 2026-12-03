@@ -94,11 +94,20 @@ type PluginResult struct {
 	// Deployed by digest, they identify the plugin build exactly.
 	Image          string `json:"image,omitempty"`
 	TaskDefinition string `json:"task_definition,omitempty"`
+	// ImageDigest is the sha256 digest of the plugin image that ran, as
+	// the runner learned it: the digest in the image reference or the one
+	// the container platform reports. For a docker image that was built
+	// locally and never pushed it is the image ID. Empty when the runner
+	// could not learn it, and for the exec runner, which runs no image.
+	ImageDigest string `json:"image_digest,omitempty"`
 }
 
 // Record is the account of one run.
 type Record struct {
-	RunID string `json:"run_id"`
+	// SpecVersion is the version of the spec the record follows
+	// (spec/run.schema.json).
+	SpecVersion string `json:"spec_version"`
+	RunID       string `json:"run_id"`
 	// Harness is the version of the harness that ran the scan, so that
 	// when a detection flaw is fixed the passes it affected can be listed.
 	Harness  string        `json:"harness_version,omitempty"`
@@ -136,6 +145,9 @@ type Spec struct {
 	ProxyURL string
 	Env      map[string]string // extra environment for the plugin
 	Timeout  time.Duration
+	// ImageDigest, when set, is where a runner writes the digest of the
+	// image it ran, if it learns it.
+	ImageDigest *string
 }
 
 // Paths says where a plugin sees its files.
@@ -176,7 +188,7 @@ var safeName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 // could not start; a run that started and went wrong is a Record with
 // StatusError.
 func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
-	rec := Record{Release: rel, Plugins: []PluginResult{}}
+	rec := Record{SpecVersion: SpecVersion, Release: rel, Plugins: []PluginResult{}}
 	app, ok := o.Registry.Apps[rel.App]
 	if !ok {
 		return rec, fmt.Errorf("app %q is not in the registry", rel.App)

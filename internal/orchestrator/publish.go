@@ -109,7 +109,7 @@ func (o *Orchestrator) Publish(ctx context.Context, rec Record, runDir, eventTyp
 			if stored == nil {
 				stored = []string{}
 			}
-			ev := Event{Type: eventType, Version: "0.1", RunID: rec.RunID, Release: rec.Release, Status: rec.Status,
+			ev := Event{Type: eventType, Version: SpecVersion, RunID: rec.RunID, Release: rec.Release, Status: rec.Status,
 				Problem: rec.Problem, Finished: rec.Finished, Findings: rec.Findings, Stored: stored}
 			if g := rec.Gate; g != nil {
 				blocking := g.Blocking
