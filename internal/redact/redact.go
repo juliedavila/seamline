@@ -41,6 +41,11 @@ var rules = []rule{
 	{kind: "card", re: regexp.MustCompile(`\b(?:\d[ -]?){12,18}\d\b`), keep: luhn},
 }
 
+// marker matches a value that is a redaction marker and nothing else. A
+// value that merely starts with marker text is still a secret: treating it
+// as already redacted would let anyone switch redaction off by prefixing.
+var marker = regexp.MustCompile(`^\[redacted:[a-z-]+\]$`)
+
 // Text returns s with everything that matches a known shape replaced by a
 // marker such as [redacted:email].
 func Text(s string) string {
@@ -50,19 +55,19 @@ func Text(s string) string {
 			if r.keep != nil && !r.keep(m) {
 				return m
 			}
-			marker := "[redacted:" + r.kind + "]"
+			mark := "[redacted:" + r.kind + "]"
 			if r.group == 0 {
-				return marker
+				return mark
 			}
 			sub := r.re.FindStringSubmatchIndex(m)
 			if sub == nil || sub[2*r.group] < 0 {
 				return m
 			}
 			value := m[sub[2*r.group]:sub[2*r.group+1]]
-			if strings.HasPrefix(value, "[redacted:") {
+			if marker.MatchString(value) {
 				return m // an earlier rule already dealt with it
 			}
-			return m[:sub[2*r.group]] + marker + m[sub[2*r.group+1]:]
+			return m[:sub[2*r.group]] + mark + m[sub[2*r.group+1]:]
 		})
 	}
 	return s
@@ -124,27 +129,48 @@ var sensitiveKey = regexp.MustCompile(`(?i)(passw(or)?d|secret|token|api[_-]?key
 // Markers left by an earlier redaction are not counted, so the count says
 // how much reached this point unredacted. Input that is not JSON is
 // redacted as text.
+//
+// Whether anything was redacted is decided by comparing the document
+// before and after, never by counting markers. A secret that itself holds
+// marker text would otherwise cancel its own redaction in the count, and
+// the document would go out untouched.
 func JSON(raw []byte) ([]byte, int) {
 	before := strings.Count(string(raw), "[redacted:")
+	// count reports the markers added, and at least one when the text changed.
+	count := func(out string) int {
+		if n := strings.Count(out, "[redacted:") - before; n > 0 {
+			return n
+		}
+		return 1
+	}
+	asText := func() ([]byte, int) {
+		out := Text(string(raw))
+		if out == string(raw) {
+			return raw, 0
+		}
+		return []byte(out), count(out)
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber() // numbers pass through exactly as written
 	var doc any
 	if err := dec.Decode(&doc); err != nil || dec.More() {
-		out := Text(string(raw))
-		return []byte(out), strings.Count(out, "[redacted:") - before
+		return asText()
+	}
+	// The same document written out before redaction, to compare with.
+	unredacted, err := marshal(doc)
+	if err != nil {
+		return asText()
 	}
 	out, err := marshal(walk(doc, 0))
 	if err != nil {
-		text := Text(string(raw))
-		return []byte(text), strings.Count(text, "[redacted:") - before
+		return asText()
 	}
-	added := strings.Count(string(out), "[redacted:") - before
-	if added <= 0 {
+	if bytes.Equal(out, unredacted) {
 		// Nothing was removed, so the document is returned exactly as it
 		// came: a clean request is not rewritten on its way through.
 		return raw, 0
 	}
-	return out, added
+	return out, count(string(out))
 }
 
 func marshal(v any) ([]byte, error) {
@@ -164,7 +190,7 @@ func walk(v any, depth int) any {
 	switch t := v.(type) {
 	case map[string]any:
 		for key, value := range t {
-			if s, isString := value.(string); isString && sensitiveKey.MatchString(key) && len(s) >= 3 && !strings.HasPrefix(s, "[redacted:") {
+			if s, isString := value.(string); isString && sensitiveKey.MatchString(key) && len(s) >= 3 && !marker.MatchString(s) {
 				t[key] = "[redacted:secret]"
 				continue
 			}
@@ -183,7 +209,13 @@ func walk(v any, depth int) any {
 			dec.UseNumber()
 			var inner any
 			if dec.Decode(&inner) == nil && !dec.More() {
-				if out, err := marshal(walk(inner, depth+1)); err == nil {
+				// Rewritten only if something inside was redacted, so a
+				// clean nested document keeps its own spacing.
+				unredacted, err := marshal(inner)
+				if out, err2 := marshal(walk(inner, depth+1)); err == nil && err2 == nil {
+					if bytes.Equal(out, unredacted) {
+						return t
+					}
 					return string(out)
 				}
 			}
