@@ -38,6 +38,8 @@ jobs:
         env:
           GOTOOLCHAIN: auto
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes=
+      - name: Shell scripts
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck -S warning
       - name: Static analysis
         env:
           GOTOOLCHAIN: auto
@@ -82,7 +84,11 @@ jobs:
       - name: Run the step on Jenkins
         env:
           SEAMLINE_LIVE_JENKINS: "1"
-        run: go test -count=1 -v -run TestTheJenkinsStepOnARealJenkins -timeout 20m ./internal/server
+        # A test that skipped, or was renamed, must not pass this job.
+        run: |
+          set -o pipefail
+          go test -count=1 -v -run TestTheJenkinsStepOnARealJenkins -timeout 20m ./internal/server | tee jenkins.log
+          grep -q -- '--- PASS: TestTheJenkinsStepOnARealJenkins' jenkins.log
 
   # The AWS target is not deployed from CI: there is no AWS account behind
   # this repository. This job checks what can be checked without one.
@@ -101,11 +107,14 @@ jobs:
           # The provider is locked by version and hash; init must not change it.
           terraform -chdir=deploy/aws init -backend=false -input=false -lockfile=readonly
           terraform -chdir=deploy/aws validate
-      - name: Build the images the AWS target adds
+      # The same script a release runs, without the push: every published
+      # image is built, and the harness image must know its version.
+      - name: Build every image a release publishes
         run: |
-          docker build -q -f deploy/aws/Dockerfile.harness -t seamline-harness:ci .
-          docker build -q -f deploy/local/Dockerfile --build-arg CMD=seamline-io -t seamline-io:ci .
-          docker build -q -f plugins/schemathesis/Dockerfile -t seamline-plugin-schemathesis:ci .
+          scripts/release-images.sh 0.0.0
+          for image in seamline-harness seamline-io seamline-plugin-schemathesis; do
+            docker tag "seamline.local/$image:0.0.0" "$image:ci"
+          done
       - name: The harness image has the seamline CLI and the AWS CLI
         run: |
           docker run --rm --entrypoint aws seamline-harness:ci --version

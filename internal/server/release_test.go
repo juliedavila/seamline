@@ -3,7 +3,6 @@ package server_test
 import (
 	"encoding/json"
 	"errors"
-	"github.com/juliedavila/seamline/internal/spec"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,9 +13,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/juliedavila/seamline/internal/spec"
+
 	"github.com/juliedavila/seamline/internal/orchestrator"
 	"github.com/juliedavila/seamline/internal/releasesource"
 	"github.com/juliedavila/seamline/internal/server"
+	"github.com/juliedavila/seamline/internal/testneed"
 )
 
 // A pipeline whose CI system gives it no per-job identity. Its token is an
@@ -271,11 +273,7 @@ func readRecord(t *testing.T, r *rig, runID string) orchestrator.Record {
 // requestScan runs the script a Jenkins job (or any CI job) would run.
 func requestScan(t *testing.T, r *releaseRig, env map[string]string) (int, string) {
 	t.Helper()
-	for _, tool := range []string{"sh", "curl", "jq"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Skipf("%s is not installed", tool)
-		}
-	}
+	testneed.Tools(t, "sh", "curl", "jq")
 	script, err := filepath.Abs("../../examples/jenkins/resources/seamline/request-scan.sh")
 	if err != nil {
 		t.Fatal(err)

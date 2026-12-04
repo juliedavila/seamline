@@ -47,10 +47,12 @@ seamline-plugin-schemathesis|plugins/schemathesis/Dockerfile|
 seamline-plugin-nuclei|plugins/nuclei/Dockerfile|
 '
 
+# First pass: build and check every image. Nothing is pushed until all of
+# them exist, so a failure here cannot leave a release half published.
 echo "$images" | while IFS='|' read -r name dockerfile cmd; do
   [ -n "$name" ] || continue
   ref="$registry/$name:$version"
-  echo "== $ref"
+  echo "== build $ref"
   set -- -f "$dockerfile" -t "$ref" \
     --label "org.opencontainers.image.source=$source_url" \
     --label "org.opencontainers.image.revision=$revision" \
@@ -69,8 +71,18 @@ echo "$images" | while IFS='|' read -r name dockerfile cmd; do
     [ "$got" = "$want" ] ||
       { echo "$ref reports version \"$got\", expected \"$want\"" >&2; exit 1; }
   fi
-  [ "$push" = 1 ] || continue
+done
 
+if [ "$push" != 1 ]; then
+  echo "dry run: built every image, pushed nothing"
+  exit 0
+fi
+
+# Second pass: push and sign.
+echo "$images" | while IFS='|' read -r name dockerfile cmd; do
+  [ -n "$name" ] || continue
+  ref="$registry/$name:$version"
+  echo "== push $ref"
   docker push -q "$ref"
   # Sign and record the digest, never the tag: a tag can be moved.
   pinned="$(docker inspect --format '{{index .RepoDigests 0}}' "$ref")"
@@ -78,9 +90,5 @@ echo "$images" | while IFS='|' read -r name dockerfile cmd; do
   echo "$pinned" >> "$digests"
 done
 
-if [ "$push" = 1 ]; then
-  echo "published and signed:"
-  cat "$digests"
-else
-  echo "dry run: built every image, pushed nothing"
-fi
+echo "published and signed:"
+cat "$digests"

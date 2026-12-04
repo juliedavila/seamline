@@ -73,7 +73,19 @@ func TestTheJenkinsStepOnARealJenkins(t *testing.T) {
 	}
 
 	const image = "seamline-jenkins-test:local"
-	docker("build", "-q", "-t", image, filepath.Join(root, "test"))
+	// The build downloads Jenkins plugins, and that download fails now and
+	// then. Try it three times before calling it a failure.
+	for attempt := 1; ; attempt++ {
+		out, err := exec.Command("docker", "build", "-q", "-t", image, filepath.Join(root, "test")).CombinedOutput()
+		if err == nil {
+			break
+		}
+		if attempt == 3 {
+			t.Fatalf("docker build, three attempts: %v\n%s", err, out)
+		}
+		t.Logf("docker build attempt %d failed, trying again: %v", attempt, err)
+		time.Sleep(10 * time.Second)
+	}
 	id := docker("create", "--add-host", "host.docker.internal:host-gateway", "-e", "HARNESS_URL="+harness,
 		"-p", "127.0.0.1::8080", image)
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", id).Run() })

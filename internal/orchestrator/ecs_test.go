@@ -16,6 +16,7 @@ import (
 
 	"github.com/juliedavila/seamline/internal/orchestrator"
 	"github.com/juliedavila/seamline/internal/sigv4"
+	"github.com/juliedavila/seamline/internal/testneed"
 	"github.com/juliedavila/seamline/internal/ticket"
 )
 
@@ -67,11 +68,7 @@ type ecsRig struct {
 // plugin is the body of a shell script standing in for the plugin image.
 func newECSRig(t *testing.T, plugin string) *ecsRig {
 	t.Helper()
-	for _, tool := range []string{"bash", "jq"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Skipf("%s is not installed", tool)
-		}
-	}
+	testneed.Tools(t, "bash", "jq")
 	dir := t.TempDir()
 	io := filepath.Join(dir, "seamline-io")
 	build := exec.Command("go", "build", "-o", io, "./cmd/seamline-io")
