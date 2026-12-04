@@ -21,5 +21,11 @@ CHANGE-PLAN.md
 # generated configuration for a real-model run
 /deploy/local/*.real-model.json
 
+# the docs site's build output and dependencies
+/site/node_modules/
+/site/dist/
+/site/public/
+/site/.vitepress/cache/
+
 # scanner caches left by local test runs
 .schemathesis/
