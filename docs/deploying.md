@@ -104,6 +104,30 @@ With the demo profile (three plugins at 5 minutes each) those allowances add up 
 
 **Move to level 4 when** one host's Docker capacity is the constraint, or when each plugin must run in its own task with no credentials and no shared host.
 
+### When the harness is down
+
+Once the scan is a required step, a harness that cannot answer stops releases. That is the design: nothing here fails open, and there is no switch that turns an unreachable harness into a pass.
+
+- **What the pipeline sees.** The step fails. A harness that is down, one that is busy (429), one already scanning that app and environment (409) and a scan that ended in `error` all fail the step, with different messages in its log.
+- **Busy is not broken.** 429 and 409 clear by themselves. Run the step again, or keep two releases of one app from scanning at once (on GitHub Actions, a `concurrency` group on the job).
+- **Decide the way past it before you need it.** Who may release without a scan, how that is recorded, and when the skipped scan is run afterwards are your organization's rules, held in the pipeline system's own controls (branch or environment protection). Write them down before you make the step required. The harness cannot grant an exception and will not know one was made.
+- **Bring it back.** Restart the service. Runs cut off are recorded as errors at the next start. The state directory must survive the restart: it holds the baselines, the first sightings and the used tokens. Back it up with the run directory; without the baselines every app's next scan is a `review`.
+
+### What to watch
+
+Nothing here pages anyone. These are the signals that exist; send them where someone will see them.
+
+| Signal | Where | What it means |
+| --- | --- | --- |
+| A run with `status: error` | Run record, sink event | The scan could not be trusted. `problem` in the record says why |
+| `canary` or `canary_after` not `complete` | Run record | A test persona cannot sign in. Every scan of that app will be an error until the test identity is fixed |
+| `gate.untested_plugins` not empty | Run record | A plugin ran and tested nothing |
+| `corrections` in a record | Run record, sink event | A required sink failed after another took the result; a pass was withdrawn |
+| `auth` or `release` log lines with `decision: deny` | Service log | A pipeline was refused. A burst from one app is a broken binding, or someone trying another app's name |
+| `used_tokens_unwritable`, `first sightings could not be saved`, `record not rewritten` | Service log | The state or run directory cannot be written |
+| A rise in 429 answers | Service log, pipeline logs | More scans are asked for than the concurrent limit allows |
+| `/healthz` | Service and broker | The process is up. It does not check the proxy, the broker, the sinks or the disk |
+
 ## Level 4: run across an organization on AWS
 
 **Use this when** scan volume or isolation requirements exceed one host.
