@@ -19,12 +19,15 @@ An app's gate policy lives in the registry, so the scanned repository cannot set
 }
 ```
 
-| Decision | Meaning | Exit code (enforce) |
-| --- | --- | --- |
-| `pass` | Nothing stands in the way | 0 |
-| `error` | The scan cannot be trusted: it failed, stopped early, or a persona could not sign in | 1 |
-| `fail` | A confirmed flaw at or above `block_severity`, or a broken floor rule | 3 |
-| `review` | Security has not approved something: the release widens who may reach something, declares an operation that no test persona may call, or is the first document seen for this app and environment. Or a plugin finished having tested nothing, which no approval clears | 4 |
+| Decision | Caused by | Cleared by | Exit code, `enforce` |
+| --- | --- | --- | --- |
+| `error` | The scan cannot be trusted: it failed or stopped early, a persona could not sign in before or after the plugins, a required sink failed, or a declaration is not a list of persona names | Fix the cause and scan again | 1 |
+| `fail` | A confirmed flaw at or above `block_severity`, or a broken floor rule | Fix the flaw and scan again, or suppress that fingerprint with a reason, an approver and an expiry. Nothing approves a floor violation | 3 |
+| `review` | The release widens who may reach something, declares an operation that no test persona may call, or is the first document seen for this app and environment (or the stored baseline was lost) | Security adds the document's hash to `intent_approvals`, then the run is judged again | 4 |
+| `review` | A plugin finished having tested nothing | No approval clears it. Give the plugin something to judge (declare who may call what), or take it out of the profile, and scan again | 4 |
+| `pass` | None of the above | | 0 |
+
+The rows are in the order the gate applies them: an error outranks a fail, and a fail outranks a review. [Acting on a decision](#acting-on-a-decision) has the steps.
 
 In `warn` mode the same decision is reported and the gate blocks nothing. The exit code then says only whether the scan can be trusted: 0 complete, 2 partial, 1 error.
 
@@ -49,3 +52,28 @@ In `warn` mode the same decision is reported and the gate blocks nothing. The ex
 **When a run turns into an error.** A document becomes the baseline only after a scan that completed, was recorded at every required sink and was accepted by the gate. If a required sink fails after another has taken the result, the run is rewritten as an error and sent to every sink again, so a stored record or event that said `pass` is followed by one that says `error`. The record lists those second deliveries under `corrections`. A receiver should act on the latest event for a run.
 
 Current limits: a new operation is reported but not flagged, so sensitive paths need a floor rule; and the state directory (`-state`, default `seamline-state`, where the gate keeps what it remembers between runs), the run directory (`-out`) and the registry must be writable only by the harness. `seamline gate` judges whatever record and findings it reads from the run directory, so someone who can edit them can change the decision.
+
+## Acting on a decision
+
+Suppressions and approvals live in the registry, so every way of clearing a decision is a registry change by whoever owns that file, followed by a new judgment. How the new judgment happens depends on how the harness runs.
+
+**With `seamline run` on one host.** Edit the registry, then judge the same run again:
+
+```sh
+seamline gate -registry registry.json -run seamline-runs/<run-id> -state seamline-state
+```
+
+It reads the stored record and findings, writes `gate.json`, sends the new decision to the sinks, and exits with the same codes as a scan. Nothing is rescanned. Use the same `-state` directory the scan used.
+
+**With `seamline serve`.** The service reads the registry once, when it starts. To act on a decision:
+
+1. Change the registry and restart the service. A scan in progress when it stops is recorded as an error and its pipeline is told so, so pick a quiet moment or expect those pipelines to run again.
+2. Run the pipeline's scan step again. That is a new scan, judged under the new registry.
+
+Judging the stored run again without a rescan is possible only for someone with a shell where the run and state directories are, using the command above. The HTTP API has no call for it.
+
+**On AWS.** The registry is a Secrets Manager secret written by Terraform, and the run and state directories are on EFS. Change the variable, apply (which replaces the harness task, with the same effect on scans in progress), and run the pipeline again. Nothing shipped here runs `seamline gate` against EFS for you.
+
+**The pipeline stays red until it runs again.** A step that failed on `review` or `fail` does not turn green when the registry changes. Someone re-runs it.
+
+**Check the approval took.** After the new judgment, `gate.intent.approved_by` names who approved the document, and a suppressed flaw is listed under `suppressed` with its approver, no longer under `blocking`.

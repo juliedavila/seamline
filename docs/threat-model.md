@@ -18,25 +18,25 @@ Test identity credentials and live sessions; the scanning network's reach; the p
 
 ## Threats
 
-| ID | Threat | Rating | Control |
-| --- | --- | --- | --- |
-| T1 | Pipeline identity confusion: another repository, a fork pull request or a shared CI controller submits a scan as a different app | High | Bind tokens to an immutable repository ID and a protected branch or environment; refuse fork pull requests |
-| T2 | Gate bypass: a team sets the gate to warn, removes the step, or scans a different build than it ships | High | Gate mode set in the harness registry; required-workflow rules; deploy checks a signed attestation for the commit and image |
-| T3 | A plugin takes the runner's cloud credentials | High | Runner role can write one job's results and nothing else; no service account token; metadata service blocked |
-| T4 | Poisoned plugin or template pack | High | Pinned digests, signed images and templates, internal mirrors, code-executing templates disabled, two-person review of profile changes |
-| T5 | Scope proxy compromise | High | Name-constrained CA trusted only inside plugin containers; key in a KMS; sessions in memory or encrypted; proxy isolated |
-| T6 | Test identities work beyond pre-production | High | Hard requirement: non-production realm only, issuer allowlists in broker and proxy, recurring negative test against production |
-| T7 | The app redirects the scanner off scope: redirects, DNS rebinding, metadata links | High | Every hop checked; the proxy resolves names and connects to the address it checked; link-local blocked; no route to production |
-| T8 | Agent manipulated by app content | High | Method and path limits enforced at the proxy; agents cannot close or suppress findings; a clean agent run is not coverage; model calls through a gateway |
-| T9 | Findings altered or deleted to force a pass | High | Write-only runner access; versioned, locked storage; hash manifest verified by the gate |
-| T10 | Fail-open abuse: crash or flood the harness so scans are skipped | Medium | Rate limits, server-side budgets, alert on every fail-open release |
-| T11 | A reused runner still holds the previous job's files | Medium | Wipe the work directory at start and end; new proxy token per job |
-| T12 | A session minted for one app is used on another | Medium | Proxy binds each session to its hosts and token audience |
-| T13 | Exfiltration from the sandbox through evidence, DNS, out-of-band callbacks or prompts | Medium | The sandbox resolves only the stack's own names and the AWS endpoints it needs (a DNS firewall in the AWS reference; internal networks in the local stack); callbacks off by default; evidence size caps; gateway logging |
-| T14 | Evidence exposure | Medium | Per-app access, secret scrubbing (done by the plugin kit when evidence is filed; shapes it does not know pass through), retention limits, separate key |
-| T15 | Real attack traffic disguised as scanner traffic | Medium | Defenders correlate source address with the proxy's job log; no blanket suppression for scanner ranges |
-| T16 | Operator abuse | Medium | Two-person change control, break-glass access to evidence, separate audit log |
-| T17 | Suppression abuse | Medium | Approval, expiry and reporting for suppressions |
+| ID | Threat | Rating | Control | In the code today |
+| --- | --- | --- | --- | --- |
+| T1 | Pipeline identity confusion: another repository, a fork pull request or a shared CI controller submits a scan as a different app | High | Bind tokens to an immutable repository ID and a protected branch or environment; refuse fork pull requests | Yes, through the harness service |
+| T2 | Gate bypass: a team sets the gate to warn, removes the step, or scans a different build than it ships | High | Gate mode set in the harness registry; required-workflow rules; deploy checks a signed attestation for the commit and image | Partly |
+| T3 | A plugin takes the runner's cloud credentials | High | Runner role can write one job's results and nothing else; no service account token; metadata service blocked | Yes |
+| T4 | Poisoned plugin or template pack | High | Pinned digests, signed images and templates, internal mirrors, code-executing templates disabled, two-person review of profile changes | Partly: pinned digests and signed images; the rest is yours |
+| T5 | Scope proxy compromise | High | Name-constrained CA trusted only inside plugin containers; key in a KMS; sessions in memory or encrypted; proxy isolated | Partly: isolation and KMS-held keys are deployment work |
+| T6 | Test identities work beyond pre-production | High | Hard requirement: non-production realm only, issuer allowlists in broker and proxy, recurring negative test against production | Yes |
+| T7 | The app redirects the scanner off scope: redirects, DNS rebinding, metadata links | High | Every hop checked; the proxy resolves names and connects to the address it checked; link-local blocked; no route to production | Yes |
+| T8 | Agent manipulated by app content | High | Method and path limits enforced at the proxy; agents cannot close or suppress findings; a clean agent run is not coverage; model calls through a gateway | Yes |
+| T9 | Findings altered or deleted to force a pass | High | Write-only runner access; versioned, locked storage; hash manifest verified by the gate | No: design only |
+| T10 | Fail-open abuse: crash or flood the harness so scans are skipped | Medium | Rate limits, server-side budgets, alert on every fail-open release | Partly: limits and budgets; alerting is yours |
+| T11 | A reused runner still holds the previous job's files | Medium | Wipe the work directory at start and end; new proxy token per job | Partly |
+| T12 | A session minted for one app is used on another | Medium | Proxy binds each session to its hosts and token audience | Yes |
+| T13 | Exfiltration from the sandbox through evidence, DNS, out-of-band callbacks or prompts | Medium | The sandbox resolves only the stack's own names and the AWS endpoints it needs (a DNS firewall in the AWS reference; internal networks in the local stack); callbacks off by default; evidence size caps; gateway logging | Partly |
+| T14 | Evidence exposure | Medium | Per-app access, secret scrubbing (done by the plugin kit when evidence is filed; shapes it does not know pass through), retention limits, separate key | Partly: scrubbing only |
+| T15 | Real attack traffic disguised as scanner traffic | Medium | Defenders correlate source address with the proxy's job log; no blanket suppression for scanner ranges | No: yours to operate |
+| T16 | Operator abuse | Medium | Two-person change control, break-glass access to evidence, separate audit log | No: design only |
+| T17 | Suppression abuse | Medium | Approval, expiry and reporting for suppressions | Partly: who may edit the registry is yours |
 
 ## What the current code covers
 
@@ -55,7 +55,7 @@ Test identity credentials and live sessions; the scanning network's reach; the p
 | T13 | Partly: sessions never reach the plugin; `Set-Cookie` is stripped from persona responses, and so is any response header that echoes the session or a service key the proxy attached. Response bodies are not scrubbed |
 | T17 | Suppressions live in the harness registry, need a reason, an approver and an expiry date, apply to one fingerprint, lapse on their date, and are ignored if they run more than 180 days. Every run record lists what was suppressed and by whom. Not covered: who may edit the registry |
 
-Everything else is design, not code. Do not rely on a control this document lists unless the code or your own environment provides it.
+A threat with no row here (T4, T9, T14, T15, T16) has no more in the code than the last column of the table above says. Everything else is design, not code. Do not rely on a control this document lists unless the code or your own environment provides it.
 
 ## Assumptions to verify in any deployment
 
