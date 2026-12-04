@@ -23,6 +23,14 @@ Seamline is a small harness for running dynamic application security tests (DAST
 | Sink | A store the harness sends every finished run to |
 | Workload token | The signed identity a CI system gives a pipeline job (OIDC) |
 
+## See it run
+
+A release with flaws is scanned and blocked. The commands and the output are real.
+
+![Terminal recording: seamline run scans release 1.4.0 and exits 3; the run record shows four findings and a gate decision of fail; the evidence shows one customer reading another customer's order](docs/assets/demo-1-blocked.gif)
+
+Four more recordings are in [docs/demo.md](docs/demo.md): the fixed release passing, a plugin held to its scope, a floor rule, and a first scan waiting for security's approval.
+
 ## How it works
 
 Three diagrams, from the whole system down to a single request.
