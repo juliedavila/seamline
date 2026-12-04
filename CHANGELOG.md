@@ -2,7 +2,9 @@
 
 Notable changes to Seamline. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may change an interface.
 
-## Unreleased
+## 1.0.0
+
+Not yet released. `v1.0.0-rc.1`, published 2026-12-04, is the release candidate; anything that changes before the final tag is added here.
 
 **Needs action when you upgrade from 0.1.1.** The entries below give the detail.
 
