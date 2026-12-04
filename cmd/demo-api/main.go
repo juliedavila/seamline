@@ -6,6 +6,7 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/juliedavila/seamline/internal/demoapi"
@@ -18,11 +19,16 @@ func main() {
 	tlsListen := flag.String("tls-listen", "", "also serve HTTPS on this address, with -tls-cert and -tls-key")
 	tlsCert := flag.String("tls-cert", "", "certificate file for -tls-listen")
 	tlsKey := flag.String("tls-key", "", "private key file for -tls-listen")
+	fixed := flag.Bool("fixed", os.Getenv("SEAMLINE_DEMO_FIXED") == "1", "close the four seeded flaws, to show a scan that passes (default: SEAMLINE_DEMO_FIXED=1)")
 	flag.Parse()
 	api := demoapi.New()
 	if *issuer != "" {
 		api = demoapi.NewWithIssuer(*issuer, *clientID)
 		log.Printf("accepting tokens from %s only", *issuer)
+	}
+	if *fixed {
+		api.Fixed()
+		log.Printf("the four seeded flaws are closed (-fixed)")
 	}
 	srv := &http.Server{
 		Addr:              *listen,
@@ -36,6 +42,10 @@ func main() {
 		go func() { log.Fatal(secure.ListenAndServeTLS(*tlsCert, *tlsKey)) }()
 		log.Printf("demo-api also listening for HTTPS on %s", *tlsListen)
 	}
-	log.Printf("demo-api (deliberately vulnerable) listening on %s", *listen)
+	if *fixed {
+		log.Printf("demo-api (flaws closed) listening on %s", *listen)
+	} else {
+		log.Printf("demo-api (deliberately vulnerable) listening on %s", *listen)
+	}
 	log.Fatal(srv.ListenAndServe())
 }

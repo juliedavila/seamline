@@ -51,6 +51,14 @@ type API struct {
 	orders   map[int]Order
 	next     int
 	verifier *oidc.Verifier // nil means the static demo tokens
+	fixed    bool           // the four seeded flaws are closed
+}
+
+// Fixed closes the four seeded flaws, so a scan of the same app can be
+// shown to pass. It returns the API it was called on.
+func (a *API) Fixed() *API {
+	a.fixed = true
+	return a
 }
 
 // NewWithIssuer returns an API that accepts only access tokens signed by
@@ -110,7 +118,7 @@ func (a *API) listOrders(w http.ResponseWriter, _ *http.Request, u user) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (a *API) getOrder(w http.ResponseWriter, r *http.Request, _ user) {
+func (a *API) getOrder(w http.ResponseWriter, r *http.Request, u user) {
 	id, err := strconv.Atoi(r.PathValue("id"))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "order id must be a number")
@@ -124,7 +132,11 @@ func (a *API) getOrder(w http.ResponseWriter, r *http.Request, _ user) {
 		return
 	}
 	// SEAM-DEMO-1: broken object-level authorization. The handler never
-	// checks that the order belongs to the caller.
+	// checks that the order belongs to the caller, unless the API is fixed.
+	if a.fixed && o.Owner != u.Name && u.Role != "admin" {
+		writeError(w, http.StatusForbidden, "this order belongs to someone else")
+		return
+	}
 	writeJSON(w, http.StatusOK, o)
 }
 
@@ -143,7 +155,12 @@ func (a *API) createOrder(w http.ResponseWriter, r *http.Request, u user) {
 		return
 	}
 	// SEAM-DEMO-2: unhandled input. A quantity of zero divides by zero and
-	// surfaces as a 500 instead of a 400.
+	// surfaces as a 500 instead of a 400, unless the API is fixed. A missing
+	// quantity is zero too.
+	if a.fixed && in.Quantity == 0 {
+		writeError(w, http.StatusBadRequest, "quantity is required and must not be zero")
+		return
+	}
 	unit := in.TotalCents / in.Quantity
 
 	a.mu.Lock()
@@ -154,9 +171,13 @@ func (a *API) createOrder(w http.ResponseWriter, r *http.Request, u user) {
 	writeJSON(w, http.StatusCreated, o)
 }
 
-func (a *API) listUsers(w http.ResponseWriter, _ *http.Request, _ user) {
+func (a *API) listUsers(w http.ResponseWriter, _ *http.Request, u user) {
 	// SEAM-DEMO-3: broken function-level authorization. Any signed-in user
-	// can list users; the admin role is never checked.
+	// can list users; the admin role is never checked, unless the API is fixed.
+	if a.fixed && u.Role != "admin" {
+		writeError(w, http.StatusForbidden, "admin only")
+		return
+	}
 	users := []user{}
 	for _, u := range demoTokens {
 		users = append(users, u)
@@ -165,7 +186,11 @@ func (a *API) listUsers(w http.ResponseWriter, _ *http.Request, _ user) {
 	writeJSON(w, http.StatusOK, users)
 }
 
-func (a *API) debugConfig(w http.ResponseWriter, _ *http.Request) {
+func (a *API) debugConfig(w http.ResponseWriter, r *http.Request) {
+	if a.fixed {
+		http.NotFound(w, r)
+		return
+	}
 	// SEAM-DEMO-4: unauthenticated debug endpoint that exposes a secret.
 	// The value is fake and exists only so a scanner has something to find.
 	writeJSON(w, http.StatusOK, map[string]string{
