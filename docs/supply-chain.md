@@ -1,6 +1,6 @@
 # What the repository pulls
 
-Everything is pinned to content, not to a name that can be moved:
+Everything the build, the tests and the released images pull is pinned to content, not to a name that can be moved. One workflow is the exception: the AWS emulator trial (`aws-emulator-spike.yml`) downloads the emulator's latest package and checks its publisher's signature, which shows who made it and does not fix which version it is. Nothing released depends on it. The rest:
 
 - GitHub Actions by commit SHA.
 - Container images by digest, in every Dockerfile and in the Compose file.
@@ -64,4 +64,4 @@ gh attestation verify oci://ghcr.io/juliedavila/seamline/seamline-proxy@sha256:<
 
 This too was run against all nine 0.1.1 images and passed.
 
-**To cut a release** (maintainers): make sure `main` is green, then push a tag such as `v0.1.1`. Only a repository admin can create a version tag, the tagged commit must be on `main`, and the publishing job waits for approval in the `release` environment. To build every image locally without publishing, run `scripts/release-images.sh 0.1.0`.
+**To cut a release** (maintainers): run the tests CI does not run ([CONTRIBUTING](../CONTRIBUTING.md#tests-ci-does-not-run)), then push a tag such as `v0.1.1`. Only a repository admin can create a version tag. The release run refuses to go on unless the tagged commit is on `main` and the `ci` workflow has a successful run for that exact commit; a green `main` at some other commit does not count. The publishing job then waits for approval in the `release` environment. It builds every image and checks the harness image reports the tag's version before it pushes or signs any of them, then attests each one. To build every image locally without publishing, run `scripts/release-images.sh 0.1.0`.

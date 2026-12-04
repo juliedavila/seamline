@@ -14,7 +14,7 @@ deploy/local/check.sh       # every end-to-end check; needs Docker
 scripts/check-pins.sh       # nothing unpinned was added
 ```
 
-CI runs all three. In `check.sh` output, a failing `guard` line means a security property broke.
+CI runs all three, the tests with the race detector on (`go test -race ./...`), and a lint job: `gofmt`, `go vet`, `actionlint`, `shellcheck`, `staticcheck` and `govulncheck`. In `check.sh` output, a failing `guard` line means a security property broke.
 
 ### Tests CI does not run
 
@@ -34,7 +34,7 @@ In CI a test that needs a tool fails when the tool is missing; it does not skip.
 - **Tests.** A new behaviour has a test. A new security property has a `guard` line in `deploy/local/check.sh` or a proof test in `internal/proof`.
 - **No new Go dependencies.** The Go code uses the standard library only. If you believe a dependency is justified, open an issue first.
 - **Pinned inputs.** Actions by commit SHA, images by digest, Python packages by hash. See [docs/supply-chain.md](docs/supply-chain.md).
-- **Formatted code.** `gofmt` and `go vet` are clean.
+- **Formatted code.** `gofmt` and `go vet` are clean, and the rest of the lint job passes.
 - **Diagrams re-rendered.** The diagrams are images, because not every GitHub client renders Mermaid. Edit the source in `docs/diagrams/`, run `scripts/render-diagrams.py` (it needs Python Playwright, a local Chrome and Mermaid's browser bundle; the script's header says how), and commit the PNGs.
 - **Documents kept in step.** Each component is described once, on its page under `docs/`. Update that page, and the threat model if the change moves a trust boundary.
 
@@ -57,11 +57,16 @@ Seamline is one Go module with no third-party dependencies. `cmd/` holds one sma
 
 ### Package map
 
-An arrow means "imports". The harness packages are drawn as one box; the table below lists them one by one. `configsrc`, a small helper that several packages use to read configuration, is left out to keep the picture readable.
+No part imports another; they share only six leaf packages. A dot means "imports". `TestTheImportGraphKeepsTheTrustBoundaries` holds the rules below.
 
-![Package import map: server and orchestrator at the top, proxy and broker separate from them, plugins on pluginkit, leaf packages at the bottom.](docs/assets/package-map.png)
+| | `ticket` | `oidc` | `envname` | `intent` | `redact` | `spec` |
+| --- | --- | --- | --- | --- | --- | --- |
+| Harness (`server`, `orchestrator`, `gate`, `sink`, `releasesource`, `docsource`, `jobio`, `sigv4`) | ● | ● | ● | ● | | ● |
+| `proxy` | ● | ● | ● | | ● | |
+| `broker` | | ● | ● | | | |
+| `plugins/*` and `pluginkit` | | | | ● | ● | ● |
 
-<sub>Diagram source: [docs/diagrams/package-map.mmd](docs/diagrams/package-map.mmd)</sub>
+Plugins share nothing with the packages that handle tickets and tokens. Left out: `configsrc`, a small helper that several packages use to read configuration, and the root `spec` package, which only embeds the schema files for `internal/spec` to read.
 
 | Package | What it owns |
 | --- | --- |
@@ -73,11 +78,12 @@ An arrow means "imports". The harness packages are drawn as one box; the table b
 | `broker` | Signs test identities in through the identity provider and hands sessions to the proxy |
 | `ticket` | Signs and verifies job tickets (Ed25519) |
 | `oidc` | Verifies RS256 tokens against an issuer's published keys. `oidc/oidctest` is a fake issuer for tests |
-| `pluginkit` | What every Go plugin uses: reads the job, sends requests through the proxy by persona, reports findings in the spec's format |
+| `pluginkit` | What every Go plugin uses: reads the job, sends requests through the proxy by persona, reports findings in the spec's format, redacting evidence as it files it |
 | `plugins/*` | One package per plugin. `resourceids` is shared by the two that need to find other users' records |
-| `spec` | Validates jobs, manifests and findings against the JSON Schemas in `spec/` |
+| `spec` | Validates jobs, manifests, findings, environment profiles and run records against the JSON Schemas in `spec/` |
 | `sink` | Sends a finished run to S3, a signed webhook or SQS |
-| `redact` | Removes secrets from text and JSON before a model sees it |
+| `redact` | Removes secrets from text and JSON: before a model sees it, and from evidence before it is stored. It knows the common shapes of a secret; a shape it does not know passes through |
+| `docsource` | Fetches an app's OpenAPI document from its repository at the released commit |
 | `releasesource` | Reads a release record for pipelines whose token names no commit |
 | `jobio`, `sigv4` | Moving a job in and a plugin's output out through presigned URLs, and unpacking that output as untrusted input |
 | `envname`, `configsrc` | The shared production-name rule; reading configuration from a file or the environment |
@@ -130,7 +136,7 @@ The import graph enforces the trust boundaries: what a component cannot import, 
 | `deploy/local/check.sh` | The same, across real containers and networks, with a real identity provider and real scanners | `deploy/local/check.sh` |
 | Script tests in `server` | The GitHub Action's script and the request script behave correctly against the service | `go test ./internal/server` |
 
-The fakes are `oidc/oidctest` (an identity provider), `modeltest` (a scripted model), and `orchestrator/testdata/fake-aws.sh` (the AWS CLI). Nothing in the tests calls a real cloud or a real model, except the opt-in real-model workflow.
+The fakes are `oidc/oidctest` (an identity provider), `modeltest` (a scripted model), and `orchestrator/testdata/fake-aws.sh` (the AWS CLI). Nothing in the tests calls a real cloud, a real code host or a real model, except the opt-in tests listed under [Tests CI does not run](#tests-ci-does-not-run) and the opt-in real-model workflow.
 
 ### Conventions
 

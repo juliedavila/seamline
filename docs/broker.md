@@ -28,7 +28,7 @@ The identity broker signs test identities in through the identity provider's rea
 
 **Real login path.** The broker loads the identity provider's login page, submits the form and exchanges the code with PKCE, as a browser would. It does not use the password grant. An identity that needs an extra step (a password change, a second factor) fails to sign in; the broker does not work around it.
 
-**Policy.** Before each sign-in the broker asks OPA whether this app, environment, persona and issuer are allowed (`deploy/local/opa/broker.rego`). No answer means no session.
+**Policy.** When `opa_url` is set, before each sign-in the broker asks OPA whether this app, environment, persona and issuer are allowed (`deploy/local/opa/broker.rego`). No answer means no session. With no `opa_url`, the broker's own list of apps and personas, the issuer allowlist and the production check are what decide.
 
 **Callers.** Only a caller with the broker token gets a session. In the reference stack that is the proxy, and plugins have no network route to the broker.
 

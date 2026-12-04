@@ -16,7 +16,7 @@ Seamline has seven interfaces: places where something outside this repository de
 | 6 | **Plugin contract**: environment variables, the proxy and persona header, output files, exit codes | Plugin authors | [design.md](design.md#plugin-contract) |
 | 7 | **Intent extensions** in an app's OpenAPI document: `x-seamline-allowed-personas`, `x-seamline-privileged-personas`, `x-seamline-owner-field` | App teams | [design.md](design.md#declaring-authorization-intent) |
 
-Outputs that people and sinks read are part of these. The run record (`spec/run.schema.json`) is what `seamline run` prints, what is stored, and, in a reduced copy, what the HTTP API returns. Findings follow `spec/finding.schema.json`. A finding carries no version of its own: it belongs to a run, and its version is the `spec_version` of that run's record, which is stored and sent beside it.
+Outputs that people and sinks read are part of these. The run record (`spec/run.schema.json`) is what `seamline run` prints, what is stored, and what the HTTP API returns, reduced to the decision when the app's binding sets `"reveal": "decision"`. Findings follow `spec/finding.schema.json`. A finding carries no version of its own: it belongs to a run, and its version is the `spec_version` of that run's record, which is stored and sent beside it.
 
 ## The rule, from 1.0
 

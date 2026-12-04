@@ -13,9 +13,9 @@ This page is for the security or platform engineer who will run Seamline. It des
 | Command | `deploy/local/check.sh` | `seamline run` | `seamline serve` and the GitHub Action | `seamline serve` on ECS |
 | Where plugins run | Docker on your machine | Docker on one host | Docker on one host | One Fargate task per plugin |
 | Where results go | A local directory | A local directory | S3, a signed webhook or SQS | S3, a signed webhook or SQS |
-| Sinks proven | Not used | Not used | The webhook, in CI. S3 and SQS against a stand-in in CI, and once against AWS by an opt-in test | S3 and SQS, from inside the VPC on a test run |
+| Sinks proven | A signed webhook, by `check.sh` | Not used | The webhook, in CI. S3 and SQS against a stand-in in CI, and once against AWS by an opt-in test | S3 and SQS, from inside the VPC on a test run |
 | Who holds the signing key | You | The host | The harness service only | The harness service only |
-| Proven in this repository | Yes, in CI on every change | The command is; your app's wiring is yours to check | Yes, in CI, with real GitHub workload tokens | Validated in CI. Applied twice to a test account |
+| Proven in this repository | Yes, in CI on every change | The command is; your app's wiring is yours to check | Yes, in CI, with real GitHub workload tokens | Validated in CI. Applied three times to a test account |
 
 ## What every level needs
 
@@ -54,7 +54,7 @@ Follow [Get started](../README.md#get-started) in the README. Nothing is configu
 
 1. Run the negative test against a real production URL: `seamline-broker -config <file> -negative-test`. It must report every session refused.
 2. Scan one release: `seamline run -registry <file> -key <ticket.key> -app <name> -version <v> -commit <sha> -env <env> -openapi <file> [-profile <name>]`. Without `-profile` it uses the app's `release-fast` profile. Run records go to `-out` (default `seamline-runs`) and what the gate remembers between runs to `-state` (default `seamline-state`).
-3. In the printed run record, confirm `canary.status` and `canary_after.status` are both `complete`. That is the proof every persona could sign in before the plugins ran and still could afterwards. Then read `gate.decision`.
+3. In the printed run record, confirm `canary.status` and `canary_after.status` are both `complete`. That is the proof every persona could sign in before the plugins ran and still could afterwards. Then read `gate.decision`. A sign-in check that passed does not show that anything was tested: if `gate.untested_plugins` names a plugin, it finished without testing a single operation, and the decision is `review` at best until it has something to judge. In `enforce` mode `review` is exit code 4; exit code 2 means a partial scan, and only when no gate is enforced.
 
 **Limits at this level.** Results stay in a directory on the host. Whoever can run the command can scan any app in the registry. Steps 1 to 5 against an app other than the demo are not exercised by this repository's CI, so treat your first scan as the test of your wiring. They have been followed once by hand against an open-source app that was not built for Seamline; [what that showed](#what-a-first-real-app-showed) is below.
 
@@ -95,12 +95,12 @@ It also found one defect in Seamline, now fixed: a document with an extension fi
 | --- | --- | --- |
 | Scans in progress at once | 4 by default | `seamline serve -max-concurrent` |
 | Scans in progress per app and environment | 1 | Fixed |
-| Longest a scan can take | 1.5 minutes for each of the two sign-in checks, plus each plugin's `max_minutes` plus 30 seconds, added up | The profile. Plugins run one after another |
-| Requests a plugin may send | The profile's `max_requests`, capped by the proxy's `tickets.max_requests` | Registry and proxy |
+| Longest a scan can take | 1.5 minutes for each of the two sign-in checks, plus each plugin's `max_minutes` plus 30 seconds, added up | The profile. The sum is for plugins run one after another; with `parallel` the plugins' share is shorter |
+| Requests a plugin may send | The profile's `max_requests`, for each plugin. It must not exceed the proxy's `tickets.max_requests`: a ticket that asks for more is refused, not trimmed | Registry and proxy |
 
-With the demo profile (three plugins at 5 minutes each) a scan takes at most 18 minutes, so one host at the default setting finishes at least 13 scans an hour in the worst case. A request beyond the concurrent limit is answered 429, and a second request for an app and environment already being scanned is answered 409. In both cases the pipeline step fails; requests are not queued.
+With the demo profile (three plugins at 5 minutes each) those allowances add up to 19.5 minutes: 1.5 for each of the two sign-in checks and 5.5 for each plugin. Recording the run at your sinks comes after that, so treat 19.5 minutes as the scanning part and not as a promise for the whole job. A request beyond the concurrent limit is answered 429, and a second request for an app and environment already being scanned is answered 409. In both cases the pipeline step fails; requests are not queued.
 
-**Limits at this level.** One proxy and one service process. Budgets and runs in progress are held in memory, so restarting either process during a scan fails that scan. Used workload tokens are also kept in the state directory (`used-tokens.json`), so a token that started a run stays used across a restart. The service stops its runs on SIGTERM and records each as an error; a run cut off without warning is recorded as an error at the next start, and its pipeline is told so. A used workload token is forgotten on restart and can start one more run until it expires, and running two proxies makes budgets approximate. The proxy authenticates to the broker with a shared token. Test passwords and the signing key are read from the environment and a file.
+**Limits at this level.** One proxy and one service process. Budgets and runs in progress are held in memory, so restarting either process during a scan fails that scan. Used workload tokens are also kept in the state directory (`used-tokens.json`), so a token that started a run stays used across a restart. The service stops its runs on SIGTERM and records each as an error; a run cut off without warning is recorded as an error at the next start, and its pipeline is told so. Running two proxies makes budgets approximate. The proxy authenticates to the broker with a shared token. Test passwords and the signing key are read from the environment and a file.
 
 **Move to level 4 when** one host's Docker capacity is the constraint, or when each plugin must run in its own task with no credentials and no shared host.
 
@@ -110,7 +110,7 @@ With the demo profile (three plugins at 5 minutes each) a scan takes at most 18 
 
 > **Run three times on AWS, in a test account.** The Terraform is validated in CI, the images build, and the three-container task layout is exercised under Docker. The stack has also been applied three times to a test account, the third time scanning from a real GitHub pipeline through a public endpoint: see [what the test runs covered](../deploy/aws/README.md#what-the-test-runs-covered), which also says what they did not reach. Work through the [first deployment checks](../deploy/aws/README.md#first-deployment-checks) before trusting a result from your own.
 
-**What changes.** The harness service and the proxy run as Fargate services in a VPC with no internet gateway and no NAT gateway. Each plugin runs as its own Fargate task with no IAM role, and gets its job file and returns its output through presigned S3 URLs. Run records go to EFS and to your sinks. The pipeline side is the same as level 3.
+**What changes.** The harness service and the proxy run as Fargate services in a VPC that by default has no internet gateway and no NAT gateway. Setting `harness_egress_domains` adds both, with a route for the harness alone, so it can reach your CI system's keys; the proxy and the plugins still have no route out. Each plugin runs as its own Fargate task with no IAM role, and gets its job file and returns its output through presigned S3 URLs. Run records go to EFS and to your sinks. The pipeline side is the same as level 3.
 
 **What you do.** Follow [deploy/aws/README.md](../deploy/aws/README.md). You supply the routing to pre-production targets, TLS in front of the harness service, the identity broker and provider, the images, and the signing key in Secrets Manager.
 

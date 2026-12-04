@@ -51,7 +51,7 @@ Without `intercept_tls`, `CONNECT` is refused unless a job sets `allow_tunnel`, 
 | --- | --- | --- |
 | The job's proxy credentials are missing or wrong | (none) | 407 |
 | The host is outside the job's scope | `host_not_in_scope` | 403 |
-| The address is private, loopback or a metadata address | `address_blocked` | 403 |
+| The address is link-local (which covers cloud metadata services), multicast or unspecified, or is loopback and the job does not allow loopback | `address_blocked` | 403 |
 | A tunnel to a host the proxy may not intercept | `tunnel_not_allowed` | 403 |
 | The method is not allowed | `method_not_allowed` | 403 |
 | The path is on the deny list | `path_denied` | 403 |
@@ -81,7 +81,9 @@ The proxy keeps no list of jobs. For each job the orchestrator signs a ticket th
 }
 ```
 
-**Every job has a request limit.** `max_requests` is required on a fixed job as it is in a ticket scope; a configuration that leaves it out does not load.
+**Every job has a request limit.** `max_requests` is required on each fixed job, as it is in the `tickets` section; a configuration that leaves it out does not load.
+
+**Private addresses are not blocked.** Targets in pre-production usually have private addresses, so the proxy connects to any address an in-scope name resolves to, apart from the ones in the table above. If an in-scope name is pointed at another internal service, the proxy will send the request there; over plain HTTP the persona's session goes with it. What prevents that is the network route you give the proxy: let it reach the targets' addresses and nothing else (on AWS, `target_cidr_blocks`).
 
 **The proxy's scopes are a ceiling.** A ticket is refused if it names a host or method beyond the scope for its app and environment, or a budget or lifetime beyond the proxy-wide `max_requests` and `max_ttl_seconds`, and a production environment cannot be a scope. A stolen signing key therefore cannot aim a job at anything the proxy was not already configured to reach.
 

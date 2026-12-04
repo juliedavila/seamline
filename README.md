@@ -29,7 +29,9 @@ Three diagrams, from the whole system down to a single request.
 
 ### The components and who trusts whom
 
-![Components and trust zones: the pipeline asks the harness; the harness starts plugins in a sandbox; plugins reach the app only through the scope proxy, which gets persona sessions from the identity broker; findings go back to the harness, whose gate returns a decision.](docs/assets/components.png)
+<img src="docs/assets/components.png" width="760" alt="Components in three trust zones. Partly trusted: the release pipeline and, when an app allows the agent plugin, a model provider. Harness-owned: the harness, the scope proxy, the identity broker and your stores. Untrusted: the plugin containers and the app under test. The pipeline asks the harness; the harness hands plugins a job file and a ticket; plugins send every request to the scope proxy, which gets a session from the broker and forwards to the app; findings come back to the harness as a file; the harness records the run and answers the pipeline with the decision.">
+
+A solid arrow is a network connection. A dashed arrow is a file the runner moves; there is no network route behind it.
 
 <sub>Diagram source: [docs/diagrams/components.mmd](docs/diagrams/components.mmd)</sub>
 
@@ -37,25 +39,25 @@ Each box holds only what its job needs:
 
 - **The pipeline** holds a workload token that proves which pipeline it is. It does not hold the signing key and cannot choose the target, the plugins or the gate policy.
 - **The harness** holds the registry and the ticket signing key. It decides what a release is scanned with.
-- **Plugins** hold a ticket and nothing else. Their only network neighbour is the scope proxy.
+- **Plugins** hold a ticket and nothing else. The scope proxy is their only route to the app, and to a model if the agent plugin is used.
 - **The scope proxy** holds the persona sessions and the ticket verification key. It is the only component with a route to the app.
 - **The identity broker** holds the test identities' passwords and signs them in through the identity provider's real login flow, for non-production issuers only.
 
 ### One release scan, step by step
 
-![Sequence of one release scan: token check, sign-in check for every persona, each plugin in turn, findings validated, gate decision, run recorded, decision returned.](docs/assets/release-scan.png)
+<img src="docs/assets/release-scan.png" width="900" alt="Sequence of one release scan: token check, the request accepted with a run ID the pipeline polls, a sign-in check for every persona, each plugin in the profile, the sign-in check again, findings validated, gate decision, run recorded, decision returned.">
 
 <sub>Diagram source: [docs/diagrams/release-scan.mmd](docs/diagrams/release-scan.mmd)</sub>
 
-A run that cannot be recorded in a required store becomes an error. A failed, partial or unauthenticated scan is never reported as a pass.
+The figure shows the HTTP service; `seamline run` does the same work in one command and prints the record. A run that cannot be recorded in a required store becomes an error. A failed, partial or unauthenticated scan is never reported as a pass.
 
 ### What the scope proxy checks on every request
 
-![Decision flow in the scope proxy: ticket, host, method and path, persona session, budget, then address check before a request is forwarded.](docs/assets/proxy-checks.png)
+<img src="docs/assets/proxy-checks.png" width="560" alt="Decision flow in the scope proxy for a request to the app: ticket, host, method and path, persona session, budget, then address check before a request is forwarded. The first check that fails blocks the request and nothing is sent to the app.">
 
 <sub>Diagram source: [docs/diagrams/proxy-checks.mmd](docs/diagrams/proxy-checks.mmd)</sub>
 
-The plugin names a persona in a header; it never sees the session. A request that cannot be authenticated is not sent at all, so it cannot reach the app bare. Each check and its block reason are listed in [docs/proxy.md](docs/proxy.md).
+The plugin names a persona in a header; it never sees the session. A request that cannot be authenticated is not sent at all, so it cannot reach the app bare. Each check and its block reason are listed in [docs/proxy.md](docs/proxy.md), with the two paths the figure leaves out: an agent's calls to a model, and HTTPS tunnels.
 
 For how the code is organized, see the [engineering guide](CONTRIBUTING.md#engineering-guide).
 
@@ -76,7 +78,7 @@ The reasoning is in [docs/design.md](docs/design.md) and [docs/threat-model.md](
 
 This takes about 10 minutes the first time, most of it building images and waiting for containers to start. (The same checks take about 6 minutes in CI.) You will run the whole harness on your machine against a deliberately vulnerable demo API and watch it block a release.
 
-**You need** Git, Go 1.24 or later, Docker with Compose, `jq`, Python 3 and `openssl`. Docker pulls base images during the build. After that, all scan traffic stays on your machine: the stack's networks are internal, and the AI agent stage talks to a scripted stand-in, not a model provider.
+**You need** Git, Go 1.25 or later, Docker with Compose, `jq`, Python 3 and `openssl`. Docker pulls base images during the build. After that, all scan traffic stays on your machine: the stack's networks are internal, and the AI agent stage talks to a scripted stand-in, not a model provider.
 
 1. **Get the code and run the unit tests.** This needs only Go.
 
@@ -161,15 +163,15 @@ docs/            design, threat model, one page per component, diagram sources
 
 ## What a pass does not cover
 
-A pass means the plugins in the profile ran signed in, tested something, and found nothing that blocks. It does not mean the app has none of the following, because nothing shipped here tests for them:
+A pass means the plugins in the profile ran signed in, none of them reported that it tested nothing, and none found anything that blocks. Only persona-swap and the agent report how many operations they tested; for the fuzzer and the template scanner a pass means they ran to the end. It does not mean the app has none of the following, because nothing shipped here tests for them:
 
-- **Fields a caller should not be able to set or see** (mass assignment, excess data in a response). Writes carry an empty body.
+- **Fields a caller should not be able to set or see** (mass assignment, excess data in a response). persona-swap's writes carry an empty body.
 - **Resource limits**: missing rate limits, unbounded page sizes, oversized payloads.
 - **Server-side request forgery.** Out-of-band callbacks are off and the sandbox has no way out, so blind detection cannot work as built.
 - **Injection**, beyond what the Schemathesis fuzzer happens to trip as a server error.
 - **Abuse of a business flow**, which no generic tool judges well.
 - **Misconfiguration in general.** The Nuclei adapter is real; the template pack is one template written for the demo. Bring your own templates.
-- **Routes the OpenAPI document does not list.** Discovery is the document, at the released commit.
+- **Routes the OpenAPI document does not list**, in any systematic way. The agent is asked to try a few and a template names its own paths, but nothing here discovers an app's undocumented routes.
 - **Roles other than the first, for the fuzzer and the template scanner.** Only persona-swap and the agent test as every persona.
 
 ## What is not done
@@ -179,7 +181,7 @@ A pass means the plugins in the profile ran signed in, tested something, and fou
 - **Keys and test passwords come from files and the environment.** A deployment should use a key management service and a secret store.
 - **The S3 and SQS sinks are not run against AWS in CI.** There they are tested against a stand-in for the AWS CLI. An opt-in test (`TestS3AndSQSSinksAgainstAWS`) runs them against a real bucket and queue, and they delivered from inside the VPC on a test run. The webhook sink runs in the end-to-end check.
 - **Plugins run one after another unless a profile sets `parallel`.** Running them together is opt-in, because their traffic then overlaps on the target.
-- **The authorization check needs intent to judge by.** persona-swap tests reads and, when turned on, writes, including on nested resources. It learns ownership from listings, or from an owner field the document declares. With neither, and no allowed-personas declaration, an operation is listed as skipped with the reason ([docs/design.md](docs/design.md#declaring-authorization-intent)).
+- **The authorization check needs intent to judge by.** persona-swap tests reads and, when turned on, writes, including on nested resources. It learns ownership from listings, or from an owner field the document declares. With neither, and no allowed-personas declaration, an operation is listed as skipped or undeclared, with the reason ([docs/design.md](docs/design.md#declaring-authorization-intent)).
 - **Jenkins is tested on one version.** A request script and a shared-library step are in `examples/jenkins`, for CI systems with or without per-job tokens ([docs/pipelines.md](docs/pipelines.md#pipelines-that-cannot-prove-their-job)). CI runs the step on a Jenkins LTS in a container, against the harness service with stand-ins for the token issuer and the release record system. It has not been run on anyone's production Jenkins.
 
 Each component's page lists its own current limits.

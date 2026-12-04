@@ -1,5 +1,5 @@
 flowchart TB
-  IN(["Request from a plugin"])
+  IN(["Request from a plugin to the app"])
   subgraph checks["Every check must pass, in this order"]
     direction TB
     C1["1 Ticket is signed by the harness, unexpired,<br/>and within this proxy's ceiling for the app"]
@@ -12,8 +12,13 @@ flowchart TB
   end
   OUT["Forwarded to the address that was checked,<br/>with the session attached"]
   RESP(["Response to the plugin,<br/>session cookies stripped"])
-  DENY(["Blocked, with a reason the plugin can read.<br/>Nothing is sent to the app"])
+  DENY(["The first check that fails blocks the request.<br/>Nothing is sent to the app. The plugin is told why,<br/>except for a missing or bad ticket (status 407)"])
 
   IN --> C1
   C6 --> OUT --> RESP
-  checks -. "first check that fails" .-> DENY
+  C1 -. "fails" .-> DENY
+  C2 -.-> DENY
+  C3 -.-> DENY
+  C4 -.-> DENY
+  C5 -.-> DENY
+  C6 -.-> DENY

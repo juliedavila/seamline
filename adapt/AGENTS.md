@@ -58,7 +58,7 @@ Write `environment.json` in the overlay so it validates against `spec/environmen
 
 ### 3. Map
 
-For each interface (runner, storage, events, CI identity, identity issuer), select an existing Seamline adapter and configure it. Today these are configuration only: the runner is `docker`, `ecs` or `exec`, and the sinks are S3, a webhook or SQS. Seamline has no way to load an adapter from an overlay, so record anything else in `GAPS.md` as needing an upstream change.
+For each interface (runner, storage, events, CI identity, identity issuer), select an existing Seamline adapter and configure it. Today these are configuration only: the runner is `docker` or `ecs`, and the sinks are S3, a webhook or SQS. Seamline has no way to load an adapter from an overlay, so record anything else in `GAPS.md` as needing an upstream change.
 
 ### 4. Re-run the threat model
 
@@ -66,7 +66,7 @@ Work through every threat in `docs/threat-model.md`. For each one, state whether
 
 ### 5. Verify
 
-Run `go test ./...` and `deploy/local/check.sh` in Seamline. Then run one `seamline run` against the single non-production app the operator named, and confirm `canary.status` and `canary_after.status` are both `complete` in the run record. Record exact commands and results.
+Run `go test ./...` and `deploy/local/check.sh` in Seamline. Then, only if the proxy route, the broker configuration and the test realm for that app are already in place, run one `seamline run` against the single non-production app the operator named, with read-only plugins and writes turned off. If they are not in place, do not create them: record the scan as not run in `GAPS.md`. When it runs, confirm `canary.status` and `canary_after.status` are both `complete` in the run record. Record exact commands and results.
 
 ### 6. Hand over
 

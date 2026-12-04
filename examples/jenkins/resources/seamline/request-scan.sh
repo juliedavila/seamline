@@ -2,8 +2,10 @@
 # Asks a Seamline harness to scan a release, by release ID.
 #
 # For pipelines whose CI system gives jobs no identity of their own. The
-# harness believes nothing in this request except the release ID, which it
-# looks up itself; the token only shows which application is asking.
+# harness takes the commit and version from the release record, which it looks
+# up itself by the release ID sent here. The app, environment and profile named
+# here are checked against its registry; the token only shows which
+# application is asking.
 #
 # It needs curl. With SEAMLINE_WAIT=1 it also needs jq.
 #
