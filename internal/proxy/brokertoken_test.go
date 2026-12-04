@@ -1,6 +1,10 @@
 package proxy
 
-import "testing"
+import (
+	"context"
+	"net/http"
+	"testing"
+)
 
 // Claim: a broker token stored with a trailing newline, as a secret made
 // from a file usually is, still works. Untrimmed, it is not a valid header
@@ -11,8 +15,12 @@ func TestABrokerTokenWithATrailingNewlineIsAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.brokerToken != "proxy-to-broker" {
-		t.Errorf("broker token %q", p.brokerToken)
+	req, _ := http.NewRequest(http.MethodPost, "http://broker.example.test:8090/v1/sessions", nil)
+	if err := p.brokerCred.Apply(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if got := req.Header.Get("Authorization"); got != "Bearer proxy-to-broker" {
+		t.Errorf("broker token header %q", got)
 	}
 	// Only whitespace is still no token.
 	if _, err := NewWithOptions(cfg, nil, Options{LookupEnv: env(map[string]string{"BROKER_TOKEN": " \n"})}); err == nil {

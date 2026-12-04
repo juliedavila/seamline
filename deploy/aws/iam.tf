@@ -39,6 +39,14 @@ resource "aws_iam_role_policy" "execution_secrets" {
   policy = data.aws_iam_policy_document.execution_secrets.json
 }
 
+# The proxy's role, when it proves itself to the broker by role. It grants
+# nothing: it exists so AWS can say which workload is asking.
+resource "aws_iam_role" "proxy" {
+  count              = var.broker_audience == "" ? 0 : 1
+  name_prefix        = "${var.name}-proxy-"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks.json
+}
+
 # The harness service's own role: start, watch and stop plugin tasks, and
 # move job files through the transit bucket. Nothing else.
 resource "aws_iam_role" "harness" {

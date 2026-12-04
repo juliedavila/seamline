@@ -55,7 +55,9 @@ func (p *Proxy) brokeredSession(ctx context.Context, j *job, persona string) (to
 	if err != nil {
 		return fail(err.Error())
 	}
-	req.Header.Set("Authorization", "Bearer "+p.brokerToken)
+	if err := p.brokerCred.Apply(ctx, req); err != nil {
+		return fail(err.Error())
+	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := p.brokerHTTP.Do(req)
 	if err != nil {

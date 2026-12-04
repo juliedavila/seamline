@@ -4,6 +4,7 @@ Notable changes to Seamline. Versions follow [semantic versioning](https://semve
 
 ## Unreleased
 
+- **The proxy can prove itself to the broker without a shared secret.** Three ways join the shared token: an OIDC workload token read from a file (`broker.token_file`, `caller_oidc`), an AWS role proved by a signed who-am-I request that the broker checks with AWS (`broker.aws`, `caller_aws`), and a client certificate over mutual TLS (`broker.tls`, `tls`, `caller_tls`). The broker admits a caller by any one that is set and names the caller in its log. `caller_token_env` is no longer required when another way is set; existing configurations work unchanged. The AWS target gains `broker_audience` and a `proxy_role_arn` output. The AWS way was run against AWS itself.
 - **Built with Go 1.27.** The images are built with it and `go.mod` now asks for it, so building from source needs Go 1.27 or later. The released images need nothing from you.
 - **One scan can be stopped.** `DELETE /v1/runs/<run_id>`, from the pipeline bound to the app, ends that run and no other. The run is recorded as an `error` whose `problem` names the caller, so a stopped scan never passes. The GitHub Action calls it when its workflow is cancelled. This adds to the HTTP API and changes nothing that existed.
 - **The code is scanned on every change.** A `codeql` workflow analyzes the Go code and the workflows on each pull request, on `main` and weekly. Dependabot now also watches the docs site's generator.

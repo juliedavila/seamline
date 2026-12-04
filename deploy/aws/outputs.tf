@@ -32,3 +32,8 @@ output "vpc_id" {
   description = "The Seamline VPC. Peer or attach it to where your pre-production targets live."
   value       = aws_vpc.this.id
 }
+
+output "proxy_role_arn" {
+  description = "The proxy's task role, to list in the identity broker's caller_aws.roles. Null unless broker_audience is set."
+  value       = one(aws_iam_role.proxy[*].arn)
+}

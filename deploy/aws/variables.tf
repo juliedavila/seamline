@@ -130,8 +130,14 @@ variable "broker_port" {
   default     = 8090
 }
 
+variable "broker_audience" {
+  description = "The identity broker's caller_aws.audience. When set, the proxy gets a task role with no permissions and proves that role to the broker, so no token is shared; list the proxy_role_arn output in the broker's caller_aws.roles. Leave empty to use broker_token_secret_arn."
+  type        = string
+  default     = ""
+}
+
 variable "broker_token_secret_arn" {
-  description = "Secrets Manager secret holding the proxy's token for the identity broker. Required when broker_url is set."
+  description = "Secrets Manager secret holding the proxy's token for the identity broker. Required when broker_url is set and broker_audience is not."
   type        = string
   default     = ""
 }
