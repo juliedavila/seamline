@@ -22,6 +22,11 @@ func (o *Orchestrator) Gate(rec Record, runDir string, app App) (*gate.Decision,
 	if err != nil || d == nil {
 		return d, err
 	}
+	// First sightings are kept whatever the decision: a flaw is known from
+	// the run that found it, pass or fail.
+	if err := (gate.Store{Dir: o.StateDir}).Remember(rec.Release.App, rec.Release.Env, *d); err != nil {
+		return nil, err
+	}
 	if d.Intent.Accepted {
 		if err := (gate.Store{Dir: o.StateDir}).Accept(rec.Release.App, rec.Release.Env, doc); err != nil {
 			return nil, err
@@ -41,8 +46,12 @@ func (o *Orchestrator) judge(rec Record, runDir string, app App) (*gate.Decision
 		return nil, nil, errors.New("the gate needs a state directory")
 	}
 	store := gate.Store{Dir: o.StateDir}
-	in := gate.Input{RunStatus: rec.Status, RunProblem: rec.Problem, Personas: app.Personas}
+	in := gate.Input{RunStatus: rec.Status, RunProblem: rec.Problem, Personas: app.Personas, Untested: untested(rec.Plugins),
+		Run: gate.Seen{RunID: rec.RunID, Commit: rec.Release.Commit, At: rec.Started.UTC().Format(time.RFC3339)}}
 	var err error
+	if in.Known, err = store.Known(rec.Release.App, rec.Release.Env); err != nil {
+		return nil, nil, err
+	}
 	if in.Findings, err = gate.ReadFindings(filepath.Join(runDir, "findings.jsonl")); err != nil {
 		return nil, nil, err
 	}
@@ -58,6 +67,36 @@ func (o *Orchestrator) judge(rec Record, runDir string, app App) (*gate.Decision
 	}
 	d := gate.Evaluate(*app.Gate, in)
 	return &d, in.Document, nil
+}
+
+// untested names the plugins that finished and whose summary says they
+// tested no operation: operations_tested is there, and is an empty list or
+// zero. A plugin that does not report the field is not judged by it.
+func untested(results []PluginResult) []string {
+	var out []string
+	for _, p := range results {
+		if p.Status != StatusComplete || len(p.Summary) == 0 {
+			continue
+		}
+		var s struct {
+			Tested json.RawMessage `json:"operations_tested"`
+		}
+		if json.Unmarshal(p.Summary, &s) != nil || len(s.Tested) == 0 {
+			continue
+		}
+		var list []any
+		var n float64
+		switch {
+		case json.Unmarshal(s.Tested, &list) == nil:
+			// A list that was never filled is written as null.
+			if len(list) == 0 {
+				out = append(out, p.Plugin)
+			}
+		case json.Unmarshal(s.Tested, &n) == nil && n == 0:
+			out = append(out, p.Plugin)
+		}
+	}
+	return out
 }
 
 // Event types sent to webhook and queue sinks.

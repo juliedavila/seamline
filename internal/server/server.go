@@ -493,7 +493,7 @@ func decisionOnly(rec orchestrator.Record) *orchestrator.Record {
 	if rec.Gate != nil {
 		out.Gate = &gate.Decision{Decision: rec.Gate.Decision, Mode: rec.Gate.Mode, BlocksRelease: rec.Gate.BlocksRelease,
 			Reasons: []string{}, Blocking: []gate.Flaw{}, Warnings: []gate.Flaw{},
-			Suppressed: []gate.Suppressed{}, ExpiredSuppressions: []gate.Suppression{},
+			Suppressed: []gate.Suppressed{}, ExpiredSuppressions: []gate.Suppression{}, UntestedPlugins: []string{},
 			Intent: gate.IntentResult{Baseline: "withheld", Widened: []intent.Change{}, NewOperations: []string{}, Undeclared: []string{}, Untestable: []string{}, Floor: []gate.FloorViolation{}}}
 	}
 	return &out
