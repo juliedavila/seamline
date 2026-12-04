@@ -65,14 +65,14 @@ seamline gate -registry registry.json -run seamline-runs/<run-id> -state seamlin
 
 It reads the stored record and findings, writes `gate.json`, sends the new decision to the sinks, and exits with the same codes as a scan. Nothing is rescanned. Use the same `-state` directory the scan used.
 
-**With `seamline serve`.** The service reads the registry once, when it starts. To act on a decision:
+**With `seamline serve`.** The service reads the registry when it starts, and again whenever it is sent SIGHUP:
 
-1. Change the registry and restart the service. A scan in progress when it stops is recorded as an error and its pipeline is told so, so pick a quiet moment or expect those pipelines to run again.
+1. Change the registry file and send the service SIGHUP (`kill -HUP <pid>`, or `docker kill -s HUP <container>`). Its log says `reload` with `applied`. A registry that does not load is refused with `reload` and `refused`, and the one in use stays. Scans in progress are not touched; they finish under the registry they started with.
 2. Run the pipeline's scan step again. That is a new scan, judged under the new registry.
 
 Judging the stored run again without a rescan is possible only for someone with a shell where the run and state directories are, using the command above. The HTTP API has no call for it.
 
-**On AWS.** The registry is a Secrets Manager secret written by Terraform, and the run and state directories are on EFS. Change the variable, apply (which replaces the harness task, with the same effect on scans in progress), and run the pipeline again. Nothing shipped here runs `seamline gate` against EFS for you.
+**On AWS.** The registry is a Secrets Manager secret written by Terraform, and the run and state directories are on EFS. Change the variable, apply, and run the pipeline again. The apply replaces the harness task, since a signal cannot be sent to a Fargate task from outside, so a scan in progress at that moment is recorded as an error and its pipeline is told so. Nothing shipped here runs `seamline gate` against EFS for you.
 
 **The pipeline stays red until it runs again.** A step that failed on `review` or `fail` does not turn green when the registry changes. Someone re-runs it.
 

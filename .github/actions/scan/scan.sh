@@ -52,9 +52,26 @@ jq -n --arg app "$SEAMLINE_APP" --arg version "$SEAMLINE_VERSION" --arg commit "
   --arg env "$SEAMLINE_ENV" --arg profile "$SEAMLINE_PROFILE" "${openapi_args[@]}" \
   '{app: $app, version: $version, commit: $commit, env: $env, profile: $profile, openapi: $openapi}' > "$work/request.json"
 
-mint
-code="$(bearer "$tok" | curl -sS --connect-timeout 10 --max-time 60 -o "$work/submit.json" -w '%{http_code}' -X POST "$url/v1/runs" \
-  -K - -H 'Content-Type: application/json' --data-binary "@$work/request.json")"
+# A busy harness is not a broken one. 429 means it is at its limit of scans,
+# and 409 that this app and environment is already being scanned; neither
+# request started anything, so both are asked again until the wait runs out.
+busy_deadline=$(( $(date +%s) + ${SEAMLINE_BUSY_MINUTES:-10} * 60 ))
+while :; do
+  mint
+  code="$(bearer "$tok" | curl -sS --connect-timeout 10 --max-time 60 -o "$work/submit.json" -w '%{http_code}' -X POST "$url/v1/runs" \
+    -K - -H 'Content-Type: application/json' --data-binary "@$work/request.json")"
+  case "$code" in
+    429|409) ;;
+    *) break ;;
+  esac
+  why="$(jq -r '.error // "no reason given"' "$work/submit.json" 2>/dev/null)"
+  if [ "$(date +%s)" -ge "$busy_deadline" ]; then
+    echo "::error::The harness was still busy after ${SEAMLINE_BUSY_MINUTES:-10} minutes (HTTP $code): $why"
+    exit 1
+  fi
+  echo "The harness is busy (HTTP $code): $why. Asking again in ${SEAMLINE_BUSY_INTERVAL:-30} seconds."
+  sleep "${SEAMLINE_BUSY_INTERVAL:-30}"
+done
 if [ "$code" != "202" ]; then
   echo "::error::The harness refused the scan request (HTTP $code): $(jq -r '.error // "no reason given"' "$work/submit.json" 2>/dev/null)"
   exit 1

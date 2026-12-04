@@ -51,6 +51,8 @@ Notable changes to Seamline. Versions follow [semantic versioning](https://semve
 - **One persona's slow sign-in no longer holds up the others** at the proxy.
 - **The broker logs why a session failed**, including a policy engine that could not be reached.
 - **A scan that tested nothing is held for review.** When a plugin finishes and its summary says `operations_tested` is empty or zero, the gate's decision is `review` at best and `untested_plugins` names it. An app whose document declares nothing for persona-swap to judge gets `review` in enforce mode until it does.
+- **The service reads its registry again on SIGHUP.** An approval or a suppression used to need a restart, which failed every scan in progress. Now the new registry applies to requests from then on, scans in progress finish under the one they started with, and a registry that does not load is refused while the old one stays in use.
+- **The GitHub Action waits out a busy harness.** A 429 (at the limit of scans) or a 409 (this app and environment is already being scanned) used to fail the step like an outage. The Action now asks again every 30 seconds for up to `busy-wait-minutes`, 10 by default; 0 keeps the old behaviour.
 - **Each flaw says when it was first seen.** `first_seen` and `new` on every flaw in the gate's decision; the first sightings live in the state directory and are added to after every scan that did not end as an error.
 - **persona-swap 0.3.0 asks for each signed-in read with no session**, and reports an answer as `missing-authentication`.
 - **Evidence is redacted when it is filed**, for every plugin built on the kit. Before, only the agent redacted its own.
