@@ -454,7 +454,7 @@ func TestGateCatchesAFindingSilencedByWideningIntent(t *testing.T) {
 	// Security approves that exact document; judging the same run again passes.
 	app := r.orch.Registry.Apps["orders-api"]
 	app.Gate.IntentApprovals = []gate.IntentApproval{{DocumentSHA256: g.Intent.DocumentSHA256, ApprovedBy: "security-lead", Reason: "support console"}}
-	again, err := r.orch.Gate(second, filepath.Join(r.out, second.RunID), app)
+	again, _, err := r.orch.Rejudge(context.Background(), second, filepath.Join(r.out, second.RunID), app)
 	if err != nil || again.Decision != gate.Pass || again.Intent.ApprovedBy != "security-lead" {
 		t.Fatalf("after approval: %+v %v", again, err)
 	}
@@ -480,7 +480,7 @@ func TestFloorRuleCannotBeApprovedAway(t *testing.T) {
 	}
 	app := r.orch.Registry.Apps["orders-api"]
 	app.Gate.IntentApprovals = []gate.IntentApproval{{DocumentSHA256: rec.Gate.Intent.DocumentSHA256, ApprovedBy: "security-lead", Reason: "x"}}
-	again, _ := r.orch.Gate(rec, filepath.Join(r.out, rec.RunID), app)
+	again, _, _ := r.orch.Rejudge(context.Background(), rec, filepath.Join(r.out, rec.RunID), app)
 	if again.Decision != gate.Fail {
 		t.Fatalf("an approval overrode the floor: %+v", again)
 	}

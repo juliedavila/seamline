@@ -46,7 +46,6 @@ import (
 	"github.com/juliedavila/seamline/internal/gate"
 	"github.com/juliedavila/seamline/internal/orchestrator"
 	"github.com/juliedavila/seamline/internal/server"
-	"github.com/juliedavila/seamline/internal/sink"
 	"github.com/juliedavila/seamline/internal/ticket"
 )
 
@@ -285,20 +284,15 @@ func regate(args []string) {
 		die(fmt.Errorf("app %q has no gate policy in the registry", rec.Release.App))
 	}
 	o := &orchestrator.Orchestrator{Registry: reg, StateDir: *state}
-	d, err := o.Gate(rec, *runDir, app)
+	// The new decision goes where the run went, and is accepted only once
+	// it is recorded there.
+	d, _, err := o.Rejudge(context.Background(), rec, *runDir, app)
+	if d != nil {
+		out, _ := json.MarshalIndent(d, "", "  ")
+		fmt.Println(string(out))
+	}
 	if err != nil {
 		die(err)
-	}
-	out, _ := json.MarshalIndent(d, "", "  ")
-	if err := os.WriteFile(filepath.Join(*runDir, "gate.json"), append(out, '\n'), 0o644); err != nil {
-		die(err)
-	}
-	fmt.Println(string(out))
-	// The new decision goes where the run went.
-	rec.Gate = d
-	deliveries := o.Publish(context.Background(), rec, *runDir, orchestrator.EventGateDecided)
-	if why, failed := sink.Failed(deliveries); failed {
-		die(fmt.Errorf("the decision could not be recorded: %s", why))
 	}
 	os.Exit(exitCode(rec.Status, d))
 }
