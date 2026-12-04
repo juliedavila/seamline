@@ -18,7 +18,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags=
     -X github.com/juliedavila/seamline/internal/orchestrator.buildRevision=${REVISION}" \
     -o /out/seamline ./cmd/seamline
 
-FROM public.ecr.aws/aws-cli/aws-cli:2.43.1@sha256:2de590534d04800079d89d571cd7721f7e4b17112e8775e4f7f1fc68609de6cc
+FROM public.ecr.aws/aws-cli/aws-cli:2.43.3@sha256:60216609894490414bd7b7e59738bd5fccbc885d131dd2d862c704766307c25d
 COPY --from=build /out/seamline /usr/local/bin/seamline
 ENV HOME=/tmp
 USER 65532:65532
