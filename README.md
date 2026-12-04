@@ -140,6 +140,7 @@ This takes about 10 minutes the first time, most of it building images and waiti
 | Demo API | A vulnerable orders API with four seeded, documented flaws | [demo/FLAWS.md](demo/FLAWS.md) |
 | Local stack | Docker Compose reference deployment | [docs/local-stack.md](docs/local-stack.md) |
 | AWS target | ECS Fargate runner and Terraform. Validated in CI; applied three times to a test account | [deploy/aws/README.md](deploy/aws/README.md) |
+| For app teams | What the team whose app is scanned prepares, and what each result means for them | [docs/app-teams.md](docs/app-teams.md) |
 | Tailoring kit | Instructions for a coding agent to adapt Seamline to a private environment | [adapt/AGENTS.md](adapt/AGENTS.md) |
 
 Dependencies are pinned to content: see [docs/supply-chain.md](docs/supply-chain.md).
@@ -160,6 +161,18 @@ adapt/           tailoring kit for coding agents
 scripts/         pin check, image release, diagram rendering
 docs/            design, threat model, one page per component, diagram sources
 ```
+
+## What each plugin tests
+
+Two attack plugins test as every persona; the other two test as one.
+
+| Plugin | Looks for | Tests as | Changes the target | A finding is confirmed when |
+| --- | --- | --- | --- | --- |
+| Sign-in check | Nothing. It proves each persona can sign in, before and after the others | Every persona | No | Not applicable |
+| persona-swap | Reads across owners, operations a role should not have, signed-in reads that answer with no session, and writes when turned on | Every persona | Only when the plugin is not `read_only` and `SEAMLINE_PERSONA_SWAP_WRITES=1`. Writes carry an empty body | A read: a second request gets the same answer. A write across owners: the owner reads the resource back changed. A role's write: the app accepted it |
+| Schemathesis adapter | Server errors on generated input | One persona, the first unless set | Yes, unless `read_only`: a fuzzer creates junk data | One replay reproduces it |
+| Nuclei adapter | What its templates describe. One demo template ships | One persona, the first unless set | Depends on the template | It was a GET and a replay gets the same status. Other matches stay unconfirmed |
+| AI agent | `unauthorized_access`, `unauthenticated_access`, `cross_user_read`, `server_error` | Every persona | Not when the registry marks it `read_only`, as the demo does | The plugin's own replay reproduces it against the declared intent |
 
 ## What a pass does not cover
 

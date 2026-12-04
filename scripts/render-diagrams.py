@@ -9,8 +9,10 @@ Needs Python Playwright, a local Chrome, and Mermaid's browser bundle:
     npm install mermaid@11            # anywhere
     scripts/render-diagrams.py path/to/node_modules/mermaid/dist/mermaid.min.js
 
-Run it after changing a .mmd file and commit the PNGs it writes.
+Run it after changing a .mmd file and commit the PNGs it writes, with
+docs/assets/diagram-sources.sha256, which it also writes.
 """
+import hashlib
 import pathlib
 import sys
 
@@ -44,3 +46,10 @@ with sync_playwright() as p:
         page.locator("#d").screenshot(path=str(out))
         print("wrote", out.relative_to(root))
     browser.close()
+
+# The hash of each source goes beside the images. A test fails when a source
+# has changed since, so a figure cannot fall behind it unnoticed.
+sources = sorted((root / "docs" / "diagrams").glob("*.mmd"))
+(root / "docs" / "assets" / "diagram-sources.sha256").write_text(
+    "".join(f"{hashlib.sha256(s.read_bytes()).hexdigest()}  {s.name}\n" for s in sources)
+)
