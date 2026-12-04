@@ -31,17 +31,17 @@ Three diagrams, from the whole system down to a single request.
 
 <img src="docs/assets/components.png" width="760" alt="Components in three trust zones. Partly trusted: the release pipeline and, when an app allows the agent plugin, a model provider. Harness-owned: the harness, the scope proxy, the identity broker and your stores. Untrusted: the plugin containers and the app under test. The pipeline asks the harness; the harness hands plugins a job file and a ticket; plugins send every request to the scope proxy, which gets a session from the broker and forwards to the app; findings come back to the harness as a file; the harness records the run and answers the pipeline with the decision.">
 
-A solid arrow is a network connection. A dashed arrow is a file the runner moves; there is no network route behind it.
+A solid arrow is a network connection. A dashed arrow is a file the harness moves into or out of a plugin's container; there is no network route behind it.
 
 <sub>Diagram source: [docs/diagrams/components.mmd](docs/diagrams/components.mmd)</sub>
 
 Each box holds only what its job needs:
 
-- **The pipeline** holds a workload token that proves which pipeline it is. It does not hold the signing key and cannot choose the target, the plugins or the gate policy.
+- **The pipeline** holds a workload token that proves which pipeline it is. It does not hold the key that signs tickets, and it cannot choose the target, the plugins or the gate policy.
 - **The harness** holds the registry and the ticket signing key. It decides what a release is scanned with.
 - **Plugins** hold a ticket and nothing else. The scope proxy is their only route to the app, and to a model if the agent plugin is used.
 - **The scope proxy** holds the persona sessions and the ticket verification key. It is the only component with a route to the app.
-- **The identity broker** holds the test identities' passwords and signs them in through the identity provider's real login flow, for non-production issuers only.
+- **The identity broker** holds the test identities' passwords and signs them in through the identity provider's real login flow. It refuses an identity provider that is not on its non-production list.
 
 ### One release scan, step by step
 
@@ -49,7 +49,7 @@ Each box holds only what its job needs:
 
 <sub>Diagram source: [docs/diagrams/release-scan.mmd](docs/diagrams/release-scan.mmd)</sub>
 
-The figure shows the HTTP service; `seamline run` does the same work in one command and prints the record. A run that cannot be recorded in a required store becomes an error. A failed, partial or unauthenticated scan is never reported as a pass.
+The figure shows Seamline running as an HTTP service (`seamline serve`). `seamline run` does the same work in one command and prints the run's record, the file that holds the decision and what was tested. A run that cannot be recorded at a required sink becomes an error. A failed, partial or unauthenticated scan is never reported as a pass.
 
 ### What the scope proxy checks on every request
 
@@ -57,7 +57,7 @@ The figure shows the HTTP service; `seamline run` does the same work in one comm
 
 <sub>Diagram source: [docs/diagrams/proxy-checks.mmd](docs/diagrams/proxy-checks.mmd)</sub>
 
-The plugin names a persona in a header; it never sees the session. A request that cannot be authenticated is not sent at all, so it cannot reach the app bare. Each check and its block reason are listed in [docs/proxy.md](docs/proxy.md), with the two paths the figure leaves out: an agent's calls to a model, and HTTPS tunnels.
+The plugin names a persona in a header; it never sees the session. A request the proxy cannot attach a session to is not sent at all, so no request that names a persona reaches the app without one. Each check and its block reason are listed in [docs/proxy.md](docs/proxy.md), with the two paths the figure leaves out: an agent's calls to a model, and HTTPS tunnels.
 
 For how the code is organized, see the [engineering guide](CONTRIBUTING.md#engineering-guide).
 
@@ -164,28 +164,28 @@ docs/            design, threat model, one page per component, diagram sources
 
 ## What each plugin tests
 
-Two attack plugins test as every persona; the other two test as one.
+The sign-in check runs as every persona and attacks nothing. Of the four attack plugins, persona-swap and the AI agent test as every persona. The Schemathesis adapter (the fuzzer) and the Nuclei adapter (the template scanner) test as one.
 
 | Plugin | Looks for | Tests as | Changes the target | A finding is confirmed when |
 | --- | --- | --- | --- | --- |
 | Sign-in check | Nothing. It proves each persona can sign in, before and after the others | Every persona | No | Not applicable |
-| persona-swap | Reads across owners, operations a role should not have, signed-in reads that answer with no session, and writes when turned on | Every persona | Only when the plugin is not `read_only` and `SEAMLINE_PERSONA_SWAP_WRITES=1`. Writes carry an empty body | A read: a second request gets the same answer. A write across owners: the owner reads the resource back changed. A role's write: the app accepted it |
-| Schemathesis adapter | Server errors on generated input | One persona, the first unless set | Yes, unless `read_only`: a fuzzer creates junk data | One replay reproduces it |
-| Nuclei adapter | What its templates describe. One demo template ships | One persona, the first unless set | Depends on the template | It was a GET and a replay gets the same status. Other matches stay unconfirmed |
-| AI agent | `unauthorized_access`, `unauthenticated_access`, `cross_user_read`, `server_error` | Every persona | Not when the registry marks it `read_only`, as the demo does | The plugin's own replay reproduces it against the declared intent |
+| persona-swap | One persona reading another's resources. A persona calling an operation its role is not allowed. An operation that needs sign-in answering with no session. The same checks for writes, when writes are turned on | Every persona | Only when the plugin is not `read_only` and `SEAMLINE_PERSONA_SWAP_WRITES=1`. Writes carry an empty body | A read: a second request gets the same answer. A write across owners: the owner reads the resource back changed. A role's write: the app accepted it |
+| Schemathesis adapter | Server errors on generated input | One persona: the first the app has, unless `SEAMLINE_PERSONA` in the plugin's settings names another | Yes, unless `read_only`: a fuzzer creates junk data | One replay reproduces it |
+| Nuclei adapter | What its templates describe. One demo template ships | One persona, chosen the same way | Depends on the template | It was a GET and a replay gets the same status. Other matches stay unconfirmed |
+| AI agent | A persona reaching what it should not, an operation answering with no sign-in, one user reading another's data, and server errors (`unauthorized_access`, `unauthenticated_access`, `cross_user_read`, `server_error`) | Every persona | Not when the registry marks it `read_only`, as the demo does | The plugin's own replay reproduces it against the declared intent |
 
 ## What a pass does not cover
 
-A pass means the plugins in the profile ran signed in, none of them reported that it tested nothing, and none found anything that blocks. Only persona-swap and the agent report how many operations they tested; for the fuzzer and the template scanner a pass means they ran to the end. It does not mean the app has none of the following, because nothing shipped here tests for them:
+A pass means three things: the plugins in the profile ran signed in, each plugin that reports what it tested did test something, and none found a flaw that blocks. Only persona-swap and the agent report what they tested. For the fuzzer and the template scanner, a pass means they ran to the end. A pass says nothing about the following, because nothing shipped here tests for them:
 
 - **Fields a caller should not be able to set or see** (mass assignment, excess data in a response). persona-swap's writes carry an empty body.
 - **Resource limits**: missing rate limits, unbounded page sizes, oversized payloads.
 - **Server-side request forgery.** Out-of-band callbacks are off and the sandbox has no way out, so blind detection cannot work as built.
 - **Injection**, beyond what the Schemathesis fuzzer happens to trip as a server error.
 - **Abuse of a business flow**, which no generic tool judges well.
-- **Misconfiguration in general.** The Nuclei adapter is real; the template pack is one template written for the demo. Bring your own templates.
+- **Misconfiguration.** The Nuclei adapter works, and it ships with one template, written for the demo. Bring your own templates.
 - **Routes the OpenAPI document does not list**, in any systematic way. The agent is asked to try a few and a template names its own paths, but nothing here discovers an app's undocumented routes.
-- **Roles other than the first, for the fuzzer and the template scanner.** Only persona-swap and the agent test as every persona.
+- **Personas other than the one the fuzzer and the template scanner run as.** Only persona-swap and the agent test as every persona.
 
 ## What is not done
 

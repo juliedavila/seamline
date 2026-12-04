@@ -1,6 +1,6 @@
 # Deploy Seamline at your scale
 
-This page is for the security or platform engineer who will run Seamline. It describes four levels, from a laptop demo to an organization-wide service, and says for each one what you run, what you configure, how to check it, and what has and has not been proven.
+This page is for the security or platform engineer who will run Seamline. It describes four levels, from a laptop demo to an organization-wide service, and says for each one what you run, what you configure, how to check it, and what has and has not been proven. It also says [what to do when the service is down and which signals to watch](#operating-the-harness-service).
 
 **Start at level 1 and move up one level at a time.** Each level reuses everything from the one before it. The six [design rules](../README.md#design-rules) hold at every level; none of them is relaxed to make a smaller deployment easier.
 
@@ -15,7 +15,7 @@ This page is for the security or platform engineer who will run Seamline. It des
 | Where results go | A local directory | A local directory | S3, a signed webhook or SQS | S3, a signed webhook or SQS |
 | Sinks proven | A signed webhook, by `check.sh` | Not used | The webhook, in CI. S3 and SQS against a stand-in in CI, and once against AWS by an opt-in test | S3 and SQS, from inside the VPC on a test run |
 | Who holds the signing key | You | The host | The harness service only | The harness service only |
-| Proven in this repository | Yes, in CI on every change | The command is; your app's wiring is yours to check | Yes, in CI, with real GitHub workload tokens | Validated in CI. Applied three times to a test account |
+| Proven in this repository | Yes, in CI on every change | The command is; your app's wiring is yours to check | Yes, in CI, with real GitHub workload tokens | The Terraform passes validation in CI and is not applied there. Applied by hand three times to a test account |
 
 ## What every level needs
 
@@ -42,7 +42,7 @@ Follow [Get started](../README.md#get-started) in the README. Nothing is configu
 
 **What you configure.** Each step names the file in `deploy/local/` to copy and change.
 
-1. **Describe the app in the registry** (`registry.json`): its environment's `base_url` and `hosts`, its `personas`, a `canary_path` that answers 2xx only to a signed-in caller, allowed `methods`, `deny_paths` (always include logout and account-closing paths), and a profile named `release-fast` listing the plugins and their budgets. Reference: [the registry](pipelines.md#the-registry).
+1. **Describe the app in the registry** (`registry.json`): its environment's `base_url` and `hosts`, its `personas`, a `canary_path` that answers 2xx only to a signed-in caller (Seamline calls it before and after the plugins to confirm every persona can sign in; this page calls that the sign-in check, and the run record calls it `canary` and `canary_after`), allowed `methods`, `deny_paths` (always include logout and account-closing paths), and a profile named `release-fast` listing the plugins and their budgets. Reference: [the registry](pipelines.md#the-registry).
 2. **Give the proxy a matching scope** (`proxy.json`, under `tickets.scopes`): the same app, environment and hosts. The scope is a ceiling, so a ticket asking for more is refused. Set `allowed_issuers` to your non-production issuer. Reference: [job tickets](proxy.md#job-tickets).
 3. **Tell the broker how to sign in** (`broker.json`): the issuer, the app's client ID and redirect URI, and each persona's username and the name of the environment variable holding its password. Reference: [identity broker](broker.md).
 4. **Allow the personas in policy** (`opa/data.json`): the app, its issuer, its environments and its personas.
@@ -114,41 +114,20 @@ It also found one defect in Seamline, now fixed: a document with an extension fi
 
 With the demo profile (three plugins at 5 minutes each) those allowances add up to 19.5 minutes: 1.5 for each of the two sign-in checks and 5.5 for each plugin. Recording the run at your sinks comes after that, so treat 19.5 minutes as the scanning part and not as a promise for the whole job. A request beyond the concurrent limit is answered 429, and a second request for an app and environment already being scanned is answered 409. The harness does not queue requests. The GitHub Action asks again for a while before it fails the step; the Jenkins script fails at once.
 
-**Limits at this level.** One proxy and one service process. Budgets and runs in progress are held in memory, so restarting either process during a scan fails that scan. Used workload tokens are also kept in the state directory (`used-tokens.json`), so a token that started a run stays used across a restart. The service stops its runs on SIGTERM and records each as an error; a run cut off without warning is recorded as an error at the next start, and its pipeline is told so. Running two proxies makes budgets approximate. The proxy authenticates to the broker with a shared token. Test passwords and the signing key are read from the environment and a file.
+**Limits at this level.**
+
+- **One proxy and one service process.** A second proxy would count a job's requests separately, so a plugin could exceed its request budget.
+- **A restart fails the scans in progress.** Request budgets and runs in progress are held in memory. The service stops its runs on SIGTERM and records each as an error; a run cut off without warning is recorded as an error at the next start. Either way its pipeline gets that result.
+- **Used workload tokens survive a restart.** They are kept in the state directory (`used-tokens.json`), so a token that started a run cannot start another afterwards.
+- **Secrets are plain.** The proxy authenticates to the broker with one shared token. Test passwords come from environment variables and the signing key from a file. Nothing here fetches them from a secret manager.
 
 **Move to level 4 when** one host's Docker capacity is the constraint, or when each plugin must run in its own task with no credentials and no shared host.
-
-### When the harness is down
-
-Once the scan is a required step, a harness that cannot answer stops releases. That is the design: nothing here fails open, and there is no switch that turns an unreachable harness into a pass.
-
-- **What the pipeline sees.** The step fails. A harness that is down, one that is busy (429), one already scanning that app and environment (409) and a scan that ended in `error` all fail the step, with different messages in its log.
-- **Busy is not broken.** 429 and 409 clear by themselves. The GitHub Action asks again every 30 seconds for up to `busy-wait-minutes` (10 unless you set it) before it fails the step. The Jenkins script does not wait: run the step again, or keep two releases of one app from scanning at once.
-- **Decide the way past it before you need it.** Who may release without a scan, how that is recorded, and when the skipped scan is run afterwards are your organization's rules, held in the pipeline system's own controls (branch or environment protection). Write them down before you make the step required. The harness cannot grant an exception and will not know one was made.
-- **Change the registry without a restart.** Send the service SIGHUP ([acting on a decision](gate.md#acting-on-a-decision)). Changing where runs and state are kept, the signing key or the listen address still needs a restart.
-- **One scan cannot be stopped.** There is no call or command that ends a single run. It ends when its plugins finish or reach the profile's `max_minutes`. Stopping the service ends every run in progress, each recorded as an error. If a scan is harming a shared environment, that is the lever, or cut the proxy's route to the target.
-- **Bring it back.** Restart the service. Runs cut off are recorded as errors at the next start. The state directory must survive the restart: it holds the baselines, the first sightings and the used tokens. Back it up with the run directory; without the baselines every app's next scan is a `review`.
-
-### What to watch
-
-Nothing here pages anyone. These are the signals that exist; send them where someone will see them.
-
-| Signal | Where | What it means |
-| --- | --- | --- |
-| A run with `status: error` | Run record, sink event | The scan could not be trusted. `problem` in the record says why |
-| `canary` or `canary_after` not `complete` | Run record | A test persona cannot sign in. Every scan of that app will be an error until the test identity is fixed |
-| `gate.untested_plugins` not empty | Run record | A plugin ran and tested nothing |
-| `corrections` in a record | Run record, sink event | A required sink failed after another took the result; a pass was withdrawn |
-| `auth` or `release` log lines with `decision: deny` | Service log | A pipeline was refused. A burst from one app is a broken binding, or someone trying another app's name |
-| `used_tokens_unwritable`, `first sightings could not be saved`, `record not rewritten` | Service log | The state or run directory cannot be written |
-| A rise in 429 answers | Service log, pipeline logs | More scans are asked for than the concurrent limit allows |
-| `/healthz` | Service and broker | The process is up. It does not check the proxy, the broker, the sinks or the disk |
 
 ## Level 4: run across an organization on AWS
 
 **Use this when** scan volume or isolation requirements exceed one host.
 
-> **Run three times on AWS, in a test account.** The Terraform is validated in CI, the images build, and the three-container task layout is exercised under Docker. The stack has also been applied three times to a test account, the third time scanning from a real GitHub pipeline through a public endpoint: see [what the test runs covered](../deploy/aws/README.md#what-the-test-runs-covered), which also says what they did not reach. Work through the [first deployment checks](../deploy/aws/README.md#first-deployment-checks) before trusting a result from your own.
+> **Status: applied three times to an AWS test account.** The Terraform is validated in CI, the images build, and the three-container task layout is exercised under Docker. The stack has also been applied three times to a test account, the third time scanning from a real GitHub pipeline through a public endpoint: see [what the test runs covered](../deploy/aws/README.md#what-the-test-runs-covered), which also says what they did not reach. Work through the [first deployment checks](../deploy/aws/README.md#first-deployment-checks) before trusting a result from your own.
 
 **What changes.** The harness service and the proxy run as Fargate services in a VPC that by default has no internet gateway and no NAT gateway. Setting `harness_egress_domains` adds both, with a route for the harness alone, so it can reach your CI system's keys; the proxy and the plugins still have no route out. Each plugin runs as its own Fargate task with no IAM role, and gets its job file and returns its output through presigned S3 URLs. Run records go to EFS and to your sinks. The pipeline side is the same as level 3.
 
@@ -156,12 +135,42 @@ Nothing here pages anyone. These are the signals that exist; send them where som
 
 **Limits at this level.** Still one proxy task and one harness task, with the same in-memory state as level 3, so `-max-concurrent` on that one task remains the ceiling on scans in progress. Fargate removes the host's capacity limit for plugins; it does not make the harness highly available. Running several proxy or harness tasks is not supported yet.
 
+## Operating the harness service
+
+This applies at levels 3 and 4. At level 2 there is no service: only the run-record rows of the table below apply. On AWS, where this says restart or signal the service, apply the Terraform, which replaces the harness task.
+
+### When the harness is down
+
+Once the scan is a required step, a harness that cannot answer stops releases. That is the design: no part of Seamline fails open, and there is no switch that turns an unreachable harness into a pass.
+
+- **What the pipeline sees.** The step fails. A harness that is down, one that is busy (429), one already scanning that app and environment (409) and a scan that ended in `error` all fail the step, with different messages in its log.
+- **Busy is not broken.** 429 and 409 clear by themselves. The GitHub Action asks again every 30 seconds for up to `busy-wait-minutes` (10 unless you set it) before it fails the step. The Jenkins script does not wait: run the step again, or keep two releases of one app from scanning at once.
+- **Decide in advance who may release without a scan.** Who that is, how that is recorded, and when the skipped scan is run afterwards are your organization's rules, held in the pipeline system's own controls (branch or environment protection). Write them down before you make the step required. The harness cannot grant an exception and will not know one was made.
+- **To change the registry, edit the file and send the service SIGHUP.** No restart is needed, so scans in progress are spared ([the steps](gate.md#acting-on-a-decision)). Changing where runs and state are kept, the signing key or the listen address still needs a restart.
+- **You cannot stop a single scan.** There is no call or command that ends one run. It ends when its plugins finish or reach the profile's `max_minutes`. If a scan is harming a shared environment, you have two ways to end it: stop the service, which ends every run in progress and records each as an error, or cut the proxy's route to the target.
+- **Bring it back.** Restart the service. Runs cut off are recorded as errors at the next start. The state directory must survive the restart: it holds the baselines, the first sightings and the used tokens. Back it up with the run directory; without the baselines every app's next scan is a `review`.
+
+### What to watch
+
+Seamline sends no alerts. These are the signals that exist; send them where someone will see them.
+
+| Signal | Where | What it means | What to do |
+| --- | --- | --- | --- |
+| A run with `status: error` | Run record, sink event | The scan could not be trusted. `problem` in the record says why | Fix what `problem` names and scan again |
+| `canary` or `canary_after` not `complete` | Run record | A test persona cannot sign in | Fix the test identity. Every scan of that app is an error until then |
+| `gate.untested_plugins` not empty | Run record | A plugin ran and tested nothing | Have the app's team declare who may call what, or take the plugin out of the profile |
+| `corrections` in a record | Run record, sink event | One sink accepted the result, then a required sink failed. The sinks were first told the run's decision and then told it is an error. The pipeline only ever got the error | Fix the failing sink. If anything acts on sink events, check it acted on the later one |
+| `auth` or `release` log lines with `decision: deny` | Service log | A pipeline was refused | A burst from one app is a broken binding, or someone trying another app's name. Check the app's binding in the registry |
+| `used_tokens_unwritable`, `first sightings could not be saved`, `record not rewritten` | Service log | The state or run directory cannot be written | Fix its permissions or free space. Until then a used token may be accepted again after a restart, known flaws are marked new again, and a stored record may lack its last deliveries |
+| A rise in 429 answers | Service log, pipeline logs | More scans are asked for than the concurrent limit allows | Raise `-max-concurrent` if the host has room, or spread the releases |
+| `/healthz` | Service and broker | The process is up. It does not check the proxy, the broker, the sinks or the disk | Use it to restart a dead process, and nothing more |
+
 ## Adapting to a private environment
 
 Do not fork this repository to hold your organization's hostnames, account IDs or identity provider details. Keep them in a private overlay. [adapt/AGENTS.md](../adapt/AGENTS.md) gives a coding agent the procedure and the rules, and ends with a gap report and a change plan for a person to approve.
 
 ## In short
 
-Level 1 proves the harness works. Level 2 proves it works against your app and your identity provider. Level 3 takes the signing key and the choice of target away from the pipelines being scanned. Level 4 moves plugin execution off a single host and is the only level not yet proven end to end.
+Level 1 proves the harness works. Level 2 proves it works against your app and your identity provider. Level 3 takes the signing key and the choice of target away from the pipelines being scanned. Level 4 moves plugin execution off a single host. It has been applied three times to a test account and is not covered end to end by CI.
 
 Last verified against the repository on 2026-12-02. Levels 1 and 3 are covered by CI; levels 2 and 4 carry the caveats stated above.
