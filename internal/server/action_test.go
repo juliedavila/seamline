@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -49,7 +50,10 @@ func runAction(t *testing.T, r *rig, claims map[string]any, env map[string]strin
 	for k, v := range env {
 		vars[k] = v
 	}
-	cmd := exec.Command("bash", "../../.github/actions/scan/scan.sh")
+	// "script-args" is not a variable: it is what follows the script's name.
+	args := strings.Fields(vars["script-args"])
+	delete(vars, "script-args")
+	cmd := exec.Command("bash", append([]string{"../../.github/actions/scan/scan.sh"}, args...)...)
 	for k, v := range vars {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
@@ -172,5 +176,30 @@ func TestActionFailsWhenItCannotGetAnAnswer(t *testing.T) {
 	code, out, summary, outputs := runAction(t, r, nil, nil)
 	if code != 0 || outputs["decision"] != "" || !strings.Contains(summary, "| Scan | complete |") {
 		t.Fatalf("no gate: exit %d outputs %v\n%s\n%s", code, outputs, out, summary)
+	}
+}
+
+// Claim: when a workflow is cancelled, the Action's stop step ends the scan
+// it started, and with no run to stop it does nothing.
+func TestActionStopsItsScanWhenTheWorkflowIsCancelled(t *testing.T) {
+	r := newRig(t, true)
+	defer close(r.hold)
+	claims := map[string]any{"repository_id": "4242", "ref": "refs/heads/main", "sha": sha}
+	_, out := r.submit(r.token(nil), good)
+	runID := out["run_id"].(string)
+
+	code, output, _, _ := runAction(t, r, claims, map[string]string{"script-args": "stop", "SEAMLINE_RUN_ID": runID})
+	if code != 0 || !strings.Contains(output, "Asked the harness to stop run "+runID) {
+		t.Fatalf("stop step: exit %d, output %q", code, output)
+	}
+	if rec := r.wait(runID); rec["status"] != "error" || !strings.Contains(fmt.Sprint(rec["problem"]), "stopped on request") {
+		t.Errorf("after the stop step: status %v, problem %v", rec["status"], rec["problem"])
+	}
+	code, output, _, _ = runAction(t, r, claims, map[string]string{"script-args": "stop", "SEAMLINE_RUN_ID": runID})
+	if code != 0 || !strings.Contains(output, "had already finished") {
+		t.Errorf("stopping a finished run: exit %d, output %q", code, output)
+	}
+	if code, output, _, _ := runAction(t, r, claims, map[string]string{"script-args": "stop"}); code != 0 || strings.TrimSpace(output) != "" {
+		t.Errorf("stop with no run: exit %d, output %q", code, output)
 	}
 }

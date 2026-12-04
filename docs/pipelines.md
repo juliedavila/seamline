@@ -66,14 +66,15 @@ steps:
       openapi: api/openapi.json
 ```
 
-In `enforce` mode the step fails unless the gate passes. In `warn` mode, or with no gate policy, it fails only when the scan itself is partial or an error. In every mode it fails if the harness is unreachable, refuses the request, or does not answer in time. Make the job a required check so it cannot be skipped.
+In `enforce` mode the step fails unless the gate passes. In `warn` mode, or with no gate policy, it fails only when the scan itself is partial or an error. In every mode it fails if the harness is unreachable, refuses the request, or does not answer in time. Make the job a required check so it cannot be skipped. When the workflow is cancelled, the Action asks the harness to stop the scan it started.
 
-**Calling the service from another CI system.** The Action is a thin wrapper over three endpoints. `seamline serve` listens on `127.0.0.1:8070` unless `-listen` says otherwise, so a service that pipelines must reach needs `-listen` set.
+**Calling the service from another CI system.** The Action is a thin wrapper over four endpoints. `seamline serve` listens on `127.0.0.1:8070` unless `-listen` says otherwise, so a service that pipelines must reach needs `-listen` set.
 
 | Request | Answer |
 | --- | --- |
 | `POST /v1/runs` with `Authorization: Bearer <workload token>` and a JSON body of `app`, `version`, `commit`, `env`, and optionally `profile`, `openapi` (the document as text) or `release_id` | `202` with `run_id` and `state` of `running` |
 | `GET /v1/runs/<run_id>` with a fresh token from the same pipeline | `200` with `state` of `running` or `finished`, and the `record` once finished |
+| `DELETE /v1/runs/<run_id>` with a fresh token from the same pipeline | Stops that one run. `202` with `state` of `running` when the run was still going: it finishes within moments as an `error` whose `problem` names the caller. `200` with the `record` when it had already finished, which changes nothing |
 | `GET /healthz` | `200` |
 
 Refusals carry an `error` text: `400` a malformed request, `401` a token that does not verify, `403` a pipeline not bound to the app or naming another commit or profile, `404` an unknown run, `409` a token already used or a scan of that app already running, `429` the harness at its limit, with a `Retry-After` header, `500` a fault in the harness, `502` the release record system or the OpenAPI document's source unreachable.

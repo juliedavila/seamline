@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -29,6 +30,10 @@ type fakeRunner struct{ hold chan struct{} }
 // panicNext makes the next plugin run panic, as a bug in a runner would.
 var panicNext atomic.Bool
 
+// lastMoment, when set, is called once by the next plugin job just before
+// it finishes its work.
+var lastMoment atomic.Pointer[func()]
+
 func (fakeRunner) Paths(s orchestrator.Spec) orchestrator.Paths {
 	return orchestrator.Paths{JobFile: s.JobFile, WorkDir: s.WorkDir, OpenAPI: s.OpenAPI}
 }
@@ -43,6 +48,9 @@ func (f fakeRunner) Run(ctx context.Context, s orchestrator.Spec) (int, error) {
 		case <-ctx.Done():
 			return -1, ctx.Err()
 		}
+	}
+	if hook := lastMoment.Swap(nil); hook != nil {
+		(*hook)()
 	}
 	out := filepath.Join(s.WorkDir, "out")
 	_ = os.MkdirAll(out, 0o755)
@@ -328,5 +336,128 @@ func TestAPipelineCannotPickItsOwnProfile(t *testing.T) {
 	r = newRig(t, false, deep("release-deep"))
 	if status, out := r.submit(r.token(nil), ask("release-deep")); status != http.StatusAccepted {
 		t.Fatalf("a profile the harness listed: status %d %v", status, out)
+	}
+}
+
+// Claim: the pipeline bound to an app can stop one scan of it. The run ends
+// as an error that names the request, the gate does not pass it, no other
+// run is touched, and the app can be scanned again.
+func TestABoundPipelineStopsOneScan(t *testing.T) {
+	r := newRig(t, true)
+	_, out := r.submit(r.token(nil), good)
+	runID := out["run_id"].(string)
+	other := server.Request{App: "payments-api", Version: "2.0.0", Commit: sha, Env: "staging"}
+	payments := func() string { return r.token(map[string]any{"repository_id": "9999"}) }
+	body, _ := json.Marshal(other)
+	_, out = r.do(http.MethodPost, "/v1/runs", payments(), body)
+	otherID := out["run_id"].(string)
+	otherState := func() (string, any) {
+		_, out := r.do(http.MethodGet, "/v1/runs/"+otherID, payments(), nil)
+		rec, _ := out["record"].(map[string]any)
+		return fmt.Sprint(out["state"]), rec["status"]
+	}
+	t.Cleanup(func() {
+		for i := 0; i < 100; i++ {
+			if state, _ := otherState(); state == "finished" {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	})
+
+	// Only the app's own pipeline may stop it, and only a real run.
+	for name, c := range map[string]struct {
+		token string
+		want  int
+	}{
+		"no token":           {"", 401},
+		"another repository": {r.token(map[string]any{"repository_id": "9999"}), 403},
+		"a pull request":     {r.token(map[string]any{"ref": "refs/pull/7/merge"}), 403},
+	} {
+		if status, _ := r.do(http.MethodDelete, "/v1/runs/"+runID, c.token, nil); status != c.want {
+			t.Errorf("%s: status %d, want %d", name, status, c.want)
+		}
+	}
+	if status, _ := r.do(http.MethodDelete, "/v1/runs/r20260101t000000-000000000000", r.token(nil), nil); status != http.StatusNotFound {
+		t.Errorf("stopping a run that does not exist: status %d", status)
+	}
+	if status, out := r.do(http.MethodGet, "/v1/runs/"+runID, r.token(nil), nil); status != 200 || out["state"] != "running" {
+		t.Fatalf("a refused stop ended the run: %d %v", status, out)
+	}
+
+	status, out := r.do(http.MethodDelete, "/v1/runs/"+runID, r.token(map[string]any{"sub": "repo:example/orders-api:ref:refs/heads/main"}), nil)
+	if status != http.StatusAccepted || out["state"] != "running" {
+		t.Fatalf("stop: %d %v", status, out)
+	}
+	rec := r.wait(runID)
+	problem, _ := rec["problem"].(string)
+	if rec["status"] != "error" || !strings.Contains(problem, "stopped on request by repo:example/orders-api") {
+		t.Errorf("stopped run: status %v, problem %q", rec["status"], problem)
+	}
+	onDisk, err := orchestrator.ReadRecord(filepath.Join(r.runs, runID, "run.json"))
+	if err != nil || onDisk.Status != orchestrator.StatusError || onDisk.Problem != problem {
+		t.Errorf("stored record: %v, status %q, problem %q", err, onDisk.Status, onDisk.Problem)
+	}
+
+	// The other app's run was not touched.
+	if state, _ := otherState(); state != "running" {
+		t.Errorf("the other run is %s", state)
+	}
+	// Stopping a finished run changes nothing and returns its record.
+	status, out = r.do(http.MethodDelete, "/v1/runs/"+runID, r.token(nil), nil)
+	if status != http.StatusOK || out["state"] != "finished" {
+		t.Errorf("stopping a finished run: %d %v", status, out)
+	}
+	// The app is free to be scanned again.
+	if status, _ := r.submit(r.token(nil), good); status != http.StatusAccepted {
+		t.Errorf("run after the stop: status %d", status)
+	}
+	close(r.hold)
+	for i := 0; ; i++ {
+		state, status := otherState()
+		if state == "finished" {
+			if status != "complete" {
+				t.Errorf("the other run finished as %v", status)
+			}
+			break
+		}
+		if i == 100 {
+			t.Fatal("the other run did not finish")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// Claim: a stop that arrives after the work is done does not turn a
+// completed run into an error.
+func TestAStopAfterTheWorkIsDoneChangesNothing(t *testing.T) {
+	r := newRig(t, false)
+	// The stop lands while the only plugin is finishing: too late to cut
+	// anything short.
+	var lateID atomic.Value
+	started := make(chan struct{})
+	hook := func() {
+		<-started
+		if status, _ := r.do(http.MethodDelete, "/v1/runs/"+lateID.Load().(string), r.token(nil), nil); status != http.StatusAccepted {
+			t.Errorf("late stop: status %d", status)
+		}
+	}
+	lastMoment.Store(&hook)
+	_, out := r.submit(r.token(nil), good)
+	lateID.Store(out["run_id"].(string))
+	close(started)
+	late := r.wait(out["run_id"].(string))
+	if problem, _ := late["problem"].(string); late["status"] != "complete" || problem != "" {
+		t.Errorf("a run stopped too late: status %v, problem %q", late["status"], problem)
+	}
+
+	_, out = r.submit(r.token(nil), good)
+	runID := out["run_id"].(string)
+	rec := r.wait(runID)
+	if status, out := r.do(http.MethodDelete, "/v1/runs/"+runID, r.token(nil), nil); status != http.StatusOK || out["state"] != "finished" {
+		t.Fatalf("stop after finish: %d %v", status, out)
+	}
+	if after := r.wait(runID); after["status"] != rec["status"] || after["status"] != "complete" {
+		t.Errorf("status went from %v to %v", rec["status"], after["status"])
 	}
 }
