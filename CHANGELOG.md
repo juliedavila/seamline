@@ -6,16 +6,18 @@ Notable changes to Seamline. Versions follow [semantic versioning](https://semve
 
 **Needs action when you upgrade from 0.1.1.** The entries below give the detail.
 
-- Rebuild plugin images and update manifests, environment profiles and sink consumers for `spec_version` `1.0`. A document that says `0.1` is refused.
-- Give every fixed proxy job a `max_requests`. Without one the proxy does not start.
-- Check the registry loads: it is refused if a plugin lacks the field its runner needs, or if a profile sets `parallel` and includes persona-swap with writes turned on.
-- Expect new holds. A plugin that reports it tested nothing makes the decision `review` (exit code 4), and persona-swap 0.3.0 reports a new kind of finding, `missing-authentication`, which can block.
-- Run records stored by 0.1.1 cannot be judged again with `seamline gate`; scan again.
-- A command line that does not parse exits 1, where it used to exit 2.
-- Building from source needs Go 1.25.
-- Going back to 0.1.1 has not been tested. Keep a copy of the state directory, the registry and the proxy configuration from before the upgrade, and restore all three with the 0.1.1 images.
+- Before you upgrade, copy the state directory, the registry and the proxy configuration. Going back to 0.1.1 has not been tested; if you must, restore all three and run the 0.1.1 images.
+- Rebuild plugin images, and update plugin manifests, environment profiles and anything that reads sink events, for `spec_version` `1.0`. A job, plugin manifest, environment profile or sink event that says `0.1` is refused.
+- Give every fixed job (one listed under `jobs` in the proxy configuration) a `max_requests`. Without one the proxy does not start.
+- Check that the registry still loads, by starting the service or running one scan. It is refused if a plugin lacks what its runner starts (an image for docker, a command for exec, a task definition for ECS), or if a profile sets `parallel` and includes persona-swap with writes turned on.
+- Expect some releases that passed before to stop. A plugin that reports it tested nothing now makes the decision `review`, which is exit code 4 in `enforce` mode. persona-swap 0.3.0 also reports a new kind of finding, `missing-authentication`, which can block.
+- Scan again where you need a fresh decision on an old release: run records stored by 0.1.1 cannot be judged again with `seamline gate`.
+- Update any script that treats exit code 2 as a usage error: a command line that does not parse now exits 1, and 2 means a partial scan.
+- Install Go 1.25 if you build from source.
 
-- **Two runs on AWS.** The stack was applied to a test account twice. The first run passed the first deployment checks. The second added personas through a broker, TLS interception, the service's HTTP API and sinks, and found the four defects below it. `deploy/aws/README.md` says what was and was not covered.
+**All changes.**
+
+- **Three test runs on AWS.** The stack was applied to a test account three times. The first run passed the first deployment checks. The second added personas through a broker, TLS interception, the service's HTTP API and sinks, and found defects fixed in the entries that follow. The third scanned from a real GitHub pipeline through a public endpoint. `deploy/aws/README.md` says what was and was not covered.
 - **The released harness image did not know its version.** Run records from it said `harness_version: unknown`, because an image build has no Git checkout to read. The release now passes the version and commit into the build, checks that the image reports them, and refuses to publish one that does not. `seamline version` prints it.
 - **The AWS target could not trust a private CA.** The proxy reads `upstream_ca_file` from a file, and its container on AWS has none to read. `upstream_ca_file` now also accepts `env:NAME`, and the Terraform gains `upstream_ca_pem`. Without it, TLS interception on AWS only worked for targets with publicly trusted certificates.
 - **Schemathesis could not scan a target over intercepted HTTPS.** A plugin fetched the proxy's CA certificate for its own requests but did not hand it to the tool it runs, so Schemathesis refused every connection and the run was recorded as an error. The certificate is now written to the work directory and passed on. Found on the second AWS run; the local stack's target was plain HTTP at the time.
