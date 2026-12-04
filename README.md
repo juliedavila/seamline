@@ -159,6 +159,19 @@ scripts/         pin check, image release, diagram rendering
 docs/            design, threat model, one page per component, diagram sources
 ```
 
+## What a pass does not cover
+
+A pass means the plugins in the profile ran signed in, tested something, and found nothing that blocks. It does not mean the app has none of the following, because nothing shipped here tests for them:
+
+- **Fields a caller should not be able to set or see** (mass assignment, excess data in a response). Writes carry an empty body.
+- **Resource limits**: missing rate limits, unbounded page sizes, oversized payloads.
+- **Server-side request forgery.** Out-of-band callbacks are off and the sandbox has no way out, so blind detection cannot work as built.
+- **Injection**, beyond what the Schemathesis fuzzer happens to trip as a server error.
+- **Abuse of a business flow**, which no generic tool judges well.
+- **Misconfiguration in general.** The Nuclei adapter is real; the template pack is one template written for the demo. Bring your own templates.
+- **Routes the OpenAPI document does not list.** Discovery is the document, at the released commit.
+- **Roles other than the first, for the fuzzer and the template scanner.** Only persona-swap and the agent test as every persona.
+
 ## What is not done
 
 - **AWS has only been run in a test account.** Three test runs passed, the third from a real GitHub pipeline through a public endpoint with the target in a peered VPC. It has not been run in production. [deploy/aws/README.md](deploy/aws/README.md#what-the-test-runs-covered) lists what was covered.

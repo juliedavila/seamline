@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/juliedavila/seamline/internal/redact"
 	"github.com/juliedavila/seamline/internal/spec"
 )
 
@@ -442,6 +443,10 @@ func (k *Kit) Report(f Finding, evidence map[string][]byte) error {
 			return err
 		}
 		for name, data := range evidence {
+			// Evidence is kept and shipped. Whatever looks like a secret or
+			// personal data is replaced with a marker first, for every
+			// plugin, so the findings store does not collect each app's leaks.
+			data = []byte(redact.Text(string(data)))
 			if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
 				return err
 			}

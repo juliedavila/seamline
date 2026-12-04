@@ -57,7 +57,7 @@ import (
 )
 
 // Info identifies this plugin in its findings.
-var Info = pluginkit.Plugin{Name: "persona-swap", Version: "0.2.0"}
+var Info = pluginkit.Plugin{Name: "persona-swap", Version: "0.3.0"}
 
 // WritesEnv turns on the checks that send writes as another persona.
 const WritesEnv = "SEAMLINE_PERSONA_SWAP_WRITES"
@@ -75,10 +75,15 @@ type Skip struct {
 
 // Summary is the plugin's account of its run.
 type Summary struct {
-	Plugin               string           `json:"plugin"`
-	Requests             int64            `json:"requests"`
-	Findings             int              `json:"findings"`
-	Tested               []string         `json:"operations_tested"`
+	Plugin   string   `json:"plugin"`
+	Requests int64    `json:"requests"`
+	Findings int      `json:"findings"`
+	Tested   []string `json:"operations_tested"`
+	// NoSession lists the reads that were requested with nobody signed in.
+	// It is kept apart from operations_tested, which counts the checks of
+	// who may do what: an app can pass every one of these and still have
+	// had none of its authorization tested.
+	NoSession            []string         `json:"operations_requested_without_session"`
 	Skipped              []Skip           `json:"operations_skipped"`
 	Undeclared           []string         `json:"operations_undeclared"`
 	IntentDeclared       int              `json:"intent_declared"`
@@ -276,6 +281,9 @@ func (r *runner) checkAll(ops []operation) error {
 		if op.method != "GET" && !r.writes {
 			r.skip(op, "writes are not sent unless the plugin is started with "+WritesEnv+"=1")
 			continue
+		}
+		if err := r.noSession(op); err != nil {
+			return err
 		}
 		declared := op.allowed != nil && !op.anyPersona()
 		params := pathParams(op.path)

@@ -38,6 +38,10 @@ In `warn` mode the same decision is reported and the gate blocks nothing. The ex
 
 **Operations nobody can test.** A signed-in operation whose allowed list is empty, or names only personas the app does not have in the registry, cannot be tested: no persona can show that it works, so the plugins cannot judge who else gets in and they skip it. The gate lists such operations under `untestable` and makes the decision `review`, on a first document as well as a later one. Security approves the document's hash in `intent_approvals`, as for widening. A declaration that is not a list of persona names is refused, and the decision is `error`.
 
+**A plugin that tested nothing.** A plugin's summary may say how many operations it tested, in `operations_tested` (persona-swap and the agent do). When a plugin finishes and that is an empty list or zero, the decision is `review` at best, and `untested_plugins` names it. A scan that exercised nothing is not a pass. No approval clears it: give the plugin something to test (for persona-swap, declare who may call what), or take it out of the profile.
+
+**New or known.** Each flaw under `blocking` and `warnings` carries `first_seen`, the run and commit that first reported it for this app and environment, and `new`, true when that run is this one. The harness keeps the first sightings in its state directory. The gate still blocks on every confirmed flaw at or above the threshold, known or new; the marker is there so a reader can tell a regression from the backlog.
+
 **Floor rules** are the harness's own: an operation under `/admin` may only ever allow `admin`, whatever the app declares. An approval does not cover a floor violation.
 
 **A first document** has nothing to be compared with, so the decision is `review` until security approves its hash in `intent_approvals`. The same happens if the stored baseline is lost, for example when the service starts with an empty state directory: every app's next release stops at `review`, where it used to pass.
