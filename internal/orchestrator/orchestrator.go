@@ -292,6 +292,7 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 		if res.Status != StatusComplete {
 			rec.Status = StatusError
 			rec.Problem = "sign-in check failed, so no plugin was run: " + res.Problem
+			markStopped(ctx, &rec)
 			return o.finish(rec, runDir, app)
 		}
 	}
@@ -326,6 +327,7 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 			rec.Problem = "the personas could no longer sign in once the plugins had run, so what the plugins found cannot be trusted: " + res.Problem
 		}
 	}
+	markStopped(ctx, &rec)
 	return o.finish(rec, runDir, app)
 }
 
@@ -520,6 +522,30 @@ func harnessVersion(stamped, revision string) string {
 		return "unknown"
 	}
 	return version
+}
+
+// Stopped is the cause given to a run's context when someone asks for that
+// one run to end. A run that ends early for this reason is an error, and
+// its record says who asked.
+type Stopped struct {
+	// By names the caller, as its workload token did.
+	By string
+}
+
+func (s *Stopped) Error() string {
+	if s.By == "" {
+		return "the scan was stopped on request before it finished"
+	}
+	return "the scan was stopped on request by " + s.By + " before it finished"
+}
+
+// markStopped names the request as the problem of a run it cut short. A
+// request that arrived after the work was done changes nothing.
+func markStopped(ctx context.Context, rec *Record) {
+	var stopped *Stopped
+	if rec.Status == StatusError && errors.As(context.Cause(ctx), &stopped) {
+		rec.Problem = stopped.Error()
+	}
 }
 
 // Interrupted is the problem recorded for a run the harness did not finish.

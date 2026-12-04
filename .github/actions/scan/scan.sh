@@ -3,6 +3,10 @@
 # it, writes a job summary and exits with the gate's verdict:
 #   0 pass   1 error   3 fail   4 review
 # Without a gate, or with the gate in warn mode: 0 complete, 2 partial, 1 error.
+#
+# Called as "scan.sh stop" it instead asks the harness to end the run named
+# in SEAMLINE_RUN_ID. The Action does that when the workflow is cancelled, so
+# a cancelled job does not leave its scan attacking the environment.
 set -euo pipefail
 
 if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
@@ -39,6 +43,19 @@ mint() {
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+
+if [ "${1:-}" = "stop" ]; then
+  # Nothing was started, so there is nothing to stop.
+  [ -n "${SEAMLINE_RUN_ID:-}" ] || exit 0
+  mint
+  code="$(bearer "$tok" | curl -sS --connect-timeout 10 --max-time 30 -o "$work/stop.json" -w '%{http_code}' -X DELETE -K - "$url/v1/runs/$SEAMLINE_RUN_ID")" || code=000
+  case "$code" in
+    202) echo "Asked the harness to stop run $SEAMLINE_RUN_ID." ;;
+    200) echo "Run $SEAMLINE_RUN_ID had already finished." ;;
+    *) echo "::warning::Could not stop run $SEAMLINE_RUN_ID (HTTP $code). It ends when its plugins finish or reach their time limit." ;;
+  esac
+  exit 0
+fi
 
 openapi_args=(--arg openapi "")
 if [ -n "$SEAMLINE_OPENAPI" ]; then

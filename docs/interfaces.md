@@ -11,7 +11,7 @@ Seamline has seven interfaces: places where something outside this repository de
 | 1 | **Spec schemas**: the job, the finding, the run record, the plugin manifest, the environment | Plugin authors, and anything that reads findings or run records | `spec/*.schema.json`, with examples in `spec/examples/` |
 | 2 | **Registry file** | Whoever runs the harness | [pipelines.md](pipelines.md) |
 | 3 | **Proxy configuration**, including ticket scopes | Whoever runs the proxy | [proxy.md](proxy.md) |
-| 4 | **HTTP API**: `POST /v1/runs`, `GET /v1/runs/<id>`, `GET /healthz` | Pipelines, the GitHub Action, the Jenkins step | [pipelines.md](pipelines.md) |
+| 4 | **HTTP API**: `POST /v1/runs`, `GET /v1/runs/<id>`, `DELETE /v1/runs/<id>`, `GET /healthz` | Pipelines, the GitHub Action, the Jenkins step | [pipelines.md](pipelines.md) |
 | 5 | **Command line and exit codes** of `seamline` | Pipelines and scripts | `cmd/seamline/main.go`, [pipelines.md](pipelines.md) |
 | 6 | **Plugin contract**: environment variables, the proxy and persona header, output files, exit codes | Plugin authors | [design.md](design.md#plugin-contract) |
 | 7 | **Intent extensions** in an app's OpenAPI document: `x-seamline-allowed-personas`, `x-seamline-privileged-personas`, `x-seamline-owner-field` | App teams | [design.md](design.md#declaring-authorization-intent) |
