@@ -63,7 +63,7 @@ Suppressions and approvals live in the registry, so every way of clearing a deci
 seamline gate -registry registry.json -run seamline-runs/<run-id> -state seamline-state
 ```
 
-It reads the stored record and findings, writes `gate.json`, sends the new decision to the sinks, and exits with the same codes as a scan. Nothing is rescanned. Use the same `-state` directory the scan used.
+It reads the stored record and findings, writes `gate.json`, sends the new decision to the sinks, and exits with the same codes as a scan. If a required sink does not take the decision, the command fails and nothing is accepted: the baseline and the first sightings stay as they were, and you run it again. Nothing is rescanned. Use the same `-state` directory the scan used.
 
 **With `seamline serve`.** The service reads the registry once, when it starts. To act on a decision:
 
