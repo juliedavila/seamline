@@ -35,7 +35,7 @@ A solid arrow is a network connection. A dashed arrow is a file the harness move
 
 <sub>Diagram source: [docs/diagrams/components.mmd](docs/diagrams/components.mmd)</sub>
 
-Each box holds only what its job needs:
+The plugins and the app under test are untrusted. The pipeline, and a model provider if the agent plugin is used, are partly trusted. Everything else belongs to the harness. Each box holds only what its job needs:
 
 - **The pipeline** holds a workload token that proves which pipeline it is. It does not hold the key that signs tickets, and it cannot choose the target, the plugins or the gate policy.
 - **The harness** holds the registry and the ticket signing key. It decides what a release is scanned with.
@@ -164,7 +164,7 @@ docs/            design, threat model, one page per component, diagram sources
 
 ## What each plugin tests
 
-The sign-in check runs as every persona and attacks nothing. Of the four attack plugins, persona-swap and the AI agent test as every persona. The Schemathesis adapter (the fuzzer) and the Nuclei adapter (the template scanner) test as one.
+The sign-in check runs as every persona and attacks nothing. Of the four attack plugins, persona-swap and the AI agent test as every persona. The Schemathesis adapter, a fuzzer, and the Nuclei adapter, a template scanner, test as one.
 
 | Plugin | Looks for | Tests as | Changes the target | A finding is confirmed when |
 | --- | --- | --- | --- | --- |
@@ -172,20 +172,20 @@ The sign-in check runs as every persona and attacks nothing. Of the four attack 
 | persona-swap | One persona reading another's resources. A persona calling an operation its role is not allowed. An operation that needs sign-in answering with no session. The same checks for writes, when writes are turned on | Every persona | Only when the plugin is not `read_only` and `SEAMLINE_PERSONA_SWAP_WRITES=1`. Writes carry an empty body | A read: a second request gets the same answer. A write across owners: the owner reads the resource back changed. A role's write: the app accepted it |
 | Schemathesis adapter | Server errors on generated input | One persona: the first the app has, unless `SEAMLINE_PERSONA` in the plugin's settings names another | Yes, unless `read_only`: a fuzzer creates junk data | One replay reproduces it |
 | Nuclei adapter | What its templates describe. One demo template ships | One persona, chosen the same way | Depends on the template | It was a GET and a replay gets the same status. Other matches stay unconfirmed |
-| AI agent | A persona reaching what it should not, an operation answering with no sign-in, one user reading another's data, and server errors (`unauthorized_access`, `unauthenticated_access`, `cross_user_read`, `server_error`) | Every persona | Not when the registry marks it `read_only`, as the demo does | The plugin's own replay reproduces it against the declared intent |
+| AI agent | A persona reaching what it should not, an operation answering with no sign-in, one user reading another's data, and server errors (`unauthorized_access`, `unauthenticated_access`, `cross_user_read`, `server_error`) | Every persona | Yes, unless the registry marks it `read_only`, as the demo does. The model chooses each request's method and body, within the methods the app allows | The plugin replays the request itself, gets the same result, and that result breaks what the OpenAPI document declares about who may call the operation |
 
 ## What a pass does not cover
 
-A pass means three things: the plugins in the profile ran signed in, each plugin that reports what it tested did test something, and none found a flaw that blocks. Only persona-swap and the agent report what they tested. For the fuzzer and the template scanner, a pass means they ran to the end. A pass says nothing about the following, because nothing shipped here tests for them:
+A pass means three things: the plugins in the profile ran signed in, each plugin that reports what it tested did test something, and none found a flaw that blocks. Only persona-swap and the AI agent report what they tested. For the Schemathesis and Nuclei adapters, a pass means they ran to the end. A pass says nothing about the following, because nothing shipped here tests for them:
 
 - **Fields a caller should not be able to set or see** (mass assignment, excess data in a response). persona-swap's writes carry an empty body.
 - **Resource limits**: missing rate limits, unbounded page sizes, oversized payloads.
-- **Server-side request forgery.** Out-of-band callbacks are off and the sandbox has no way out, so blind detection cannot work as built.
-- **Injection**, beyond what the Schemathesis fuzzer happens to trip as a server error.
-- **Abuse of a business flow**, which no generic tool judges well.
+- **Server-side request forgery.** Plugin containers have no route to the internet and out-of-band callbacks are off, so a plugin cannot receive the callback that blind detection depends on.
+- **Injection**, beyond what the Schemathesis adapter happens to trip as a server error.
+- **Abuse of a business flow.** Nothing shipped here knows your app's business rules.
 - **Misconfiguration.** The Nuclei adapter works, and it ships with one template, written for the demo. Bring your own templates.
-- **Routes the OpenAPI document does not list**, in any systematic way. The agent is asked to try a few and a template names its own paths, but nothing here discovers an app's undocumented routes.
-- **Personas other than the one the fuzzer and the template scanner run as.** Only persona-swap and the agent test as every persona.
+- **Routes the OpenAPI document does not list**, in any systematic way. The AI agent is asked to try a few and a Nuclei template names its own paths, but nothing here discovers an app's undocumented routes.
+- **Personas other than the one the Schemathesis and Nuclei adapters run as.** Only persona-swap and the AI agent test as every persona.
 
 ## What is not done
 
