@@ -77,7 +77,32 @@ variable "plugins" {
     read_only = optional(bool, false)
     cpu       = optional(number, 512)
     memory    = optional(number, 1024)
+    # For the agent plugin: the services it may call through the proxy,
+    # its budget for those calls, and its settings.
+    services         = optional(list(string), [])
+    service_requests = optional(number, 0)
+    env              = optional(map(string), {})
   }))
+}
+
+variable "services" {
+  description = "Services, other than targets, that a plugin may call through the proxy, which attaches the credential. The one use is a model API for the agent plugin. Each needs the secret that holds its key and the network ranges it lives in. The stack gives the proxy no route to the internet: put a model gateway where the proxy can reach it, as for a target. A scope in ticket_scopes and an app in apps must each allow the service by name."
+  type = map(object({
+    host          = string # host:port
+    header        = string
+    prefix        = optional(string, "")
+    path_prefixes = list(string)
+    methods       = optional(list(string), ["POST"])
+    secret_arn    = string
+    cidr_blocks   = list(string)
+  }))
+  default = {}
+}
+
+variable "ticket_max_service_requests" {
+  description = "Largest budget for service calls a job ticket may carry. Required when a scope allows a service."
+  type        = number
+  default     = 0
 }
 
 variable "canary_plugin" {

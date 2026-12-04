@@ -6,7 +6,7 @@
 
 Seamline is a small harness for running dynamic application security tests (DAST) at release time. A release triggers a job; the harness runs containerized attack plugins against the new build; every plugin emits the same finding objects. Scanners and AI agents are interchangeable plugins. Identity, scope and evidence belong to the harness, not to any plugin.
 
-> **Status: 1.0.** The interfaces are frozen within the major version ([docs/interfaces.md](docs/interfaces.md)). Everything below works and is tested locally under Docker and in CI. The AWS target (ECS Fargate, Terraform) passes validation in CI and has been applied three times to a test account; it is not yet in production use.
+> **Status: 1.0.** The interfaces are frozen within the major version ([docs/interfaces.md](docs/interfaces.md)). Everything below works and is tested locally under Docker and in CI. The AWS target (ECS Fargate, Terraform) passes validation in CI and has been applied four times to a test account; it is not yet in production use.
 
 > **This is an attack tool.** Use it only against systems you own or are authorized to test, and only in pre-production. Read [docs/responsible-use.md](docs/responsible-use.md).
 
@@ -149,7 +149,7 @@ This takes about 10 minutes the first time, most of it building images and waiti
 | Spec 1.0 | JSON Schemas for the job, plugin manifest, finding, environment profile and run record | `spec/` |
 | Demo API | A vulnerable orders API with four seeded, documented flaws | [demo/FLAWS.md](demo/FLAWS.md) |
 | Local stack | Docker Compose reference deployment | [docs/local-stack.md](docs/local-stack.md) |
-| AWS target | ECS Fargate runner and Terraform. Validated in CI; applied three times to a test account | [deploy/aws/README.md](deploy/aws/README.md) |
+| AWS target | ECS Fargate runner and Terraform. Validated in CI; applied four times to a test account | [deploy/aws/README.md](deploy/aws/README.md) |
 | For app teams | What the team whose app is scanned prepares, and what each result means for them | [docs/app-teams.md](docs/app-teams.md) |
 | Tailoring kit | Instructions for a coding agent to adapt Seamline to a private environment | [adapt/AGENTS.md](adapt/AGENTS.md) |
 
@@ -199,7 +199,7 @@ A pass means three things: the plugins in the profile ran signed in, each plugin
 
 ## What is not done
 
-- **AWS has only been run in a test account.** Three test runs passed, the third from a real GitHub pipeline through a public endpoint with the target in a peered VPC. It has not been run in production. [deploy/aws/README.md](deploy/aws/README.md#what-the-test-runs-covered) lists what was covered.
+- **AWS has only been run in a test account.** Four test runs passed, the third from a real GitHub pipeline through a public endpoint with the target in a peered VPC, the fourth with the agent plugin and the proxy admitted to the broker by its AWS role. It has not been run in production. [deploy/aws/README.md](deploy/aws/README.md#what-the-test-runs-covered) lists what was covered.
 - **The programs read their secrets from files and the environment.** The AWS target keeps the signing key, the broker token and the registry in Secrets Manager and has ECS hand them to the containers. The local stack uses files. Nothing signs through a key management service: the signing key is in the harness's memory.
 - **Plugins run one after another unless a profile sets `parallel`.** Running them together is opt-in, because their traffic then overlaps on the target.
 - **The authorization check needs intent to judge by.** persona-swap tests reads and, when turned on, writes, including on nested resources. It learns ownership from listings, or from an owner field the document declares. With neither, and no allowed-personas declaration, an operation is listed as skipped or undeclared, with the reason ([docs/design.md](docs/design.md#declaring-authorization-intent)).

@@ -24,12 +24,12 @@ resource "aws_iam_role_policy_attachment" "execution" {
 data "aws_iam_policy_document" "execution_secrets" {
   statement {
     actions = ["secretsmanager:GetSecretValue"]
-    resources = compact([
+    resources = compact(concat([
       aws_secretsmanager_secret.registry.arn,
       aws_secretsmanager_secret.proxy_config.arn,
       var.ticket_private_key_secret_arn,
       var.broker_token_secret_arn,
-    ])
+    ], [for s in var.services : s.secret_arn]))
   }
 }
 

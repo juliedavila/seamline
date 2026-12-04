@@ -130,6 +130,7 @@ resource "aws_ecs_task_definition" "proxy" {
     secrets = concat(
       [{ name = "SEAMLINE_PROXY_CONFIG", valueFrom = aws_secretsmanager_secret.proxy_config.arn }],
       var.broker_token_secret_arn == "" ? [] : [{ name = "SEAMLINE_BROKER_TOKEN", valueFrom = var.broker_token_secret_arn }],
+      [for name, s in var.services : { name = local.service_env[name], valueFrom = s.secret_arn }],
     )
     logConfiguration = local.logs["proxy"]
   })])

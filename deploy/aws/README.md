@@ -2,7 +2,7 @@
 
 Terraform for running Seamline on ECS Fargate: the harness service, the scope proxy, and one task per plugin per scan.
 
-> **Run three times on AWS, in a test account.** The stack was applied in one region, scanned a target, and was destroyed, three times. The first run passed the [first deployment checks](#first-deployment-checks). The second added personas through a broker, TLS interception, the service's HTTP API and sinks, and found four defects that are now fixed. The third scanned from a real GitHub pipeline through the public endpoint, with the target in a peered VPC. [What the test runs covered](#what-the-test-runs-covered) lists all three, and what none reached. CI still only checks that this Terraform is valid, builds the images, and exercises the task layout under Docker. Treat your first deployment as a test and work through the same checks. A separate, opt-in workflow (`aws-emulator-spike.yml`) probes AWS's local emulator with the same AWS calls; an emulator does not evaluate IAM policies, so it is not a substitute for those checks.
+> **Run four times on AWS, in a test account.** The stack was applied in one region, scanned a target, and was destroyed, four times. The first run passed the [first deployment checks](#first-deployment-checks). The second added personas through a broker, TLS interception, the service's HTTP API and sinks, and found four defects that are now fixed. The third scanned from a real GitHub pipeline through the public endpoint, with the target in a peered VPC. The fourth ran the agent plugin, with the proxy admitted to the broker by its task role. [What the test runs covered](#what-the-test-runs-covered) lists all four, and what none reached. CI still only checks that this Terraform is valid, builds the images, and exercises the task layout under Docker. Treat your first deployment as a test and work through the same checks. A separate, opt-in workflow (`aws-emulator-spike.yml`) probes AWS's local emulator with the same AWS calls; an emulator does not evaluate IAM policies, so it is not a substitute for those checks.
 
 ## What it builds
 
@@ -42,6 +42,7 @@ The harness uploads the job file and the plugin's proxy address, which carries i
 - **TLS and ingress for the harness service.** It listens on plain HTTP inside the VPC. Set `public_endpoint = true` for a public HTTPS address, or put your own load balancer or gateway with a certificate in front and list it in `harness_ingress_cidr_blocks`.
 - **Your targets' private CA**, if they are not signed by a publicly trusted one. Pass its PEM in `upstream_ca_pem`; without it the proxy refuses to connect to them over TLS.
 - **The identity broker and identity provider**, if you use personas. Pass the broker's address and network range in. Set `broker_audience` and the proxy proves its task role to the broker, with no token to store: list the `proxy_role_arn` output in the broker's `caller_aws.roles`. Otherwise pass `broker_token_secret_arn`.
+- **A model service**, if you use the agent plugin. `services` gives the proxy the service's host, the header its key goes in, the Secrets Manager secret that holds the key, and the network ranges it lives in; the agent's entry in `plugins` names the service, its budget and the model settings. A scope in `ticket_scopes` and the app in `apps` must each allow the service, and `ticket_max_service_requests` caps the budget ([docs/agent.md](../../docs/agent.md)). The stack gives the proxy no route to the internet: put a model gateway where the proxy can reach it, as for a target.
 - **Images.** Build and push `seamline-proxy`, `seamline-io` and each plugin with `deploy/local/Dockerfile` and the plugin Dockerfiles, and the harness with `deploy/aws/Dockerfile.harness`.
 - **The ticket signing key.** Run `seamline keygen`, store `ticket.key` in a Secrets Manager secret yourself, and pass its ARN. It is kept out of Terraform so it never enters Terraform state.
 
@@ -117,10 +118,25 @@ It found two defects, each fixed since:
 - **A listed name that is an alias could not be looked up.** The DNS firewall checked every name in an alias chain against the list, so `token.actions.githubusercontent.com`, an alias, returned nothing. The allow rule now trusts where a listed name points. This also affected `resolvable_domains` for any target behind an alias. The change takes a few minutes to take effect.
 - **The images could not be built for x86 on an ARM machine.** The Dockerfiles ran the Go compiler under emulation, where it fails. They now cross-compile.
 
+### The fourth run: the agent plugin, and no shared token
+
+The stack at 1.1.0, with stand-ins for the app, the identity provider, the broker and the model inside the VPC. The model was the scripted stand-in CI uses, reached as a proxy service with its key in Secrets Manager. The broker had no shared token: it admitted the proxy by its task role (`broker_audience`, `caller_aws`).
+
+| What | Result |
+| --- | --- |
+| The agent plugin | Ran to the end as a Fargate task and reported the same result as the local run: one claim confirmed by replay, one recorded as unconfirmed, one thrown out. The gate blocked on the confirmed flaw |
+| The model service | The agent's eight model calls went through the proxy, which attached the key. The plugin task held none. The proxy found nothing to redact that the plugin had missed |
+| The proxy's task role | All three personas signed in, before and after the plugin. The broker's log names the proxy's role as the caller on every session, and nothing else |
+| A caller that is not the proxy | From the proxy's own network position, a call with no identity, with a made-up token and with a made-up signed request each got 401. AWS itself refused the last |
+
+The broker reached AWS's who-am-I service (STS) through an interface endpoint added for it. The stack does not create one, because the broker is yours to run.
+
+It found no defect in the stack. A real model provider was not used on AWS: that would need a key, and a route from the proxy to the provider.
+
 **Not covered by any run:**
 
 - A target reached over a transit gateway, or a broker and identity provider outside the stack's VPC.
-- The agent plugin on AWS, and more than one region.
+- A real model provider reached from AWS, and more than one region.
 - Your own load balancer and certificate in place of `public_endpoint`.
 
 ## Known limits
