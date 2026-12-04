@@ -1,0 +1,24 @@
+flowchart LR
+  CI["Pipeline on hosted CI"]
+  ISS["CI token issuer,<br/>code host API"]
+  subgraph vpc["VPC built by this Terraform: no route to the internet by default"]
+    subgraph hs["Harness subnets"]
+      H["Harness service<br/>runs and baselines on EFS"]
+    end
+    subgraph ps["Proxy and plugin subnets: never a route out"]
+      X["Scope proxy"]
+      T["Plugin task<br/>fetch, plugin, collect<br/>no task role"]
+    end
+    S3[("Transit bucket<br/>S3 gateway endpoint")]
+  end
+  subgraph yours["You add"]
+    TG["Pre-production targets<br/>peering or transit gateway"]
+    B["Identity broker<br/>and identity provider"]
+  end
+  CI -. "HTTPS, only with public_endpoint<br/>or your own load balancer" .-> H
+  H -. "only with harness_egress_domains" .-> ISS
+  H -- "job file in, output out" --> S3
+  T -- "presigned URLs,<br/>helper containers only" --> S3
+  T -- "every request, with the ticket" --> X
+  X -- "target_cidr_blocks" --> TG
+  X -- "sessions" --> B

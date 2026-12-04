@@ -13,6 +13,10 @@ Terraform for running Seamline on ECS Fargate: the harness service, the scope pr
 - **A transit bucket** that job files and plugin output pass through, emptied after a few days.
 - **IAM roles**: one for Fargate to pull images and inject configuration, one for the harness service. Plugin tasks and the proxy have none.
 
+<img src="../../docs/assets/aws-network.png" width="900" alt="What may connect to what on AWS. Inside the VPC: the harness service in its own subnets; the scope proxy and the plugin tasks in subnets that never get a route out; a transit bucket behind an S3 gateway endpoint. Plugin tasks reach the proxy and, through helper containers, the bucket. The proxy reaches your pre-production targets and your identity broker, both of which you add. The pipeline reaches the harness, and the harness reaches the CI token issuer, only if you turn those on.">
+
+<sub>Diagram source: [docs/diagrams/aws-network.mmd](../../docs/diagrams/aws-network.mmd). A solid arrow is a connection the stack always allows; a dashed one exists only if you turn it on.</sub>
+
 ## How a plugin runs
 
 | Container | Image | Does |

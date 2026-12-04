@@ -50,6 +50,18 @@ Follow [Get started](../README.md#get-started) in the README. Nothing is configu
 6. **Create the signing key**: `seamline keygen -out <dir>`. Mount `ticket.pub` into the proxy. Keep `ticket.key` readable only by the account that runs `seamline run`.
 7. **Set a gate policy** for the app, starting with `"mode": "warn"`. Reference: [release gate](gate.md).
 
+**The same values in four files.** A mismatch in one cell is the likeliest first failure.
+
+| Value | `registry.json` | `proxy.json` | `broker.json` | `opa/data.json` |
+| --- | --- | --- | --- | --- |
+| App name | `apps.<name>` | `tickets.scopes[].app` | `apps.<name>` | `seamline_config.apps.<name>` |
+| Environment | `apps.<name>.environments.<env>` | `tickets.scopes[].env` | | `apps.<name>.environments` |
+| Hosts | `environments.<env>.base_url`, `hosts` | `tickets.scopes[].hosts` | | |
+| Methods, denied paths | `apps.<name>.methods`, `deny_paths` | `tickets.scopes[].methods`, `deny_paths` (the ceiling) | | |
+| Non-production issuer | | `allowed_issuers` | `allowed_issuers`, `apps.<name>.issuer` | `nonproduction_issuers`, `apps.<name>.issuer` |
+| Personas | `apps.<name>.personas` | | `apps.<name>.personas` | `apps.<name>.personas` |
+| Signing key pair | `ticket.key`, given to `seamline run -key` | `ticket.pub` | | |
+
 **Check it.**
 
 1. Run the negative test against a real production URL: `seamline-broker -config <file> -negative-test`. It must report every session refused.
@@ -57,6 +69,8 @@ Follow [Get started](../README.md#get-started) in the README. Nothing is configu
 3. In the printed run record, confirm `canary.status` and `canary_after.status` are both `complete`. That is the proof every persona could sign in before the plugins ran and still could afterwards. Then read `gate.decision`. A sign-in check that passed does not show that anything was tested: if `gate.untested_plugins` names a plugin, it finished without testing a single operation, and the decision is `review` at best until it has something to judge. In `enforce` mode `review` is exit code 4; exit code 2 means a partial scan, and only when no gate is enforced.
 
 **Limits at this level.** Results stay in a directory on the host. Whoever can run the command can scan any app in the registry. Steps 1 to 5 against an app other than the demo are not exercised by this repository's CI, so treat your first scan as the test of your wiring. They have been followed once by hand against an open-source app that was not built for Seamline; [what that showed](#what-a-first-real-app-showed) is below.
+
+Hand the app's team [the page written for them](app-teams.md): what to declare in the document, what each result means, and what they cannot change.
 
 **Move to level 3 when** a second team wants scans, or when the people starting scans should no longer be able to read the signing key.
 
