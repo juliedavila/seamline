@@ -16,6 +16,20 @@ When you use the release-scan Action in your own workflow, pin it to a commit of
 
 Pushing a version tag runs `.github/workflows/release.yml`, which builds each image, pushes it to this repository's container registry, and signs it. It publishes the proxy, the broker, the harness, the `seamline-io` helper and the five plugins. It does not publish the demo API, which is vulnerable on purpose.
 
+**Release 1.0.0** was built from the tag `v1.0.0`. The workflow pushed, signed and attested these nine images. Each was verified from outside the workflow: the signature against the release workflow at that exact tag, the build attestation, and the `1.0.0` image tag resolving to the digest below.
+
+| Image | Digest |
+| --- | --- |
+| `seamline-proxy` | `sha256:0632d4bcb4172a7c418a4774b1c5f493346e2f4562a9de63afc4b33538c83a60` |
+| `seamline-broker` | `sha256:483044e59389a61bd7a1bf3bf14bfd344c40510f3bf1bee6676fbd6818d99677` |
+| `seamline-io` | `sha256:5378040c93cbf618729953999803a627cca8571ec130c2f0395c205ec63483ff` |
+| `seamline-harness` | `sha256:10517b4cc5af8bac6144b581d9aca7ae57f98d86be138e38e685a1a23434bc93` |
+| `seamline-plugin-canary` | `sha256:51108b3622c32af7243a1ecffc15dd5c62b6119cd355e25ea4b4b5102fce6cf8` |
+| `seamline-plugin-persona-swap` | `sha256:da675e09c331219099e0a6f9d440550988132f90135197637270d24f46c0bd8b` |
+| `seamline-plugin-agent` | `sha256:ac44e0f577d7071c80551257d37304f43d674e30a981c9db1547a9dc42910b15` |
+| `seamline-plugin-schemathesis` | `sha256:2c80da7464ea9de3540ad1ee94d8083c99c0d2a56c08958c5288f985021c9e89` |
+| `seamline-plugin-nuclei` | `sha256:f9833ef2cc5cf84e3a39015450d9190da56da130f23ad8f340c9b1e65cd47f16` |
+
 **Release candidate 1.0.0-rc.1** was built from the tag `v1.0.0-rc.1`. The workflow pushed, signed and attested these nine images. Each was verified from outside the workflow: the signature against the release workflow at that exact tag, the build attestation, and the `1.0.0-rc.1` image tag resolving to the digest below. Its release page lists the digests in its notes and has no `image-digests.txt`.
 
 | Image | Digest |
@@ -78,4 +92,4 @@ gh attestation verify oci://ghcr.io/juliedavila/seamline/seamline-proxy@sha256:<
 
 This too was run against all nine 0.1.1 images and passed.
 
-**To cut a release** (maintainers): run the tests CI does not run ([CONTRIBUTING](../CONTRIBUTING.md#tests-ci-does-not-run)), then push a tag such as `v0.1.1`. Only a repository admin can create a version tag. The release run refuses to go on unless the tagged commit is on `main` and the `ci` workflow has a successful run for that exact commit; a green `main` at some other commit does not count. The publishing job then waits for approval in the `release` environment. It builds every image and checks the harness image reports the tag's version before it pushes or signs any of them, then attests each one. A second job then creates a draft release for the tag with `image-digests.txt` attached. **Publish that draft; do not draft a new release for the tag.** Published releases in this repository are immutable, so a release published any other way can never take the file. For a release candidate, tick "Set as a pre-release". To build every image locally without publishing, run `scripts/release-images.sh 0.1.0`.
+**To cut a release** (maintainers): run the tests CI does not run ([CONTRIBUTING](../CONTRIBUTING.md#tests-ci-does-not-run)), then push a tag such as `v1.0.0`. Only a repository admin can create a version tag. The release run refuses to go on unless the tagged commit is on `main` and the `ci` workflow has a successful run for that exact commit; a green `main` at some other commit does not count. The publishing job then waits for approval in the `release` environment. It builds every image and checks the harness image reports the tag's version before it pushes or signs any of them, then attests each one. A second job then creates a draft release for the tag with `image-digests.txt` attached. **Publish that draft; do not draft a new release for the tag.** Published releases in this repository are immutable, so a release published any other way can never take the file. For a release candidate, tick "Set as a pre-release". To build every image locally without publishing, run `scripts/release-images.sh 0.1.0`.
