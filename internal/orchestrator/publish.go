@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -14,25 +15,45 @@ import (
 	"github.com/juliedavila/seamline/internal/sink"
 )
 
-// Gate evaluates an app's gate policy against a finished run in runDir, and
-// stores the run's OpenAPI document as the new baseline if its declared
-// access was accepted. It returns nil when the app has no gate policy.
-func (o *Orchestrator) Gate(rec Record, runDir string, app App) (*gate.Decision, error) {
+// Rejudge applies an app's gate policy to a finished run in runDir again,
+// without rescanning. It writes gate.json and sends the new decision to the
+// sinks. Only when every required sink has taken it does the harness
+// remember anything: the first sightings, and the run's OpenAPI document as
+// the new baseline if its declared access was accepted. A decision that was
+// not recorded where it must be changes nothing the next scan is judged
+// against. It returns a nil decision when the app has no gate policy.
+func (o *Orchestrator) Rejudge(ctx context.Context, rec Record, runDir string, app App) (*gate.Decision, []sink.Delivery, error) {
 	d, doc, err := o.judge(rec, runDir, app)
 	if err != nil || d == nil {
-		return d, err
+		return d, nil, err
 	}
-	// First sightings are kept whatever the decision: a flaw is known from
-	// the run that found it, pass or fail.
-	if err := (gate.Store{Dir: o.StateDir}).Remember(rec.Release.App, rec.Release.Env, *d); err != nil {
-		return nil, err
+	out, err := json.MarshalIndent(d, "", "  ")
+	if err != nil {
+		return nil, nil, err
 	}
-	if d.Intent.Accepted {
-		if err := (gate.Store{Dir: o.StateDir}).Accept(rec.Release.App, rec.Release.Env, doc); err != nil {
-			return nil, err
+	if err := os.WriteFile(filepath.Join(runDir, "gate.json"), append(out, '\n'), 0o644); err != nil {
+		return nil, nil, err
+	}
+	rec.Gate = d
+	var deliveries []sink.Delivery
+	if len(o.Registry.Sinks) > 0 {
+		deliveries = o.Publish(ctx, rec, runDir, EventGateDecided)
+		if why, failed := sink.Failed(deliveries); failed {
+			return d, deliveries, fmt.Errorf("the decision could not be recorded, so nothing was accepted: %s", why)
 		}
 	}
-	return d, nil
+	store := gate.Store{Dir: o.StateDir}
+	if rec.Status != StatusError {
+		if err := store.Remember(rec.Release.App, rec.Release.Env, *d); err != nil {
+			return d, deliveries, err
+		}
+	}
+	if d.Intent.Accepted {
+		if err := store.Accept(rec.Release.App, rec.Release.Env, doc); err != nil {
+			return d, deliveries, err
+		}
+	}
+	return d, deliveries, nil
 }
 
 // judge applies the app's gate policy and changes nothing. It also returns

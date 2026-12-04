@@ -90,12 +90,10 @@ func TestAFinishedRunIsSentToTheSinks(t *testing.T) {
 
 	// Judging the run again sends the new decision the same way.
 	app := r.orch.Registry.Apps["orders-api"]
-	d, err := r.orch.Gate(rec, filepath.Join(r.out, rec.RunID), app)
+	_, again, err := r.orch.Rejudge(context.Background(), rec, filepath.Join(r.out, rec.RunID), app)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec.Gate = d
-	again := r.orch.Publish(context.Background(), rec, filepath.Join(r.out, rec.RunID), orchestrator.EventGateDecided)
 	if _, failed := sink.Failed(again); failed || len(*events) != 2 {
 		t.Fatalf("re-publish: %+v", again)
 	}
