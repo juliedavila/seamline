@@ -4,6 +4,7 @@ Notable changes to Seamline. Versions follow [semantic versioning](https://semve
 
 ## Unreleased
 
+- **Built with Go 1.27.** The images are built with it and `go.mod` now asks for it, so building from source needs Go 1.27 or later. The released images need nothing from you.
 - **One scan can be stopped.** `DELETE /v1/runs/<run_id>`, from the pipeline bound to the app, ends that run and no other. The run is recorded as an `error` whose `problem` names the caller, so a stopped scan never passes. The GitHub Action calls it when its workflow is cancelled. This adds to the HTTP API and changes nothing that existed.
 - **The code is scanned on every change.** A `codeql` workflow analyzes the Go code and the workflows on each pull request, on `main` and weekly. Dependabot now also watches the docs site's generator.
 - **The demo app has a fixed mode.** `demo-api -fixed`, or `SEAMLINE_DEMO_FIXED=1`, closes the four seeded flaws, so the local stack can show a scan that passes as well as one that fails. `deploy/local/check.sh` gains a `fixed` stage that scans the fixed app and expects `pass` and exit code 0. The app stays vulnerable unless told otherwise.

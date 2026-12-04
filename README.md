@@ -88,7 +88,7 @@ The reasoning is in [docs/design.md](docs/design.md) and [docs/threat-model.md](
 
 This takes about 10 minutes the first time, most of it building images and waiting for containers to start. (The same checks take about 6 minutes in CI.) You will run the whole harness on your machine against a deliberately vulnerable demo API and watch it block a release.
 
-**You need** Git, Go 1.25 or later, Docker with Compose, `jq`, Python 3 and `openssl`. Docker pulls base images during the build. After that, all scan traffic stays on your machine: the stack's networks are internal, and the AI agent stage talks to a scripted stand-in, not a model provider.
+**You need** Git, Go 1.27 or later, Docker with Compose, `jq`, Python 3 and `openssl`. Docker pulls base images during the build. After that, all scan traffic stays on your machine: the stack's networks are internal, and the AI agent stage talks to a scripted stand-in, not a model provider.
 
 1. **Get the code and run the unit tests.** This needs only Go.
 

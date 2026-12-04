@@ -21,7 +21,7 @@ A release with flaws is scanned and blocked. The commands and the output are rea
 
 ## Try it
 
-You need Git, Go 1.25 or later, Docker with Compose, `jq`, Python 3 and `openssl`. It takes about 10 minutes the first time.
+You need Git, Go 1.27 or later, Docker with Compose, `jq`, Python 3 and `openssl`. It takes about 10 minutes the first time.
 
 ```sh
 git clone https://github.com/juliedavila/seamline.git

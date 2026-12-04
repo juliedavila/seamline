@@ -2,7 +2,7 @@
 # curated template pack. Build context is the repository root:
 #   docker build -f plugins/nuclei/Dockerfile .
 # The compiler runs natively and cross-compiles for the image's platform.
-FROM --platform=$BUILDPLATFORM golang:1.25@sha256:699337d620559a59b4a2bb298ad59611e535d2ee755a34cf2d2a98f37578dc80 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS build
 ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY go.mod ./
