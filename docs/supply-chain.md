@@ -16,6 +16,20 @@ When you use the release-scan Action in your own workflow, pin it to a commit of
 
 Pushing a version tag runs `.github/workflows/release.yml`, which builds each image, pushes it to this repository's container registry, and signs it. It publishes the proxy, the broker, the harness, the `seamline-io` helper and the five plugins. It does not publish the demo API, which is vulnerable on purpose.
 
+**Release candidate 1.0.0-rc.1** was built from the tag `v1.0.0-rc.1`. The workflow pushed, signed and attested these nine images. Each was verified from outside the workflow: the signature against the release workflow at that exact tag, the build attestation, and the `1.0.0-rc.1` image tag resolving to the digest below. Its release page lists the digests in its notes and has no `image-digests.txt`.
+
+| Image | Digest |
+| --- | --- |
+| `seamline-proxy` | `sha256:3a76a6b8587f77cd6debb0082909ad731e017615546b0665e9fdf8b4a985f107` |
+| `seamline-broker` | `sha256:b6b32aeab48a76dd69b86c6abe4a8bdc61a8a7a2392ba963e0a8aac1fdfbf03d` |
+| `seamline-io` | `sha256:283e8b0d1d90dffd66fb468d3552083533cecc93b764307ed80f81aa5ee63463` |
+| `seamline-harness` | `sha256:16e8a30ca2f59ae117577015faa4348fcb666796795766e44656f7305703e2c5` |
+| `seamline-plugin-canary` | `sha256:527c966904fd0fd9cb9bd74b5e13e38bfb0be996c1d1b0357ed0700a36175f45` |
+| `seamline-plugin-persona-swap` | `sha256:661d9505d92e73b06cc509d831a5d87eb83c3500194fdc8c084826570a584c9c` |
+| `seamline-plugin-agent` | `sha256:8e0ea7fd19117546a0ad39139c7e06e156e78e3e9b4b4bec328e78293dc3ed5c` |
+| `seamline-plugin-schemathesis` | `sha256:c8211a22423e6c406aa4be9740f09a95e7847db629aef55648808958b1c29f35` |
+| `seamline-plugin-nuclei` | `sha256:f0d318e27e0c945cdf741e26fed808957a4406b961b18508f656e600dd09a5ad` |
+
 **Release 0.1.1** was built from the tag `v0.1.1`. The workflow pushed, signed and attested these nine images:
 
 | Image | Digest |
@@ -64,4 +78,4 @@ gh attestation verify oci://ghcr.io/juliedavila/seamline/seamline-proxy@sha256:<
 
 This too was run against all nine 0.1.1 images and passed.
 
-**To cut a release** (maintainers): run the tests CI does not run ([CONTRIBUTING](../CONTRIBUTING.md#tests-ci-does-not-run)), then push a tag such as `v0.1.1`. Only a repository admin can create a version tag. The release run refuses to go on unless the tagged commit is on `main` and the `ci` workflow has a successful run for that exact commit; a green `main` at some other commit does not count. The publishing job then waits for approval in the `release` environment. It builds every image and checks the harness image reports the tag's version before it pushes or signs any of them, then attests each one. To build every image locally without publishing, run `scripts/release-images.sh 0.1.0`.
+**To cut a release** (maintainers): run the tests CI does not run ([CONTRIBUTING](../CONTRIBUTING.md#tests-ci-does-not-run)), then push a tag such as `v0.1.1`. Only a repository admin can create a version tag. The release run refuses to go on unless the tagged commit is on `main` and the `ci` workflow has a successful run for that exact commit; a green `main` at some other commit does not count. The publishing job then waits for approval in the `release` environment. It builds every image and checks the harness image reports the tag's version before it pushes or signs any of them, then attests each one. A second job then creates a draft release for the tag with `image-digests.txt` attached. **Publish that draft; do not draft a new release for the tag.** Published releases in this repository are immutable, so a release published any other way can never take the file. For a release candidate, tick "Set as a pre-release". To build every image locally without publishing, run `scripts/release-images.sh 0.1.0`.
