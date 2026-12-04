@@ -11,13 +11,13 @@ The registry's fields, with `deploy/local/registry.json` as the worked example:
 | Field | What it holds |
 | --- | --- |
 | `proxy_url` | Where plugins reach the scope proxy |
-| `runner` | How plugins are started: `kind` is `docker`, `ecs` or `exec`, with the Docker `network` or the ECS cluster, subnets, security groups and transit bucket |
+| `runner` | How plugins are started: `kind` is `docker` or `ecs` (`exec` starts plugins as local processes with no sandbox and is for development and tests only), with the Docker `network` or the ECS cluster, subnets, security groups and transit bucket |
 | `canary` | The plugin that runs the sign-in check |
-| `plugins` | Each plugin's `image` (or `task_definition` on ECS, or `command` for `exec`), whether it is `read_only`, any model `services` it may call with `service_requests` as their budget, and `env`, extra non-secret settings handed to the plugin (names beginning `SEAMLINE_PROXY`, and `SEAMLINE_JOB` and `SEAMLINE_WORK`, are the harness's own and are refused) |
+| `plugins` | Each plugin's `image` (or `task_definition` on ECS, or `command` for `exec`), whether it is `read_only`, any model `services` it may call with `service_requests` as their budget, and `env`, extra non-secret settings handed to the plugin (names beginning `SEAMLINE_PROXY`, and `SEAMLINE_JOB` and `SEAMLINE_WORK`, are the harness's own and are refused). The registry does not load if a plugin a profile lists, or the sign-in check when an app has personas, lacks the field its runner needs; that check does not show the image exists |
 | `apps.<name>.environments` | Per environment, the `base_url` and the `hosts` a plugin may reach |
 | `apps.<name>.personas`, `canary_path`, `methods`, `deny_paths` | Who the plugins test as, the path that proves a sign-in, and what they may and may not send |
 | `apps.<name>.persona_identities` | Optional. What the app puts in a resource's owner field for each persona's test account, so persona-swap can tell whose a shared resource is ([design](design.md#declaring-authorization-intent)) |
-| `apps.<name>.profiles` | Named lists of `plugins` with `max_requests` and `max_minutes`. A release is scanned with `release-fast` unless another is named, so every app needs a profile with that name. `parallel` (optional, up to 8) runs that many of the profile's plugins at the same time; without it they run one after another. The record and the findings file keep the listed order either way. Plugins that run together send their traffic together, and one that writes data can change what another reads, so use it for a target that can take both |
+| `apps.<name>.profiles` | Named lists of `plugins` with `max_requests` and `max_minutes`. A release is scanned with `release-fast` unless another is named, so every app needs a profile with that name. `parallel` (optional, up to 8) runs that many of the profile's plugins at the same time; without it they run one after another. The record and the findings file keep the listed order either way. Plugins that run together send their traffic together, and one that writes data can change what another reads, so use it for a target that can take both. A profile with `parallel` above 1 may not include persona-swap with writes turned on; the registry does not load |
 | `apps.<name>.allow_services` | Model services this app's plugins may use |
 | `apps.<name>.gate` | The [release gate](gate.md) policy |
 | `apps.<name>.pipeline` | Which pipeline may request scans, described below |
@@ -25,6 +25,8 @@ The registry's fields, with `deploy/local/registry.json` as the worked example:
 | `release_source` | The release record system, for pipelines that cannot prove their job |
 
 Before any plugin runs, the orchestrator runs a sign-in check as every persona. If one cannot sign in, the run is an error and no plugin is started: an unauthenticated scan that finds nothing is not a pass. The same check runs again after the last plugin, and the result is in the run record as `canary_after`. If a persona can no longer sign in by then, the run is an error: its sessions were lost part-way, so a plugin that found nothing may have been testing as nobody. A plugin's findings are accepted only if each one matches the spec and names the job that plugin was given.
+
+Once a run has started, anything that goes wrong ends it as an error record that is stored and sent to the sinks like any other: a document that cannot be read, a plugin that cannot be started, output that cannot be collected. A release refused before that point (an unknown app, a production environment name) leaves no record. A run cut off by a restart is recorded as an error when the service next starts.
 
 ## Pipelines
 
@@ -54,7 +56,7 @@ permissions:
   contents: read
 steps:
   - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-  - uses: juliedavila/seamline/.github/actions/scan@main  # pin to a commit SHA
+  - uses: juliedavila/seamline/.github/actions/scan@<commit SHA>  # a commit of this repository, never a branch name
     with:
       harness-url: https://seamline.example.test
       audience: https://seamline.example.test
@@ -96,7 +98,7 @@ Other CI systems that issue OIDC workload tokens fit the same binding: set `issu
 
 Some CI systems give a job no identity of its own. The usual case is a shared build server: every job on it can obtain the same application credential, so a token shows which application is asking, but not which job, branch or commit. A token like that cannot carry the binding above.
 
-**For these pipelines the harness takes one thing from the request, a release ID, and looks the release up itself** in the organization's release record system. The commit and version come from the record; when the record has no version, the run is named after the release ID. Nothing else the pipeline says is believed.
+**For these pipelines the harness takes one thing from the request, a release ID, and looks the release up itself** in the organization's release record system. The commit and version come from the record; when the record has no version, the run is named after the release ID. The app, the environment and the profile are still the request's, and each is checked against the registry: the token must be the app's, the environment one the app has, the profile one its binding permits. Without `openapi_source`, the document's text is the pipeline's too.
 
 Tell the harness how to read a record, once, in the registry:
 
@@ -141,7 +143,7 @@ What the service does with a request under this binding:
 
 If the release system cannot be read, the service answers 502. That is an error to retry, not a pass and not a scan of whatever the pipeline claimed.
 
-**What this binding does not give you.** Anyone who can obtain the same token can start a scan of the app's release, and can do so repeatedly: there is no per-job token to hold to one run. They cannot choose what is scanned, where, or how it is judged, and one scan per app and environment runs at a time. Use `"reveal": "decision"` so they also learn nothing about the app's flaws; the full record goes to the sinks. A GitHub binding cannot use `commit_from: release_source`, because that would only weaken it.
+**What this binding does not give you.** Anyone who can obtain the same token can start a scan of the app's release, and can do so repeatedly: there is no per-job token to hold to one run. They cannot choose which commit is scanned or how it is judged, and they can pick only among the environments and profiles the registry gives the app, and one scan per app and environment runs at a time. Use `"reveal": "decision"` so they also learn nothing about the app's flaws; the full record goes to the sinks. A GitHub binding cannot use `commit_from: release_source`, because that would only weaken it.
 
 **Where the decision is enforced.** With this binding the pipeline need not wait for the scan. Every finished run is sent to the sinks as a `seamline.run.finished` event that carries the gate's decision and the release ID (the webhook sink signs it), so the system that approves production releases can require a passing decision for that release. See [sinks](sinks.md).
 

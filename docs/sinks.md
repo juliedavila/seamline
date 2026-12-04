@@ -16,9 +16,11 @@ A run directory on the harness is not somewhere other systems can look. List sin
 | `webhook` | A JSON event: run ID, release, status, finding count, the gate's decision with its blocking flaws, and where the files were stored |
 | `sqs` | The same event, as a message |
 
-**Findings are stable data.** Each finding is an OCSF Vulnerability Finding with a fingerprint (`finding_info.uid`) that is the same every time the same flaw is found, and a correlation key shared by every plugin that finds it. A consumer can upsert on either and track one flaw across releases.
+**Findings are stable data.** Each finding is an OCSF Vulnerability Finding with a fingerprint (`finding_info.uid`) that is the same every time the same flaw is found, and a correlation key shared by every plugin that finds it. A consumer can upsert on either and track one flaw across releases. Keep the app and environment in your key: a fingerprint includes the app and not the environment, and a correlation key includes neither.
 
-**Webhook events are signed.** `X-Seamline-Signature` is `sha256=` followed by the hex HMAC-SHA256 of `TIMESTAMP.BODY`, using the shared secret, where `TIMESTAMP` is the `X-Seamline-Timestamp` header. Check the signature and reject old timestamps. Server errors are retried twice; a refusal is not.
+**Webhook events are signed.** `X-Seamline-Signature` is `sha256=` followed by the hex HMAC-SHA256 of `TIMESTAMP.BODY`, using the shared secret, where `TIMESTAMP` is the `X-Seamline-Timestamp` header. Check the signature and reject old timestamps. A server error or a 429 is retried twice; any other refusal is not.
+
+**A pass can be corrected.** If a required sink fails after another has taken the result, the run is sent again as an error ([gate](gate.md)). A receiver that releases on a pass should act on the latest event for a run.
 
 **An unrecorded run is an error.** If a sink fails and is not marked `"optional": true`, the run's status and the gate's decision become `error`, whatever was found. A pass nobody can find later is not a pass.
 

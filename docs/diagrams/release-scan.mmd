@@ -7,20 +7,24 @@ sequenceDiagram
   participant B as Identity broker
   participant A as App under test
 
-  P->>H: Scan this release (workload token)
+  P->>H: Scan this release<br/>(workload token)
   Note over H: Verify the token against<br/>the app's pipeline binding
-  H->>PL: Start the sign-in check, with a ticket
+  H-->>P: Accepted, with a run ID.<br/>The pipeline polls for the result
+  H->>PL: Start the sign-in check,<br/>with a ticket
   PL->>X: Request as each persona
   X->>B: Session for this persona?
-  B-->>X: Session (the proxy keeps it)
-  X->>A: Request with session attached
-  A-->>PL: Response, through the proxy
+  B-->>X: Session<br/>(the proxy keeps it)
+  X->>A: Request with<br/>session attached
+  A-->>X: Response
+  X-->>PL: Response,<br/>session cookies stripped
   Note over H,PL: If any persona cannot sign in,<br/>the run is an error and<br/>no attack plugin starts
-  loop Each plugin in the profile
-    H->>PL: Start with its own job and ticket
-    PL->>X: Attack requests, by persona name
+  loop Each plugin in the profile, in turn unless the profile sets parallel
+    H->>PL: Start with its own<br/>job and ticket
+    PL->>X: Attack requests,<br/>by persona name
     X->>A: In-scope requests only
     PL-->>H: Findings and summary
   end
+  H->>PL: Repeat the sign-in check
+  Note over H,PL: If a persona can no longer sign in,<br/>the run is an error
   Note over H: Validate findings, apply the gate,<br/>record the run in your stores
-  H-->>P: Decision: pass, review, fail or error
+  H-->>P: Decision: pass, review,<br/>fail or error

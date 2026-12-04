@@ -41,9 +41,9 @@ At run time a plugin:
 
 A plugin never talks to storage, the event bus or the identity provider. Go plugins get all of this from `internal/pluginkit`.
 
-**Adapters.** A plugin that wraps an upstream tool runs it as a subprocess pointed at the scope proxy, strips any proxy settings inherited from the environment, parses the tool's own report, and replays each reported failure once through the plugin runtime before filing it. A failure that does not reproduce is filed with `confirmed: false`. Because the tool's requests bypass the runtime, the adapter takes its request and authentication counts from the proxy.
+**Adapters.** A plugin that wraps an upstream tool runs it as a subprocess pointed at the scope proxy, strips any proxy settings inherited from the environment, parses the tool's own report, and replays each reported failure once through the plugin runtime before filing it. A failure that does not reproduce is filed with `confirmed: false`. The two shipped adapters differ in how much the replay proves: Schemathesis failures are replayed as reported; a Nuclei match is replayed only when it was a GET, and counts as confirmed when the app answers with the same status again, without running the template's matchers a second time. Other Nuclei matches stay unconfirmed. Because the tool's requests bypass the runtime, the adapter takes its request and authentication counts from the proxy.
 
-Agent plugins use the same contract with three additions: a step and cost budget, a tool allowlist, and a requirement to record reproduction steps. The shipped agent enforces these in its own code and the registry; its manifest does not yet carry the `agent` block the schema describes. An agent's finding stays `confirmed: false` until a deterministic replay reproduces it.
+Agent plugins use the same contract with three additions: a step and token budget, a tool allowlist, and a requirement to record reproduction steps. The shipped agent enforces these in its own code and the registry; its manifest does not yet carry the `agent` block the schema describes. An agent's finding stays `confirmed: false` until a deterministic replay reproduces it.
 
 ### Declaring authorization intent
 
@@ -56,7 +56,7 @@ A plugin cannot know who is meant to reach what unless something says so. The pe
 
 **Who writes the answer key.** The app team declares intent, because it is the only group that knows it. The harness controls how that declaration can change, the same way a repository may narrow scan scope but not widen it:
 
-1. **The document comes from the repository at the released commit**, mounted by the harness as a file. A job that points at a URL is refused. The running app is not a trusted source for what it is supposed to allow. *Built.*
+1. **The document comes from the repository at the released commit**, mounted by the harness as a file. A job that points at a URL is refused. The running app is not a trusted source for what it is supposed to allow. *Built, with one condition:* the harness fetches the document itself only when the app's pipeline binding sets `openapi_source` ([pipelines](pipelines.md)). Without it the pipeline sends the document's text, and with `seamline run` the caller names a file, so where the document came from is the caller's word.
 2. **Undeclared operations are reported.** An authenticated operation with no `x-seamline-allowed-personas` is listed in the run summary, with a declared-of-total count and the document's hash. Missing intent is a coverage gap, not silence. *Built.*
 3. **Widening is an event.** A release that adds a persona to an allowed list, or adds a privileged persona, is flagged by the release gate for security review, and so is removing a declaration or removing sign-in. The comparison is with the last document the harness accepted, which the harness stores, and approval is bound to the new document's hash. Narrowing passes. *Built.*
 4. **Floor rules.** The harness may hold a few rules no app declaration can override, such as "operations under `/admin` may only ever allow `admin`". An approval of widened access does not cover a floor violation. *Built.*
@@ -68,7 +68,7 @@ One limit applies whoever writes the declaration: ownership is inferred from wha
 - **Reads across owners.** A resource only one persona lists is requested by another. Nested resources such as `/projects/{projectId}/notes/{noteId}` are reached by listing each parent in turn.
 - **Operations by role.** An operation with `x-seamline-allowed-personas` is requested by a persona not on the list. For a path with parameters, a listed resource supplies the values. The list says who may call the operation, not whose resources they may call it on, so the cross-owner checks still run among the personas it allows.
 - **Writes across owners and roles.** A PUT, PATCH, POST or DELETE is sent by a persona that should be refused. Off by default.
-- **Reads with nobody signed in.** Every GET the document says needs sign-in is requested once with no session. An answer is a `missing-authentication` finding. These are listed in the summary as `operations_requested_without_session`, apart from `operations_tested`, which counts only the checks of who may do what.
+- **Reads with nobody signed in.** Each GET the document says needs sign-in is requested once with no session, when the plugin can build its path: one with a path parameter needs a listed resource to fill it, as the checks above do. A successful answer is a `missing-authentication` finding (CWE-306), asked a second time to confirm it; a refusal is not a finding. These are listed in the summary as `operations_requested_without_session`, apart from `operations_tested`, which counts only the checks of who may do what.
 
 **Writes change the target, so they need two switches.** The plugin's entry in the registry sets `SEAMLINE_PERSONA_SWAP_WRITES` to `1` under `env` and drops `read_only`, and the app's `methods` and the proxy's scope allow the method. With either missing, no write is sent and the summary says why. When writes are on:
 
@@ -76,8 +76,9 @@ One limit applies whoever writes the declaration: ownership is inferred from wha
 - Who owns a resource is learned from the app's own answers. An app that misreports an owner can therefore receive a write from the real one. This is one more reason for the last point in this list.
 - The body is an empty JSON object, and nothing for DELETE.
 - Up to three resources are tried per operation, and the first accepted write ends that check. DELETE operations go last.
-- An accepted write is the finding. It is confirmed when the owner then reads the resource back changed, or gets 404 or 410 after a DELETE. It is unconfirmed when the document has no read for that path, when the read fails some other way, or when two reads before the write already differed, as they do for a resource that carries a timestamp of its last read.
-- A plugin that sends writes runs alone: the registry refuses a profile that sets `parallel` above 1 and includes it.
+- For a write across owners, an accepted write is the finding. It is confirmed when the owner then reads the resource back changed, or gets 404 or 410 after a DELETE. It is unconfirmed when the document has no read for that path, when the read fails some other way, or when two reads before the write already differed, as they do for a resource that carries a timestamp of its last read.
+- A write sent by a role that should not have the operation is confirmed by the accepted answer itself; there is no owner to read it back.
+- persona-swap with writes turned on runs alone: the registry refuses a profile that sets `parallel` above 1 and includes it. That rule is about this one setting. It does not look at what other plugins send, and a fuzzer given write methods can still run beside others.
 - Run it against an environment whose data you can lose. A flawed DELETE deletes.
 
 **Declaring who owns a resource.** Many apps let every signed-in caller list and read every resource and restrict only writes. Listings then say nothing about ownership. Two declarations fill the gap:
@@ -89,13 +90,14 @@ One limit applies whoever writes the declaration: ownership is inferred from wha
 
 With both, a write is sent by a persona the owner field does not name. The field is read from the resource's listing entry, then from the resource itself, then from each parent: a note with no owner of its own belongs to whoever owns its project. Reads are still judged by listings, because a resource another persona can list is one it is meant to read. Removing or renaming the owner field in a later release is flagged by the gate for security review, like removing any other declaration.
 
-**What it still does not test.** Each case is listed per operation under `operations_skipped`, with the reason:
+**What it still does not test.** Each case below is listed per operation under `operations_skipped`, with the reason, except the last, which is listed under `operations_undeclared`:
 
 - **Shared resources with no declared owner.** Without `x-seamline-owner-field`, ownership is inferred from listings, and a resource every persona can list has no owner to swap.
 - **Resources owned by nobody in the job.** An owner field that names an account other than a test persona is left alone.
 - **Resources nobody owns yet.** A freshly installed app has nothing to swap. Seed test data for each persona first.
 - **Writes the app answers with neither a refusal nor a success.** An app that checks the body before the caller answers an empty write with 400, which says nothing about who may call it.
-- **Operations with no declaration and no path parameter**, and parameters with no listing operation above them.
+- **Parameters with no listing operation above them.**
+- **Operations with no declaration and no path parameter.** There is nothing to judge them by. They appear under `operations_undeclared`, and a GET among them is still asked for with no session.
 
 Read `operations_tested` before reading "no findings" as "no flaws". The gate reads it too: a plugin that finishes with `operations_tested` empty or zero holds the release for review ([gate](gate.md)). A plugin of your own can report the same field in its summary to be judged the same way.
 

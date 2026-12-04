@@ -1,13 +1,13 @@
 # The local stack
 
-The local stack is the reference deployment: the scope proxy, the identity broker, Keycloak, OPA and the demo API under Docker Compose. `deploy/local/check.sh` runs every check against it; this page walks through the same steps by hand.
+The local stack is the reference deployment: the scope proxy, the identity broker, Keycloak, OPA and the demo API under Docker Compose. `deploy/local/check.sh` runs every check against it; this page walks through the main ones by hand. The script also scans over intercepted TLS, runs the agent against a scripted model, checks webhook delivery and judges a run a second time; read it for those.
 
 ## Run the pieces by hand
 
 ```sh
 # Skip this line if deploy/local/keys/ticket.key exists: keygen never overwrites a key.
 go run ./cmd/seamline keygen -out deploy/local/keys
-# Test certificates for the demo API's HTTPS port. Also never overwrites.
+# Test certificates for the demo API's HTTPS port. Keeps a complete set; if any of the three files is missing it makes all three again.
 deploy/local/make-certs.sh
 docker compose -f deploy/local/compose.yaml up --build -d
 docker compose -f deploy/local/compose.yaml run --rm negative-test
