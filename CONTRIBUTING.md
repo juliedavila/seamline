@@ -37,6 +37,7 @@ In CI a test that needs a tool fails when the tool is missing; it does not skip.
 - **Formatted code.** `gofmt` and `go vet` are clean, and the rest of the lint job passes.
 - **Diagrams re-rendered.** The diagrams are images, because not every GitHub client renders Mermaid. Edit the source in `docs/diagrams/`, run `scripts/render-diagrams.py` (it needs Python Playwright, a local Chrome and Mermaid's browser bundle; the script's header says how), and commit the PNGs and `docs/assets/diagram-sources.sha256`. Look at each image before you commit it: the layout is automatic and can put a line where none belongs.
 - **Docs that check out.** `go test ./internal/proof` fails on a link or heading anchor that leads nowhere, a figure whose source changed without a new render, and a Go version that differs between `go.mod`, the Dockerfiles and the README.
+- **Recordings and the site.** The terminal recordings in `docs/demo.md` are made from tapes in `docs/demo/`; after changing a tape, run `docs/demo/record.sh` (it needs [VHS](https://github.com/charmbracelet/vhs) and the local stack). The docs site is built from `docs/` by the setup in `site/`: a new page needs an entry in the sidebar in `site/.vitepress/config.ts`. To see it, run `bun install && bun run dev` in `site/`.
 - **Documents kept in step.** Each component is described once, on its page under `docs/`. Update that page, and the threat model if the change moves a trust boundary.
 
 ## Engineering guide

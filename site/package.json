@@ -1,0 +1,14 @@
+{
+  "name": "seamline-docs-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "logo": "mkdir -p public && cp ../docs/assets/seamline-mark.svg public/",
+    "dev": "bun run logo && vitepress dev",
+    "build": "bun run logo && vitepress build",
+    "preview": "vitepress preview"
+  },
+  "devDependencies": {
+    "vitepress": "1.6.4"
+  }
+}
