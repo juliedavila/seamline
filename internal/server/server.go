@@ -61,7 +61,12 @@ type Server struct {
 }
 
 type run struct {
-	app    string
+	app string
+	// stop ends this run and no other. Calling it again does nothing.
+	// It is nil until the run has started.
+	stop context.CancelCauseFunc
+	// asked holds a stop request that arrived before the run started.
+	asked  *orchestrator.Stopped
 	done   chan struct{}
 	record orchestrator.Record
 }
@@ -131,7 +136,7 @@ func (s *Server) Reload(reg orchestrator.Registry, runner orchestrator.Runner) {
 	s.current.Store(&next)
 }
 
-// ServeHTTP routes the service's three endpoints.
+// ServeHTTP routes the service's four endpoints.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.init()
@@ -142,7 +147,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/runs":
 		s.submit(w, r)
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/runs/"):
-		s.status(w, r, strings.TrimPrefix(r.URL.Path, "/v1/runs/"))
+		s.status(w, r, strings.TrimPrefix(r.URL.Path, "/v1/runs/"), false)
+	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1/runs/"):
+		s.status(w, r, strings.TrimPrefix(r.URL.Path, "/v1/runs/"), true)
 	default:
 		http.NotFound(w, r)
 	}
@@ -282,9 +289,19 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.Log.Info("run", "event", "accepted", "run", runID, "app", req.App, "env", req.Env, "commit", req.Commit, "requested_by", rel.RequestedBy)
+	// The run lives under its own context, so it can be stopped alone.
+	runCtx, stopRun := context.WithCancelCause(s.base)
+	s.mu.Lock()
+	if rn := s.runs[runID]; rn.asked != nil {
+		stopRun(rn.asked)
+	} else {
+		rn.stop = stopRun
+	}
+	s.mu.Unlock()
 	s.inFlight.Add(1)
 	go func() {
 		defer s.inFlight.Done()
+		defer stopRun(nil)
 		// What the pipeline is told if the run panics before it has a record.
 		rec := orchestrator.Record{SpecVersion: orchestrator.SpecVersion, RunID: runID, Release: rel, Plugins: []orchestrator.PluginResult{}}
 		var err error
@@ -298,7 +315,7 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 				}
 			}()
 			var ran orchestrator.Record
-			if ran, err = o.Run(s.base, rel); ran.SpecVersion != "" {
+			if ran, err = o.Run(runCtx, rel); ran.SpecVersion != "" {
 				rec = ran
 			}
 		}()
@@ -457,7 +474,11 @@ func requestedBy(issuer string, claims map[string]any) map[string]string {
 	return out
 }
 
-func (s *Server) status(w http.ResponseWriter, r *http.Request, runID string) {
+// status answers a question about one run. With stop set it first ends the
+// run if it is still going: the answer is then still "running", and the
+// run finishes as an error within moments. Stopping a finished run changes
+// nothing and returns its record.
+func (s *Server) status(w http.ResponseWriter, r *http.Request, runID string, stop bool) {
 	if !orchestrator.ValidRunID(runID) {
 		http.NotFound(w, r)
 		return
@@ -492,12 +513,26 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request, runID string) {
 		rec, app = &saved, saved.Release.App
 	}
 	// Only the pipeline bound to the run's app may read it.
-	_, binding, err := s.authorize(r, app, s.orch())
+	claims, binding, err := s.authorize(r, app, s.orch())
 	if err != nil {
 		fail(w, err)
 		return
 	}
 	if rec == nil {
+		if stop {
+			by := requestedBy(binding.Issuer, claims)
+			s.Log.Info("run", "event", "stop_requested", "run", runID, "app", app, "requested_by", by)
+			cause := &orchestrator.Stopped{By: by["sub"]}
+			s.mu.Lock()
+			if rn.stop != nil {
+				rn.stop(cause)
+			} else if rn.asked == nil {
+				rn.asked = cause
+			}
+			s.mu.Unlock()
+			writeJSON(w, http.StatusAccepted, Status{RunID: runID, State: "running"})
+			return
+		}
 		writeJSON(w, http.StatusOK, Status{RunID: runID, State: "running"})
 		return
 	}

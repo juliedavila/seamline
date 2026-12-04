@@ -66,3 +66,11 @@ runs:
         SEAMLINE_TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
         SEAMLINE_BUSY_MINUTES: ${{ inputs.busy-wait-minutes }}
       run: bash "$GITHUB_ACTION_PATH/scan.sh"
+    # A cancelled workflow ends its scan too.
+    - if: cancelled() && steps.scan.outputs.run-id != ''
+      shell: bash
+      env:
+        SEAMLINE_URL: ${{ inputs.harness-url }}
+        SEAMLINE_AUDIENCE: ${{ inputs.audience }}
+        SEAMLINE_RUN_ID: ${{ steps.scan.outputs.run-id }}
+      run: bash "$GITHUB_ACTION_PATH/scan.sh" stop
