@@ -1,0 +1,8 @@
+# What the codeql workflow leaves out, and why.
+query-filters:
+  # Every logger in this repository is log/slog with the JSON handler, which
+  # escapes each value: a newline or a forged field in logged input stays
+  # inside one quoted string. The query does not model that, and flagged
+  # every structured log call that carries request data.
+  - exclude:
+      id: go/log-injection

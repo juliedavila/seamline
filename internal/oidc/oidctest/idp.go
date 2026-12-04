@@ -87,7 +87,7 @@ func New(realm, clientID, redirectURI string, users map[string]User) *Server {
 		s.mu.Lock()
 		s.pending[session] = pendingAuth{q.Get("state"), q.Get("code_challenge"), q.Get("redirect_uri")}
 		s.mu.Unlock()
-		http.SetCookie(w, &http.Cookie{Name: "AUTH_SESSION_ID", Value: session, Path: "/"})
+		http.SetCookie(w, &http.Cookie{Name: "AUTH_SESSION_ID", Value: session, Path: "/", HttpOnly: true})
 		action := s.URL + base + "/login-actions/authenticate?session_code=" + session + "&execution=x&client_id=" + url.QueryEscape(s.ClientID)
 		// The form mirrors Keycloak's: attributes in this order, action HTML-escaped.
 		fmt.Fprintf(w, `<html><body><form id="kc-form-login" onsubmit="login.disabled = true; return true;" action="%s" method="post">`+
