@@ -112,7 +112,7 @@ This takes about 10 minutes the first time, most of it building images and waiti
 
 3. **Read what it found.** The run record printed during the `run` stage shows `"findings": 4` and a gate decision of `fail`. Later stages scroll it away; `deploy/local/check.sh up run` prints it again. The four flaws are the ones seeded in the demo API, listed in [demo/FLAWS.md](demo/FLAWS.md). No plugin held a credential while finding them.
 
-**If a stage fails,** run it again on its own to see its output: `deploy/local/check.sh up smoke`. The stages are `up`, `negative`, `smoke`, `plugins`, `run`, `tls`, `agent` and `down`. A failed check stops the script and leaves the stack running: stop it with `deploy/local/check.sh down`. The `run` stage listens on host port 18200. To run each step by hand and see what it prints, read [docs/local-stack.md](docs/local-stack.md).
+**If a stage fails,** run it again on its own to see its output: `deploy/local/check.sh up smoke`. The stages are `up`, `negative`, `smoke`, `plugins`, `run`, `tls`, `agent`, `fixed` and `down`. A failed check stops the script and leaves the stack running: stop it with `deploy/local/check.sh down`. The `run` stage listens on host port 18200. To run each step by hand and see what it prints, read [docs/local-stack.md](docs/local-stack.md).
 
 ### Where to go next
 

@@ -6,7 +6,7 @@
 #   deploy/local/check.sh              every stage, then stop the stack
 #   deploy/local/check.sh up plugins   only the stages named, in that order
 #
-# Stages: up negative smoke plugins run tls agent down
+# Stages: up negative smoke plugins run tls agent fixed down
 # Needs: docker with compose, go, jq, python3, openssl. Run from anywhere.
 #
 # Each check prints one line. "guard" lines protect a security property of
@@ -185,15 +185,43 @@ stage_agent() {
      test "$(curl -s -o /dev/null -w "%{http_code}" -x "$PROXY" --max-time 5 http://scripted-model:9100/v1/messages -d "{}")" = 403'
 }
 
+# The same release with the four seeded flaws closed. The demo app is
+# started again in its fixed mode, scanned, and put back.
+stage_fixed() {
+  [ -x "$SEAMLINE" ] || build_harness
+  # Exported for the whole stage: any compose command that starts the app
+  # as a dependency would otherwise put the vulnerable one back.
+  export SEAMLINE_DEMO_FIXED=1
+  docker compose up -d --no-deps demo-api
+  trap 'SEAMLINE_DEMO_FIXED="" docker compose up -d --no-deps demo-api' EXIT
+  # shellcheck disable=SC2016 # expanded inside the container
+  check "the fixed app is up and no longer serves the debug endpoint" \
+    docker compose run --rm --entrypoint sh smoke -c \
+    'i=0; until [ "$(curl -s -o /dev/null -w "%{http_code}" -x "$PROXY" --max-time 5 http://demo-api:9000/debug/config)" = 404 ]; do
+       i=$((i + 1)); [ "$i" -lt 30 ] || exit 1; sleep 1; done'
+  run="$WORK/run-fixed.json"
+  scan "$run" deploy/local/registry.json
+  guard "every persona still signs in, before and after the plugins" has "$run" \
+    '.canary.status == "complete" and .canary_after.status == "complete"'
+  check "all three plugins completed, tested something and found nothing" has "$run" \
+    '.status == "complete" and (.plugins | length) == 3 and .findings == 0 and (.gate.untested_plugins | length) == 0'
+  guard "the gate passes the fixed release" has "$run" \
+    '.gate.decision == "pass" and (.gate.blocks_release | not) and (.gate.blocking | length) == 0'
+  guard "a passed release exits 0" test "$code" = 0
+  unset SEAMLINE_DEMO_FIXED
+  docker compose up -d --no-deps demo-api
+  trap - EXIT
+}
+
 stage_down() {
   docker compose down -v
 }
 
-[ $# -gt 0 ] || set -- up negative smoke plugins run tls agent down
+[ $# -gt 0 ] || set -- up negative smoke plugins run tls agent fixed down
 for stage in "$@"; do
   case "$stage" in
-    up | negative | smoke | plugins | run | tls | agent | down) ;;
-    *) echo "unknown stage: $stage (stages: up negative smoke plugins run tls agent down)" >&2; exit 64 ;;
+    up | negative | smoke | plugins | run | tls | agent | fixed | down) ;;
+    *) echo "unknown stage: $stage (stages: up negative smoke plugins run tls agent fixed down)" >&2; exit 64 ;;
   esac
   printf '\n== %s\n' "$stage"
   "stage_$stage"

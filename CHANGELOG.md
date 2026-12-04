@@ -2,6 +2,10 @@
 
 Notable changes to Seamline. Versions follow [semantic versioning](https://semver.org/); from 1.0 the compatibility rule in [docs/interfaces.md](docs/interfaces.md) applies, and before it a minor version could change an interface.
 
+## Unreleased
+
+- **The demo app has a fixed mode.** `demo-api -fixed`, or `SEAMLINE_DEMO_FIXED=1`, closes the four seeded flaws, so the local stack can show a scan that passes as well as one that fails. `deploy/local/check.sh` gains a `fixed` stage that scans the fixed app and expects `pass` and exit code 0. The app stays vulnerable unless told otherwise.
+
 ## 1.0.0
 
 The first release under the compatibility rule. `v1.0.0-rc.1` was its release candidate; nothing in the code changed between the two.

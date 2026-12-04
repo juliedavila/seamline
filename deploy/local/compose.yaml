@@ -30,6 +30,10 @@ services:
       context: ../..
       dockerfile: deploy/local/Dockerfile
       args: { CMD: demo-api }
+    # SEAMLINE_DEMO_FIXED=1 closes the four seeded flaws, to show a scan
+    # that passes: SEAMLINE_DEMO_FIXED=1 docker compose up -d demo-api
+    environment:
+      SEAMLINE_DEMO_FIXED: ${SEAMLINE_DEMO_FIXED:-}
     # The app accepts sessions from the non-production demo realm only.
     command: ["-listen", ":9000", "-issuer", "http://keycloak:8080/realms/seamline-demo", "-client-id", "orders-web",
               "-tls-listen", ":9443", "-tls-cert", "/etc/seamline/demo-tls.pem", "-tls-key", "/etc/seamline/demo-tls.key"]

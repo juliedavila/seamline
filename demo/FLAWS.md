@@ -13,6 +13,16 @@ Each flaw has an ID, is marked in the source with that ID, and has a test in `in
 
 `/debug/config` is intentionally missing from the OpenAPI document: undocumented endpoints are what a template scanner finds and a spec-driven fuzzer misses.
 
+## The fixed mode
+
+Started with `-fixed`, or with `SEAMLINE_DEMO_FIXED=1` in its environment, the demo API closes all four flaws: an order is readable only by its owner or an admin, a zero or missing quantity is a 400, the user list is admin only, and `/debug/config` is a 404. It exists to show a scan that passes. In the local stack:
+
+```sh
+SEAMLINE_DEMO_FIXED=1 docker compose -f deploy/local/compose.yaml up -d --no-deps demo-api
+```
+
+Run the same command without the variable to put the vulnerable app back. The `fixed` stage of `deploy/local/check.sh` does both and checks that the scan between them passes with exit code 0.
+
 ## Demo personas
 
 In the local stack the personas are users in the Keycloak realm `seamline-demo`. The identity broker signs them in, the scope proxy holds their sessions and attaches them by persona, and a plugin never handles one. The demo API accepts tokens from that realm only.
