@@ -114,6 +114,55 @@ func TestEveryLinkInTheDocsLeadsSomewhere(t *testing.T) {
 	}
 }
 
+// Each demo recording is made from a tape, and every tape sources one setup
+// script. The hash of each is recorded when the tapes are recorded, so a tape
+// edited without recording again is caught here.
+func TestEveryDemoWasRecordedFromItsTape(t *testing.T) {
+	recorded := map[string]string{}
+	raw, err := os.ReadFile(filepath.Join(repoRoot, "docs/assets/demo-sources.sha256"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if f := strings.Fields(line); len(f) == 2 {
+			recorded[f[1]] = f[0]
+		}
+	}
+	tapes, _ := filepath.Glob(filepath.Join(repoRoot, "docs/demo/*.tape"))
+	sources := append([]string{filepath.Join(repoRoot, "docs/demo/setup.sh")}, tapes...)
+	if len(tapes) == 0 || len(sources) != len(recorded) {
+		t.Fatalf("%d demo sources, %d recorded hashes", len(sources), len(recorded))
+	}
+	page, err := os.ReadFile(filepath.Join(repoRoot, "docs/demo.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, src := range sources {
+		name := filepath.Base(src)
+		body, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(body)
+		if recorded[name] != hex.EncodeToString(sum[:]) {
+			t.Errorf("%s changed since the demos were recorded: run docs/demo/record.sh and commit the recordings and docs/assets/demo-sources.sha256", name)
+		}
+		if !strings.HasSuffix(name, ".tape") {
+			continue
+		}
+		gif := "demo-" + strings.TrimSuffix(name, ".tape") + ".gif"
+		if _, err := os.Stat(filepath.Join(repoRoot, "docs/assets", gif)); err != nil {
+			t.Errorf("%s has no recording at docs/assets/%s", name, gif)
+		}
+		if !strings.Contains(string(body), "Output docs/assets/"+gif) {
+			t.Errorf("%s does not write docs/assets/%s", name, gif)
+		}
+		if !strings.Contains(string(page), "(assets/"+gif+")") {
+			t.Errorf("docs/demo.md does not show %s", gif)
+		}
+	}
+}
+
 // Each figure is an image rendered from a source file. The hash of the
 // source it was rendered from is recorded beside it, so a source edited
 // without rendering again is caught here.

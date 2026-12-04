@@ -5,6 +5,7 @@ Notable changes to Seamline. Versions follow [semantic versioning](https://semve
 ## Unreleased
 
 - **The demo app has a fixed mode.** `demo-api -fixed`, or `SEAMLINE_DEMO_FIXED=1`, closes the four seeded flaws, so the local stack can show a scan that passes as well as one that fails. `deploy/local/check.sh` gains a `fixed` stage that scans the fixed app and expects `pass` and exit code 0. The app stays vulnerable unless told otherwise.
+- **Five recordings show the harness running.** [docs/demo.md](docs/demo.md) has them, and the README shows the first. They are recorded from tapes in `docs/demo/` by `docs/demo/record.sh`; a tape changed without recording again fails the docs test.
 
 ## 1.0.0
 
