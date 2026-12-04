@@ -283,13 +283,19 @@ func (v *Verifier) aws(ctx context.Context, encoded string) (string, error) {
 	case !signs(q.Get("X-Amz-SignedHeaders"), strings.ToLower(sigv4.AudienceHeader)):
 		return "", errors.New("the signed request does not sign an audience")
 	}
+	// The signed request is a credential until it expires. Errors from
+	// here on end up in the log, so none may carry its address.
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.stsHost+"/?"+u.RawQuery, nil)
 	if err != nil {
-		return "", err
+		return "", errors.New("the signed request could not be sent")
 	}
 	req.Header.Set(sigv4.AudienceHeader, v.rules.AWS.Audience)
 	resp, err := v.http.Do(req)
 	if err != nil {
+		var sent *url.Error
+		if errors.As(err, &sent) {
+			err = sent.Err // without the address
+		}
 		return "", fmt.Errorf("AWS could not be asked: %w", err)
 	}
 	defer resp.Body.Close()

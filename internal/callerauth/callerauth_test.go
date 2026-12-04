@@ -155,6 +155,23 @@ func TestAnAWSRoleAdmitsOnlyThatRole(t *testing.T) {
 	}
 }
 
+// Claim: when AWS cannot be reached, the reason given for the log does not
+// carry the signed request, which is a credential until it expires.
+func TestAFailedCallToAWSDoesNotPutTheSignedRequestInTheLog(t *testing.T) {
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close()
+	good := credential(t, callerauth.Client{AWS: &callerauth.AWSClient{Region: region, Audience: audience}}, awsEnv)
+	_, err := ask(t, good, awsVerifier(t, gone.URL, roleARN))
+	if err == nil {
+		t.Fatal("a caller was admitted with AWS unreachable")
+	}
+	for _, secret := range []string{"X-Amz-Signature", "X-Amz-Security-Token", keys.SessionToken, "X-Amz-Credential"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("the reason carries %s: %v", secret, err)
+		}
+	}
+}
+
 // Claim: the broker sends a caller's signed request only to AWS. A caller
 // cannot make it call another address, or accept a request that signs no
 // audience.
