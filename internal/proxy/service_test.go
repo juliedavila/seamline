@@ -224,7 +224,7 @@ func redactionRig(t *testing.T, noRedaction bool) (*bodyStub, *Proxy, *http.Clie
 	cfg := Config{
 		Services: map[string]Service{"model": {Host: hostOf(t, model.URL), Header: "x-api-key", ValueEnv: "MODEL_KEY",
 			PathPrefixes: []string{"/v1/messages"}, AllowLoopback: true, NoRedaction: noRedaction}},
-		Jobs: []Policy{{JobID: "j1", TokenSHA256: hashToken("t1"), AllowedHosts: []string{"app.example.test:443"},
+		Jobs: []Policy{{JobID: "j1", MaxRequests: 1000000, TokenSHA256: hashToken("t1"), AllowedHosts: []string{"app.example.test:443"},
 			Services: []string{"model"}, ServiceRequests: 20}},
 	}
 	p, err := NewWithOptions(cfg, nil, Options{LookupEnv: env(map[string]string{"MODEL_KEY": "sk-model-secret"})})

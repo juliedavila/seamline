@@ -270,7 +270,7 @@ func TestOnlyTheBoundPipelineReadsARun(t *testing.T) {
 func TestPipelineBindingsAreValidated(t *testing.T) {
 	base := func() orchestrator.Registry {
 		return orchestrator.Registry{ProxyURL: "http://proxy:8080", Runner: orchestrator.RunnerConfig{Kind: "exec"},
-			Plugins: map[string]orchestrator.Plugin{"fake": {}},
+			Plugins: map[string]orchestrator.Plugin{"fake": {Command: []string{"true"}}},
 			Apps: map[string]orchestrator.App{"a": {
 				Environments: map[string]orchestrator.Environment{"staging": {BaseURL: "https://a.example.test", Hosts: []string{"a.example.test:443"}}},
 				Profiles:     map[string]orchestrator.Profile{"release-fast": {Plugins: []string{"fake"}, MaxRequests: 1, MaxMinutes: 1}},

@@ -12,21 +12,40 @@ import (
 )
 
 // overlap wraps a runner and records the most plugins it had in progress
-// at once. Each run is held briefly so that overlap, when allowed, happens.
+// at once. When overlap is expected, each run waits until that many are in
+// progress, so the test does not depend on how long a plugin takes.
 type overlap struct {
 	orchestrator.Runner
 	mu      sync.Mutex
 	now, at int
+	want    int
+	reached chan struct{}
 }
 
 func (o *overlap) Run(ctx context.Context, s orchestrator.Spec) (int, error) {
+	// The sign-in checks run alone, before and after the plugins.
+	if strings.Contains(s.JobID, "canary") {
+		return o.Runner.Run(ctx, s)
+	}
 	o.mu.Lock()
 	o.now++
 	if o.now > o.at {
 		o.at = o.now
 	}
+	if o.want > 1 && o.now == o.want {
+		select {
+		case <-o.reached:
+		default:
+			close(o.reached)
+		}
+	}
 	o.mu.Unlock()
-	time.Sleep(300 * time.Millisecond)
+	if o.want > 1 {
+		select {
+		case <-o.reached:
+		case <-time.After(10 * time.Second): // never reached: the test reports it
+		}
+	}
 	defer func() { o.mu.Lock(); o.now--; o.mu.Unlock() }()
 	return o.Runner.Run(ctx, s)
 }
@@ -43,7 +62,7 @@ func TestPluginsRunTogetherOnlyWhenTheProfileSaysSo(t *testing.T) {
 		p.Parallel = parallel
 		app.Profiles["release-deep"] = p
 		r.orch.Registry.Apps["orders-api"] = app
-		watch := &overlap{Runner: r.orch.Runner}
+		watch := &overlap{Runner: r.orch.Runner, want: parallel, reached: make(chan struct{})}
 		r.orch.Runner = watch
 		rel := r.rel
 		rel.Profile = "release-deep"

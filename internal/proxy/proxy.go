@@ -79,8 +79,13 @@ type job struct {
 	mu    sync.Mutex
 	stats map[string]*PersonaStats
 
+	// brokerMu guards the two maps and is never held across a call to the
+	// broker. fetching has one lock per persona, held while that persona's
+	// session is fetched, so requests for the same persona wait for one
+	// fetch and requests for other personas do not wait at all.
 	brokerMu sync.Mutex
 	brokered map[string]brokered
+	fetching map[string]*sync.Mutex
 
 	// expires is set for jobs that came from a ticket.
 	expires time.Time

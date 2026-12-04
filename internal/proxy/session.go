@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/juliedavila/seamline/internal/oidc"
@@ -18,10 +19,30 @@ import (
 // from the identity broker when none is cached or the cached one has under
 // thirty seconds left. On failure it returns a block reason.
 func (p *Proxy) brokeredSession(ctx context.Context, j *job, persona string) (token, reason string) {
+	cached := func() (string, bool) {
+		j.brokerMu.Lock()
+		defer j.brokerMu.Unlock()
+		s, ok := j.brokered[persona]
+		return s.token, ok && time.Until(s.expires) > 30*time.Second
+	}
+	if token, ok := cached(); ok {
+		return token, ""
+	}
 	j.brokerMu.Lock()
-	defer j.brokerMu.Unlock()
-	if s, ok := j.brokered[persona]; ok && time.Until(s.expires) > 30*time.Second {
-		return s.token, ""
+	if j.fetching == nil {
+		j.fetching = map[string]*sync.Mutex{}
+	}
+	one := j.fetching[persona]
+	if one == nil {
+		one = &sync.Mutex{}
+		j.fetching[persona] = one
+	}
+	j.brokerMu.Unlock()
+	one.Lock()
+	defer one.Unlock()
+	// Whoever held the lock before may have fetched it already.
+	if token, ok := cached(); ok {
+		return token, ""
 	}
 	body, _ := json.Marshal(map[string]string{
 		"job_id": j.policy.JobID, "app": j.policy.App, "env": j.policy.Env, "persona": persona,
@@ -64,7 +85,9 @@ func (p *Proxy) brokeredSession(ctx context.Context, j *job, persona string) (to
 	if time.Until(claims.ExpiresAt()) <= 0 {
 		return fail("broker supplied an expired session")
 	}
+	j.brokerMu.Lock()
 	j.brokered[persona] = brokered{token: out.AccessToken, expires: claims.ExpiresAt()}
+	j.brokerMu.Unlock()
 	p.log.Info("session", "job", j.policy.JobID, "persona", persona, "issuer", claims.Issuer, "expires_at", claims.Expires)
 	return out.AccessToken, ""
 }

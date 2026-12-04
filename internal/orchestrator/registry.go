@@ -9,10 +9,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+
 	"github.com/juliedavila/seamline/internal/configsrc"
 	"github.com/juliedavila/seamline/internal/envname"
-	"net/url"
-	"strings"
 
 	"github.com/juliedavila/seamline/internal/docsource"
 	"github.com/juliedavila/seamline/internal/gate"
@@ -171,12 +173,41 @@ func (r Registry) Validate() error {
 			return fmt.Errorf("registry: %w", err)
 		}
 	}
+	// A plugin the runner cannot start is a mistake to find now, not when
+	// the first release arrives.
+	startable := func(what string, p Plugin) error {
+		switch {
+		case r.Runner.Kind == "docker" && p.Image == "":
+			return fmt.Errorf("registry: %s needs an image for the docker runner", what)
+		case r.Runner.Kind == "exec" && len(p.Command) == 0:
+			return fmt.Errorf("registry: %s needs a command for the exec runner", what)
+		case r.Runner.Kind == "ecs" && p.TaskDefinition == "":
+			return fmt.Errorf("registry: %s needs a task_definition for the ecs runner", what)
+		}
+		return nil
+	}
+	for name, app := range r.Apps {
+		if len(app.Personas) > 0 {
+			if err := startable("canary, which app "+strconv.Quote(name)+" needs for its sign-in check,", r.Canary); err != nil {
+				return err
+			}
+		}
+		for pname, profile := range app.Profiles {
+			for _, pl := range profile.Plugins {
+				if p, ok := r.Plugins[pl]; ok {
+					if err := startable(fmt.Sprintf("plugin %q, in app %q profile %q,", pl, name, pname), p); err != nil {
+						return err
+					}
+				}
+			}
+		}
+	}
 	for name, p := range r.Plugins {
 		if len(p.Services) > 0 && p.ServiceRequests <= 0 {
 			return fmt.Errorf("registry: plugin %q uses services, so it needs service_requests", name)
 		}
 		for key := range p.Env {
-			if strings.HasPrefix(key, "SEAMLINE_PROXY") || key == "SEAMLINE_JOB" || key == "SEAMLINE_WORK" {
+			if strings.HasPrefix(key, "SEAMLINE_PROXY") || strings.HasPrefix(key, "SEAMLINE_IO_") || key == "SEAMLINE_JOB" || key == "SEAMLINE_WORK" {
 				return fmt.Errorf("registry: plugin %q may not set %s", name, key)
 			}
 		}
@@ -239,7 +270,7 @@ func (r Registry) Validate() error {
 				// A plugin that changes data while another compares answers
 				// before and after would spoil the other's evidence.
 				for _, pl := range p.Plugins {
-					if r.Plugins[pl].Env["SEAMLINE_PERSONA_SWAP_WRITES"] == "1" {
+					if r.Plugins[pl].Env[PersonaSwapWritesEnv] == "1" {
 						return fmt.Errorf("registry: app %q profile %q: plugin %q sends writes, so the profile's plugins must run one at a time (parallel 0 or 1)", name, pname, pl)
 					}
 				}

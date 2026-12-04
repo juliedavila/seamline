@@ -273,10 +273,20 @@ func TestPluginOutcomes(t *testing.T) {
 
 func TestAPluginThatOverrunsIsStopped(t *testing.T) {
 	r := newRig(t, "pw-admin-0001")
-	r.script(t, "fake", "sleep 30\n")
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	started := filepath.Join(t.TempDir(), "started")
+	r.script(t, "fake", "touch "+started+"\nsleep 30\n")
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	// The canary runs first and is quick; the fake plugin then hits the deadline.
+	// The caller gives up as soon as the plugin is running.
+	go func() {
+		for i := 0; i < 1500; i++ {
+			if _, err := os.Stat(started); err == nil {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		cancel()
+	}()
 	start := time.Now()
 	rec, err := r.orch.Run(ctx, r.rel)
 	if err != nil {

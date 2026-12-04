@@ -82,8 +82,8 @@ type Policy struct {
 	Methods []string `json:"methods,omitempty"`
 	// DenyPaths lists path prefixes that are always blocked.
 	DenyPaths []string `json:"deny_paths,omitempty"`
-	// MaxRequests caps requests for the job. Zero means no cap.
-	MaxRequests int64 `json:"max_requests,omitempty"`
+	// MaxRequests caps requests for the job. Required: a scan is bounded.
+	MaxRequests int64 `json:"max_requests"`
 	// AllowTunnel permits CONNECT tunnels. Tunnelled traffic is encrypted,
 	// so methods and paths inside it are not inspected. Off by default.
 	AllowTunnel bool `json:"allow_tunnel,omitempty"`
@@ -347,6 +347,9 @@ func (c Config) Validate() error {
 	for i, j := range c.Jobs {
 		if j.JobID == "" {
 			return fmt.Errorf("config: jobs[%d]: job_id is required", i)
+		}
+		if j.MaxRequests <= 0 {
+			return fmt.Errorf("config: jobs[%d]: max_requests is required; a job with no limit is not accepted", i)
 		}
 		if ids[j.JobID] {
 			return fmt.Errorf("config: duplicate job_id %q", j.JobID)
