@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/juliedavila/seamline/internal/callerauth"
+	"github.com/juliedavila/seamline/internal/sigv4"
 	"github.com/juliedavila/seamline/internal/ticket"
 )
 
@@ -31,6 +33,9 @@ type Options struct {
 	UpstreamRoots *x509.CertPool
 	// LookupEnv resolves session values. Nil means os.LookupEnv.
 	LookupEnv func(string) (string, bool)
+	// BrokerAWS supplies the AWS credentials the proxy proves its role
+	// with. Nil means the workload's own. For tests.
+	BrokerAWS *sigv4.Provider
 	// TicketKeys are ticket verification keys, added to any the
 	// configuration names by file.
 	TicketKeys []ed25519.PublicKey
@@ -99,10 +104,10 @@ type Proxy struct {
 	resolver *net.Resolver
 	ca       *CA
 
-	brokerURL   string
-	brokerToken string
-	brokerHTTP  *http.Client
-	issuers     map[string]bool
+	brokerURL  string
+	brokerCred *callerauth.Credential
+	brokerHTTP *http.Client
+	issuers    map[string]bool
 
 	roots      *x509.CertPool
 	lookup     func(string) (string, bool)
@@ -134,17 +139,18 @@ func NewWithOptions(cfg Config, log *slog.Logger, opts Options) (*Proxy, error) 
 		p.issuers[iss] = true
 	}
 	if cfg.Broker != nil {
-		token, ok := lookup(cfg.Broker.TokenEnv)
-		// A secret stored from a file often ends in a newline, which is
-		// not a valid header value and would fail every sign-in.
-		token = strings.TrimSpace(token)
-		if !ok || token == "" {
-			return nil, fmt.Errorf("broker: environment variable %s is not set", cfg.Broker.TokenEnv)
+		cred, err := callerauth.NewCredential(cfg.Broker.client(), callerauth.ClientOptions{LookupEnv: lookup, AWS: opts.BrokerAWS})
+		if err != nil {
+			return nil, err
 		}
-		p.brokerURL, p.brokerToken = strings.TrimRight(cfg.Broker.URL, "/"), token
+		tlsConfig, err := cred.TLSConfig()
+		if err != nil {
+			return nil, err
+		}
+		p.brokerURL, p.brokerCred = strings.TrimRight(cfg.Broker.URL, "/"), cred
 		// The broker is control plane: reached directly, never through
 		// another proxy, and never with a job's dialer.
-		p.brokerHTTP = &http.Client{Timeout: 45 * time.Second, Transport: &http.Transport{Proxy: nil}}
+		p.brokerHTTP = &http.Client{Timeout: 45 * time.Second, Transport: &http.Transport{Proxy: nil, TLSClientConfig: tlsConfig}}
 	}
 
 	p.roots, p.lookup, p.services = opts.UpstreamRoots, lookup, cfg.Services

@@ -39,7 +39,8 @@ A job reaches the proxy in one of two ways. In a deployment, the orchestrator si
 | --- | --- |
 | `listen` | The address the proxy listens on |
 | `upstream_ca_file` | Extra certificate authorities to trust when connecting to targets: a PEM file, or `env:NAME` |
-| `broker.url`, `broker.token_env` | The identity broker, and the environment variable that holds the proxy's token for it |
+| `broker.url` | The identity broker |
+| `broker.token_env`, `broker.token_file`, `broker.aws`, `broker.tls` | How the proxy proves to the broker which workload it is: a shared token, an OIDC workload token in a file, its AWS role, or a client certificate. Set one of the first three, or a certificate alone or with one of them ([the four ways](broker.md)) |
 | `allowed_issuers` | The non-production issuers a brokered session may come from |
 | `jobs` | Fixed jobs. Optional when `tickets` is set |
 | `tickets.public_key_files` | The keys that verify tickets. More than one allows a key to be rotated |

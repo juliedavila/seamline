@@ -111,6 +111,8 @@ resource "aws_ecs_task_definition" "proxy" {
   cpu                      = 512
   memory                   = 1024
   execution_role_arn       = aws_iam_role.execution.arn
+  # No role unless the proxy proves itself to the broker by role.
+  task_role_arn = one(aws_iam_role.proxy[*].arn)
 
   container_definitions = jsonencode([merge(local.container_defaults, {
     name                   = "proxy"

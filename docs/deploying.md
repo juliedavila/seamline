@@ -135,7 +135,7 @@ With the demo profile (three plugins at 5 minutes each) those allowances add up 
 - **One proxy and one service process.** A second proxy would count a job's requests separately, so a plugin could exceed its request budget.
 - **A restart fails the scans in progress.** Request budgets and runs in progress are held in memory. The service stops its runs on SIGTERM and records each as an error; a run cut off without warning is recorded as an error at the next start. Either way its pipeline gets that result.
 - **Used workload tokens survive a restart.** They are kept in the state directory (`used-tokens.json`), so a token that started a run cannot start another afterwards.
-- **Secrets are plain.** The proxy authenticates to the broker with one shared token. The programs read test passwords and the signing key from environment variables or a file, and fetch nothing from a secret manager themselves. On the AWS target ECS hands them over from Secrets Manager; elsewhere, have your platform's secret store do the same. Nothing signs through a key management service.
+- **Secrets are plain.** The proxy can prove itself to the broker with no shared secret ([the four ways](broker.md)); the shared token remains for platforms with nothing better. The programs read test passwords and the signing key from environment variables or a file, and fetch nothing from a secret manager themselves. On the AWS target ECS hands them over from Secrets Manager; elsewhere, have your platform's secret store do the same. Nothing signs through a key management service.
 
 **Move to level 4 when** one host's Docker capacity is the constraint, or when each plugin must run in its own task with no credentials and no shared host.
 

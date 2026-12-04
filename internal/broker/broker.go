@@ -17,11 +17,11 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/juliedavila/seamline/internal/callerauth"
 	"github.com/juliedavila/seamline/internal/configsrc"
 	"github.com/juliedavila/seamline/internal/envname"
 	"html"
@@ -66,9 +66,19 @@ type NegativeTest struct {
 // Config is the broker's configuration file.
 type Config struct {
 	Listen string `json:"listen"`
-	// CallerTokenEnv names the environment variable holding the token the
-	// scope proxy must present.
-	CallerTokenEnv string `json:"caller_token_env"`
+	// The ways the scope proxy may prove it is the caller. It is admitted
+	// by any one that is set, and at least one must be.
+	//
+	// CallerTokenEnv names the environment variable holding a shared token.
+	CallerTokenEnv string `json:"caller_token_env,omitempty"`
+	// CallerOIDC admits a workload token from a listed issuer.
+	CallerOIDC []callerauth.OIDCCaller `json:"caller_oidc,omitempty"`
+	// CallerAWS admits a caller that proves it runs as a listed AWS role.
+	CallerAWS *callerauth.AWSCaller `json:"caller_aws,omitempty"`
+	// CallerTLS admits a caller by its client certificate. It needs TLS.
+	CallerTLS *callerauth.TLSCaller `json:"caller_tls,omitempty"`
+	// TLS makes the broker serve HTTPS. Empty means plain HTTP.
+	TLS *callerauth.ServerTLS `json:"tls,omitempty"`
 	// AllowedIssuers is the non-production allowlist. The broker never signs
 	// in anywhere else.
 	AllowedIssuers []string `json:"allowed_issuers"`
@@ -95,10 +105,15 @@ func LoadConfig(file string) (Config, error) {
 	return c, c.Validate()
 }
 
+// Callers gathers the ways a caller is admitted.
+func (c Config) Callers() callerauth.Rules {
+	return callerauth.Rules{TokenEnv: c.CallerTokenEnv, OIDC: c.CallerOIDC, AWS: c.CallerAWS, TLS: c.CallerTLS, Server: c.TLS}
+}
+
 // Validate reports the first problem in the configuration.
 func (c Config) Validate() error {
-	if c.CallerTokenEnv == "" {
-		return errors.New("config: caller_token_env is required")
+	if err := c.Callers().Validate(); err != nil {
+		return err
 	}
 	if len(c.AllowedIssuers) == 0 {
 		return errors.New("config: allowed_issuers is required: the broker signs in only against a non-production allowlist")
@@ -145,16 +160,18 @@ type Session struct {
 type Options struct {
 	LookupEnv func(string) (string, bool) // nil means os.LookupEnv
 	HTTP      *http.Client                // base client; nil means a default
+	// STSEndpoint stands in for AWS when checking a caller's role. For tests.
+	STSEndpoint string
 }
 
 // Broker mints and caches sessions.
 type Broker struct {
-	cfg         Config
-	log         *slog.Logger
-	callerToken [32]byte
-	passwords   map[string]string // app/persona -> password
-	allowed     map[string]bool
-	http        *http.Client
+	cfg       Config
+	log       *slog.Logger
+	callers   *callerauth.Verifier
+	passwords map[string]string // app/persona -> password
+	allowed   map[string]bool
+	http      *http.Client
 
 	mu    sync.Mutex
 	cache map[string]Session
@@ -181,12 +198,11 @@ func New(cfg Config, log *slog.Logger, opts Options) (*Broker, error) {
 		lookup = os.LookupEnv
 	}
 	b := &Broker{cfg: cfg, log: log, passwords: map[string]string{}, allowed: map[string]bool{}, cache: map[string]Session{}}
-	token, ok := lookup(cfg.CallerTokenEnv)
-	token = strings.TrimSpace(token) // a header value never carries surrounding space
-	if !ok || len(token) < 16 {
-		return nil, fmt.Errorf("environment variable %s must hold a caller token of at least 16 characters", cfg.CallerTokenEnv)
+	callers, err := callerauth.NewVerifier(cfg.Callers(), callerauth.ServerOptions{LookupEnv: lookup, HTTP: opts.HTTP, STSEndpoint: opts.STSEndpoint})
+	if err != nil {
+		return nil, err
 	}
-	b.callerToken = sha256.Sum256([]byte(token))
+	b.callers = callers
 	for _, iss := range cfg.AllowedIssuers {
 		b.allowed[iss] = true
 	}
@@ -480,11 +496,11 @@ func (b *Broker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (b *Broker) handleSession(w http.ResponseWriter, r *http.Request) {
-	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	sum := sha256.Sum256([]byte(token))
-	if !ok || subtle.ConstantTimeCompare(sum[:], b.callerToken[:]) != 1 {
+	caller, err := b.callers.Verify(r)
+	if err != nil {
+		// Why is for this log only: the caller learns nothing about the rules.
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "caller is not authorized"})
-		b.log.Warn("session", "decision", "deny", "reason", "unauthenticated caller")
+		b.log.Warn("session", "decision", "deny", "reason", "unauthenticated caller", "detail", err.Error())
 		return
 	}
 	var req Request
@@ -497,12 +513,13 @@ func (b *Broker) handleSession(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case errors.As(err, &denied):
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": denied.Reason})
-		b.log.Warn("session", "decision", "deny", "app", req.App, "persona", req.Persona, "reason", denied.Reason)
+		b.log.Warn("session", "decision", "deny", "caller", caller, "app", req.App, "persona", req.Persona, "reason", denied.Reason)
 	case err != nil:
 		// The cause is logged, not returned: it may describe the identity.
-		b.log.Error("session", "decision", "error", "app", req.App, "persona", req.Persona, "err", err.Error())
+		b.log.Error("session", "decision", "error", "caller", caller, "app", req.App, "persona", req.Persona, "err", err.Error())
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "sign-in failed"})
 	default:
+		b.log.Info("session", "decision", "allow", "caller", caller, "app", req.App, "persona", req.Persona)
 		writeJSON(w, http.StatusOK, s)
 	}
 }

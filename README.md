@@ -200,7 +200,6 @@ A pass means three things: the plugins in the profile ran signed in, each plugin
 ## What is not done
 
 - **AWS has only been run in a test account.** Three test runs passed, the third from a real GitHub pipeline through a public endpoint with the target in a peered VPC. It has not been run in production. [deploy/aws/README.md](deploy/aws/README.md#what-the-test-runs-covered) lists what was covered.
-- **The proxy authenticates to the broker with a shared token**, not a workload identity.
 - **The programs read their secrets from files and the environment.** The AWS target keeps the signing key, the broker token and the registry in Secrets Manager and has ECS hand them to the containers. The local stack uses files. Nothing signs through a key management service: the signing key is in the harness's memory.
 - **The S3 and SQS sinks are not run against AWS in CI.** There they are tested against a stand-in for the AWS CLI. An opt-in test (`TestS3AndSQSSinksAgainstAWS`) runs them against a real bucket and queue, and they delivered from inside the VPC on a test run. The webhook sink runs in the end-to-end check.
 - **Plugins run one after another unless a profile sets `parallel`.** Running them together is opt-in, because their traffic then overlaps on the target.

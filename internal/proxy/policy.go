@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/juliedavila/seamline/internal/callerauth"
 	"github.com/juliedavila/seamline/internal/configsrc"
 	"github.com/juliedavila/seamline/internal/envname"
 	"net"
@@ -146,9 +147,22 @@ const MaxServiceBody = 8 << 20
 // BrokerConfig says where the identity broker is.
 type BrokerConfig struct {
 	URL string `json:"url"`
-	// TokenEnv names the environment variable holding the proxy's token for
-	// the broker.
-	TokenEnv string `json:"token_env"`
+	// How the proxy proves to the broker which workload it is. Set one of
+	// TokenEnv, TokenFile and AWS, or a client certificate under TLS.
+	//
+	// TokenEnv names the environment variable holding a shared token.
+	TokenEnv string `json:"token_env,omitempty"`
+	// TokenFile is a file holding an OIDC workload token, read at each call.
+	TokenFile string `json:"token_file,omitempty"`
+	// AWS makes the proxy prove the AWS role it runs as.
+	AWS *callerauth.AWSClient `json:"aws,omitempty"`
+	// TLS sets the authorities trusted for the broker's certificate and
+	// the proxy's own client certificate.
+	TLS *callerauth.ClientTLS `json:"tls,omitempty"`
+}
+
+func (b BrokerConfig) client() callerauth.Client {
+	return callerauth.Client{TokenEnv: b.TokenEnv, TokenFile: b.TokenFile, AWS: b.AWS, TLS: b.TLS}
 }
 
 // Config is the proxy's configuration file.
@@ -339,8 +353,13 @@ func (c Config) Validate() error {
 			return fmt.Errorf("config: job %q lists services, so it needs service_requests", j.JobID)
 		}
 	}
-	if c.Broker != nil && (c.Broker.URL == "" || c.Broker.TokenEnv == "") {
-		return errors.New("config: broker needs url and token_env")
+	if c.Broker != nil {
+		if c.Broker.URL == "" {
+			return errors.New("config: broker needs url")
+		}
+		if err := c.Broker.client().Validate(); err != nil {
+			return fmt.Errorf("config: %w", err)
+		}
 	}
 	ids := map[string]bool{}
 	tokens := map[string]bool{}

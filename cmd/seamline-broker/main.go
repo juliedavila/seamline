@@ -65,9 +65,19 @@ func main() {
 	if listen == "" {
 		listen = ":8090"
 	}
-	srv := &http.Server{Addr: listen, Handler: b, ReadHeaderTimeout: 10 * time.Second}
-	log.Info("startup", "listen", listen, "apps", len(cfg.Apps), "allowed_issuers", cfg.AllowedIssuers)
-	if err := srv.ListenAndServe(); err != nil {
+	tlsConfig, err := cfg.Callers().TLSConfig()
+	if err != nil {
+		log.Error("startup", "err", err.Error())
+		os.Exit(1)
+	}
+	srv := &http.Server{Addr: listen, Handler: b, ReadHeaderTimeout: 10 * time.Second, TLSConfig: tlsConfig}
+	log.Info("startup", "listen", listen, "tls", tlsConfig != nil, "apps", len(cfg.Apps), "allowed_issuers", cfg.AllowedIssuers)
+	serve := srv.ListenAndServe
+	if tlsConfig != nil {
+		// The certificate is already in the TLS setup.
+		serve = func() error { return srv.ListenAndServeTLS("", "") }
+	}
+	if err := serve(); err != nil {
 		log.Error("shutdown", "err", err.Error())
 		os.Exit(1)
 	}

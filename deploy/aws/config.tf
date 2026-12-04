@@ -44,7 +44,13 @@ locals {
     # Only present when there is an identity broker.
     {
       for key, value in {
-        broker          = { url = var.broker_url, token_env = "SEAMLINE_BROKER_TOKEN" }
+        # With broker_audience the proxy proves its task role to the broker
+        # and no token exists. Without it, the shared token is used.
+        broker = merge(
+          { url = var.broker_url },
+          { for k, v in { token_env = "SEAMLINE_BROKER_TOKEN" } : k => v if var.broker_audience == "" },
+          { for k, v in { aws = { region = data.aws_region.current.region, audience = var.broker_audience } } : k => v if var.broker_audience != "" },
+        )
         allowed_issuers = var.non_production_issuers
       } : key => value if var.broker_url != ""
     },
