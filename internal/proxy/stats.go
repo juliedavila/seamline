@@ -68,5 +68,5 @@ func (j *job) record(persona string, status int) {
 
 func (j *job) spend() bool {
 	n := j.used.Add(1)
-	return j.policy.MaxRequests == 0 || n <= j.policy.MaxRequests
+	return n <= j.policy.MaxRequests
 }

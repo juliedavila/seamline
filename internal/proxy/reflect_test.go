@@ -23,7 +23,7 @@ func TestASessionEchoedInAResponseHeaderDoesNotReachThePlugin(t *testing.T) {
 	}))
 	defer up.Close()
 	t.Setenv("ADMIN_SESSION", "s3cr3t-session-value")
-	px := startProxy(t, Policy{JobID: "j1", TokenSHA256: hashToken("tok"), AllowedHosts: []string{hostOf(t, up.URL)}, AllowLoopback: true,
+	px := startProxy(t, Policy{JobID: "j1", MaxRequests: 1000000, TokenSHA256: hashToken("tok"), AllowedHosts: []string{hostOf(t, up.URL)}, AllowLoopback: true,
 		Personas: map[string]Persona{"admin": {Header: "Authorization", Prefix: "Bearer ", ValueEnv: "ADMIN_SESSION"}}})
 	resp, _ := do(t, clientFor(t, px, "j1", "tok"), "GET", up.URL+"/x", map[string]string{PersonaHeader: "admin"})
 	for name, values := range resp.Header {

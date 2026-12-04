@@ -45,6 +45,17 @@ type pluginJob struct {
 // the events sent to sinks. Readers accept any version with the same major.
 const SpecVersion = "1.0"
 
+// A plugin gets its profile's minutes and then a short grace period. They
+// are variables so that a test can make a minute short.
+var (
+	minute = time.Minute
+	grace  = 30 * time.Second
+)
+
+// PersonaSwapWritesEnv is the setting that makes persona-swap send writes.
+// The registry reads it to keep a writing plugin from running beside others.
+const PersonaSwapWritesEnv = "SEAMLINE_PERSONA_SWAP_WRITES"
+
 var specVersion1 = regexp.MustCompile(`^1\.[0-9]+$`)
 
 // ReadRecord reads a run record from a file, as a reader: fields it does not
@@ -88,7 +99,7 @@ func (o *Orchestrator) runJob(ctx context.Context, j jobParams, pj pluginJob) Pl
 		JobID: res.JobID, Plugin: pj.plugin, JobFile: filepath.Join(res.Dir, "job.json"), WorkDir: workDir,
 		OpenAPI: j.rel.OpenAPIFile, Env: mergeEnv(pj.plugin.Env, pj.env),
 		// The plugin gets its own time budget, then a short grace period.
-		Timeout: time.Duration(pj.maxMinutes)*time.Minute + 30*time.Second,
+		Timeout: time.Duration(pj.maxMinutes)*minute + grace,
 	}
 	// Some runners need time to start a plugin before its clock runs.
 	allowance := time.Duration(0)

@@ -54,7 +54,7 @@ func runPersonaSwapWithMethods(t *testing.T, app http.Handler, jobPersonas []str
 
 	sum := sha256.Sum256([]byte(jobToken))
 	p, err := proxy.NewWithOptions(proxy.Config{Jobs: []proxy.Policy{{
-		JobID: jobID, TokenSHA256: hex.EncodeToString(sum[:]),
+		JobID: jobID, MaxRequests: 1000000, TokenSHA256: hex.EncodeToString(sum[:]),
 		AllowedHosts: []string{appURL.Host}, Personas: personas, AllowLoopback: true, Methods: methods,
 	}}}, nil, proxy.Options{LookupEnv: func(k string) (string, bool) { v, ok := demoSessions[k]; return v, ok }})
 	if err != nil {

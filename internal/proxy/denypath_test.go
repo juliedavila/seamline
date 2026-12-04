@@ -32,7 +32,7 @@ func TestADeniedPathIsRefusedHoweverItIsSpelled(t *testing.T) {
 	reached := false
 	up := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
 	defer up.Close()
-	px := startProxy(t, Policy{JobID: "j1", TokenSHA256: hashToken("tok"), AllowedHosts: []string{hostOf(t, up.URL)}, AllowLoopback: true,
+	px := startProxy(t, Policy{JobID: "j1", MaxRequests: 1000000, TokenSHA256: hashToken("tok"), AllowedHosts: []string{hostOf(t, up.URL)}, AllowLoopback: true,
 		DenyPaths: []string{"/logout"}})
 	c := clientFor(t, px, "j1", "tok")
 	for _, p := range []string{"/logout;jsessionid=1", "/logout%3Bx", "/logout.json", "/logout%5Cx"} {

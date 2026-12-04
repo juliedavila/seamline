@@ -81,6 +81,8 @@ The proxy keeps no list of jobs. For each job the orchestrator signs a ticket th
 }
 ```
 
+**Every job has a request limit.** `max_requests` is required on a fixed job as it is in a ticket scope; a configuration that leaves it out does not load.
+
 **The proxy's scopes are a ceiling.** A ticket is refused if it names a host or method beyond the scope for its app and environment, or a budget or lifetime beyond the proxy-wide `max_requests` and `max_ttl_seconds`, and a production environment cannot be a scope. A stolen signing key therefore cannot aim a job at anything the proxy was not already configured to reach.
 
 **The proxy cannot mint jobs.** It holds only the public key and has no interface for adding jobs.

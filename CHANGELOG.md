@@ -34,6 +34,11 @@ Notable changes to Seamline. Versions follow [semantic versioning](https://semve
 - **A release cannot publish from a commit whose CI failed, or stop half published.** The release run now requires a successful `ci` run for the tagged commit, where it used to run the unit tests again and nothing else. The image script builds and checks all nine images before it pushes the first. The same script's build half runs on every pull request.
 - **CI fails when a test it relies on is skipped.** Tests that need `jq`, `curl` or `bash` fail in CI when the tool is missing; they still skip on a person's machine. The Jenkins job fails unless its one test reports a pass. Shell scripts are linted. `go.mod` names Go 1.25, the version the images are built with, so tests and static analysis use the compiler that ships.
 - **The real-model workflow keeps a run's output only when the search for secrets in it ran and found none.**
+- **A fixed proxy job needs `max_requests`.** Leaving it out used to mean no limit; now the configuration does not load.
+- **A registry naming a plugin its runner cannot start does not load**: an image for docker, a command for exec, a task definition for ECS, checked for every plugin a profile lists and for the sign-in check.
+- **A run that fails after it started ends as an error record**, on disk and at the sinks. Before, some failures left `run.json` saying `running` until the next restart.
+- **One persona's slow sign-in no longer holds up the others** at the proxy.
+- **The broker logs why a session failed**, including a policy engine that could not be reached.
 - **A scan that tested nothing is held for review.** When a plugin finishes and its summary says `operations_tested` is empty or zero, the gate's decision is `review` at best and `untested_plugins` names it. An app whose document declares nothing for persona-swap to judge gets `review` in enforce mode until it does.
 - **Each flaw says when it was first seen.** `first_seen` and `new` on every flaw in the gate's decision; the first sightings live in the state directory.
 - **persona-swap 0.3.0 asks for each signed-in read with no session**, and reports an answer as `missing-authentication`.

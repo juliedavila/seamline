@@ -186,7 +186,7 @@ var safeName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 
 // Run scans one release and returns the record, which is also written to
 // run.json in the run directory. The error is non-nil only when the run
-// could not start; a run that started and went wrong is a Record with
+// could not start (nothing is on disk for it); a run that started and went wrong is a Record with
 // StatusError.
 func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 	rec := Record{SpecVersion: SpecVersion, Release: rel, Plugins: []PluginResult{}}
@@ -253,19 +253,26 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 		return rec, err
 	}
 	rec.FindingsFile = filepath.Join(runDir, "findings.jsonl")
+	// From here the run has started. Whatever goes wrong is recorded as an
+	// error and sent out like any other ending; it is not handed back as a
+	// bare error with the record on disk still saying "running".
+	abandon := func(err error) (Record, error) {
+		rec.MarkError(err.Error())
+		return o.finish(rec, runDir, app)
+	}
 	all, err := os.Create(rec.FindingsFile)
 	if err != nil {
-		return rec, err
+		return abandon(err)
 	}
 	defer all.Close()
 
 	if rel.OpenAPIFile != "" {
 		doc, err := os.ReadFile(rel.OpenAPIFile)
 		if err != nil {
-			return rec, err
+			return abandon(fmt.Errorf("the OpenAPI document could not be read: %w", err))
 		}
 		if err := os.WriteFile(filepath.Join(runDir, OpenAPICopy), doc, 0o644); err != nil {
-			return rec, err
+			return abandon(err)
 		}
 	}
 
@@ -289,11 +296,11 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 		}
 	}
 
-	rec.Status = StatusComplete
 	results, err := o.runPlugins(ctx, j, profile, all)
 	if err != nil {
-		return rec, err
+		return abandon(err)
 	}
+	rec.Status = StatusComplete
 	for i, res := range results {
 		name := profile.Plugins[i]
 		rec.Plugins = append(rec.Plugins, res)

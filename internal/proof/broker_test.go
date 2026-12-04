@@ -67,7 +67,7 @@ func TestBrokeredSessionsEndToEnd(t *testing.T) {
 		Broker:         &proxy.BrokerConfig{URL: brokerSrv.URL, TokenEnv: "CALLER"},
 		AllowedIssuers: []string{idp.Issuer()},
 		Jobs: []proxy.Policy{{
-			JobID: jobID, TokenSHA256: hex.EncodeToString(sum[:]), AllowedHosts: []string{appURL.Host},
+			JobID: jobID, MaxRequests: 1000000, TokenSHA256: hex.EncodeToString(sum[:]), AllowedHosts: []string{appURL.Host},
 			AllowLoopback: true, App: "orders-api", Env: "qa",
 			Personas: map[string]proxy.Persona{"customer_basic": brokered, "customer_other": brokered, "admin": brokered},
 		}},

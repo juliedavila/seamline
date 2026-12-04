@@ -111,7 +111,7 @@ func TestInterceptAppliesRulesToHTTPS(t *testing.T) {
 func TestInterceptNeedsTrustInTheProxyCA(t *testing.T) {
 	up, upRoots := tlsUpstream(t, &recorder{})
 	_, px := startProxyWith(t, Options{UpstreamRoots: upRoots}, Policy{
-		JobID: "j1", TokenSHA256: hashToken("t1"), AllowedHosts: []string{hostOf(t, up.URL)},
+		JobID: "j1", MaxRequests: 1000000, TokenSHA256: hashToken("t1"), AllowedHosts: []string{hostOf(t, up.URL)},
 		AllowLoopback: true, InterceptTLS: true,
 	})
 	// This client trusts the upstream's own certificate but not the proxy's CA.
@@ -123,7 +123,7 @@ func TestInterceptNeedsTrustInTheProxyCA(t *testing.T) {
 func TestInterceptVerifiesTheUpstreamCertificate(t *testing.T) {
 	up, _ := tlsUpstream(t, &recorder{})
 	p, px := startProxyWith(t, Options{UpstreamRoots: x509.NewCertPool()}, Policy{
-		JobID: "j1", TokenSHA256: hashToken("t1"), AllowedHosts: []string{hostOf(t, up.URL)},
+		JobID: "j1", MaxRequests: 1000000, TokenSHA256: hashToken("t1"), AllowedHosts: []string{hostOf(t, up.URL)},
 		AllowLoopback: true, InterceptTLS: true,
 	})
 	resp, _ := do(t, trustingClient(t, px, "j1", "t1", caPool(t, p)), "GET", up.URL+"/", nil)
@@ -135,7 +135,7 @@ func TestInterceptVerifiesTheUpstreamCertificate(t *testing.T) {
 func TestInterceptRejectsAMismatchedHostHeader(t *testing.T) {
 	up, upRoots := tlsUpstream(t, &recorder{})
 	p, px := startProxyWith(t, Options{UpstreamRoots: upRoots}, Policy{
-		JobID: "j1", TokenSHA256: hashToken("t1"), AllowedHosts: []string{hostOf(t, up.URL)},
+		JobID: "j1", MaxRequests: 1000000, TokenSHA256: hashToken("t1"), AllowedHosts: []string{hostOf(t, up.URL)},
 		AllowLoopback: true, InterceptTLS: true,
 	})
 	req, _ := http.NewRequest("GET", up.URL+"/", nil)
@@ -192,7 +192,7 @@ func TestCAIsConstrainedToHostsInScope(t *testing.T) {
 
 func personaJob(host string, extra func(*Policy)) Policy {
 	p := Policy{
-		JobID: "j1", TokenSHA256: hashToken("t1"), AllowedHosts: []string{host}, AllowLoopback: true,
+		JobID: "j1", MaxRequests: 1000000, TokenSHA256: hashToken("t1"), AllowedHosts: []string{host}, AllowLoopback: true,
 		Personas: map[string]Persona{
 			"customer_basic": {Header: "Authorization", Prefix: "Bearer ", ValueEnv: "S_BASIC"},
 			"customer_other": {Header: "Authorization", Prefix: "Bearer ", ValueEnv: "S_OTHER"},
@@ -248,7 +248,7 @@ func TestDefaultPersonaAndHostBinding(t *testing.T) {
 	hostA, hostB := hostOf(t, a.URL), hostOf(t, b.URL)
 
 	_, px := startProxyWith(t, Options{LookupEnv: sessions}, Policy{
-		JobID: "j1", TokenSHA256: hashToken("t1"), AllowedHosts: []string{hostA, hostB}, AllowLoopback: true,
+		JobID: "j1", MaxRequests: 1000000, TokenSHA256: hashToken("t1"), AllowedHosts: []string{hostA, hostB}, AllowLoopback: true,
 		DefaultPersona: "customer_basic",
 		Personas: map[string]Persona{
 			"customer_basic": {Header: "Authorization", Prefix: "Bearer ", ValueEnv: "S_BASIC", Hosts: []string{hostA}},

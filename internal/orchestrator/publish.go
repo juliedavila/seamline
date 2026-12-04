@@ -107,28 +107,32 @@ const (
 	EventGateDecided = "seamline.gate.decided"
 )
 
+// EventGate is the gate's decision as an event carries it: the blocking
+// flaws in full, and counts of the rest.
+type EventGate struct {
+	Decision      string      `json:"decision"`
+	Mode          string      `json:"mode"`
+	BlocksRelease bool        `json:"blocks_release"`
+	Reasons       []string    `json:"reasons"`
+	Blocking      []gate.Flaw `json:"blocking"`
+	Warnings      int         `json:"warnings"`
+	Suppressed    int         `json:"suppressed"`
+	Widened       int         `json:"widened_access"`
+}
+
 // Event is what webhook and queue sinks receive. It is a summary with
 // pointers, small enough for any queue; the findings themselves are in the
 // stored files.
 type Event struct {
-	Type     string    `json:"type"`
-	Version  string    `json:"spec_version"`
-	RunID    string    `json:"run_id"`
-	Release  Release   `json:"release"`
-	Status   string    `json:"status"`
-	Problem  string    `json:"problem,omitempty"`
-	Finished time.Time `json:"finished"`
-	Findings int       `json:"findings"`
-	Gate     *struct {
-		Decision      string      `json:"decision"`
-		Mode          string      `json:"mode"`
-		BlocksRelease bool        `json:"blocks_release"`
-		Reasons       []string    `json:"reasons"`
-		Blocking      []gate.Flaw `json:"blocking"`
-		Warnings      int         `json:"warnings"`
-		Suppressed    int         `json:"suppressed"`
-		Widened       int         `json:"widened_access"`
-	} `json:"gate,omitempty"`
+	Type     string     `json:"type"`
+	Version  string     `json:"spec_version"`
+	RunID    string     `json:"run_id"`
+	Release  Release    `json:"release"`
+	Status   string     `json:"status"`
+	Problem  string     `json:"problem,omitempty"`
+	Finished time.Time  `json:"finished"`
+	Findings int        `json:"findings"`
+	Gate     *EventGate `json:"gate,omitempty"`
 	// Stored lists where the run's files were stored, such as an S3 prefix
 	// holding run.json and findings.jsonl.
 	Stored []string `json:"stored"`
@@ -155,16 +159,8 @@ func (o *Orchestrator) Publish(ctx context.Context, rec Record, runDir, eventTyp
 				if len(blocking) > 50 {
 					blocking = blocking[:50] // the full list is in the stored record
 				}
-				ev.Gate = &struct {
-					Decision      string      `json:"decision"`
-					Mode          string      `json:"mode"`
-					BlocksRelease bool        `json:"blocks_release"`
-					Reasons       []string    `json:"reasons"`
-					Blocking      []gate.Flaw `json:"blocking"`
-					Warnings      int         `json:"warnings"`
-					Suppressed    int         `json:"suppressed"`
-					Widened       int         `json:"widened_access"`
-				}{g.Decision, g.Mode, g.BlocksRelease, g.Reasons, blocking, len(g.Warnings), len(g.Suppressed), len(g.Intent.Widened)}
+				ev.Gate = &EventGate{Decision: g.Decision, Mode: g.Mode, BlocksRelease: g.BlocksRelease, Reasons: g.Reasons,
+					Blocking: blocking, Warnings: len(g.Warnings), Suppressed: len(g.Suppressed), Widened: len(g.Intent.Widened)}
 			}
 			return json.Marshal(ev)
 		}}

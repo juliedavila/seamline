@@ -100,7 +100,7 @@ func wantBlocked(t *testing.T, resp *http.Response, status int, reason string) {
 
 func TestAllowedRequestPasses(t *testing.T) {
 	up := echoServer(t)
-	px := startProxy(t, Policy{JobID: "j1", TokenSHA256: hashToken("t1"),
+	px := startProxy(t, Policy{JobID: "j1", MaxRequests: 1000000, TokenSHA256: hashToken("t1"),
 		AllowedHosts: []string{hostOf(t, up.URL)}, AllowLoopback: true})
 	resp, body := do(t, clientFor(t, px, "j1", "t1"), "GET", up.URL+"/orders", nil)
 	if resp.StatusCode != 200 || body != "GET /orders" {
@@ -110,7 +110,7 @@ func TestAllowedRequestPasses(t *testing.T) {
 
 func TestAuthenticationRequired(t *testing.T) {
 	up := echoServer(t)
-	px := startProxy(t, Policy{JobID: "j1", TokenSHA256: hashToken("t1"),
+	px := startProxy(t, Policy{JobID: "j1", MaxRequests: 1000000, TokenSHA256: hashToken("t1"),
 		AllowedHosts: []string{hostOf(t, up.URL)}, AllowLoopback: true})
 	cases := map[string]*http.Client{
 		"no credentials": clientFor(t, px, "", ""),
@@ -127,7 +127,7 @@ func TestAuthenticationRequired(t *testing.T) {
 
 func TestOutOfScopeHostBlocked(t *testing.T) {
 	in, out := echoServer(t), echoServer(t)
-	px := startProxy(t, Policy{JobID: "j1", TokenSHA256: hashToken("t1"),
+	px := startProxy(t, Policy{JobID: "j1", MaxRequests: 1000000, TokenSHA256: hashToken("t1"),
 		AllowedHosts: []string{hostOf(t, in.URL)}, AllowLoopback: true})
 	resp, _ := do(t, clientFor(t, px, "j1", "t1"), "GET", out.URL+"/", nil)
 	wantBlocked(t, resp, 403, ReasonHostNotInScope)
@@ -136,8 +136,8 @@ func TestOutOfScopeHostBlocked(t *testing.T) {
 func TestJobsAreIsolated(t *testing.T) {
 	a, b := echoServer(t), echoServer(t)
 	px := startProxy(t,
-		Policy{JobID: "a", TokenSHA256: hashToken("ta"), AllowedHosts: []string{hostOf(t, a.URL)}, AllowLoopback: true},
-		Policy{JobID: "b", TokenSHA256: hashToken("tb"), AllowedHosts: []string{hostOf(t, b.URL)}, AllowLoopback: true})
+		Policy{JobID: "a", MaxRequests: 1000000, TokenSHA256: hashToken("ta"), AllowedHosts: []string{hostOf(t, a.URL)}, AllowLoopback: true},
+		Policy{JobID: "b", MaxRequests: 1000000, TokenSHA256: hashToken("tb"), AllowedHosts: []string{hostOf(t, b.URL)}, AllowLoopback: true})
 	resp, _ := do(t, clientFor(t, px, "a", "ta"), "GET", b.URL+"/", nil)
 	wantBlocked(t, resp, 403, ReasonHostNotInScope)
 	if resp, _ := do(t, clientFor(t, px, "b", "tb"), "GET", b.URL+"/", nil); resp.StatusCode != 200 {
@@ -147,7 +147,7 @@ func TestJobsAreIsolated(t *testing.T) {
 
 func TestMethodAndPathRules(t *testing.T) {
 	up := echoServer(t)
-	px := startProxy(t, Policy{JobID: "j1", TokenSHA256: hashToken("t1"),
+	px := startProxy(t, Policy{JobID: "j1", MaxRequests: 1000000, TokenSHA256: hashToken("t1"),
 		AllowedHosts: []string{hostOf(t, up.URL)}, AllowLoopback: true,
 		DenyPaths: []string{"/logout", "/account/close"}})
 	c := clientFor(t, px, "j1", "t1")
@@ -180,7 +180,7 @@ func TestBudget(t *testing.T) {
 
 func TestHarnessHeadersNeverReachTarget(t *testing.T) {
 	up := echoServer(t)
-	px := startProxy(t, Policy{JobID: "j1", TokenSHA256: hashToken("t1"),
+	px := startProxy(t, Policy{JobID: "j1", MaxRequests: 1000000, TokenSHA256: hashToken("t1"),
 		AllowedHosts: []string{hostOf(t, up.URL)}, AllowLoopback: true})
 	resp, _ := do(t, clientFor(t, px, "j1", "t1"), "GET", up.URL+"/", map[string]string{
 		"X-Seamline-Internal": "anything", "X-Kept": "yes"})
@@ -197,14 +197,14 @@ func TestHarnessHeadersNeverReachTarget(t *testing.T) {
 
 func TestLoopbackBlockedByDefault(t *testing.T) {
 	up := echoServer(t)
-	px := startProxy(t, Policy{JobID: "j1", TokenSHA256: hashToken("t1"),
+	px := startProxy(t, Policy{JobID: "j1", MaxRequests: 1000000, TokenSHA256: hashToken("t1"),
 		AllowedHosts: []string{hostOf(t, up.URL)}})
 	resp, _ := do(t, clientFor(t, px, "j1", "t1"), "GET", up.URL+"/", nil)
 	wantBlocked(t, resp, 403, ReasonAddressBlocked)
 }
 
 func TestMetadataAddressBlockedEvenWhenAllowlisted(t *testing.T) {
-	px := startProxy(t, Policy{JobID: "j1", TokenSHA256: hashToken("t1"),
+	px := startProxy(t, Policy{JobID: "j1", MaxRequests: 1000000, TokenSHA256: hashToken("t1"),
 		AllowedHosts: []string{"169.254.169.254:80"}, AllowLoopback: true})
 	resp, _ := do(t, clientFor(t, px, "j1", "t1"), "GET", "http://169.254.169.254/latest/meta-data/", nil)
 	wantBlocked(t, resp, 403, ReasonAddressBlocked)
@@ -242,13 +242,13 @@ func TestTunnel(t *testing.T) {
 	t.Cleanup(up.Close)
 	host := hostOf(t, up.URL)
 
-	denied := startProxy(t, Policy{JobID: "j1", TokenSHA256: hashToken("t1"),
+	denied := startProxy(t, Policy{JobID: "j1", MaxRequests: 1000000, TokenSHA256: hashToken("t1"),
 		AllowedHosts: []string{host}, AllowLoopback: true})
 	if _, err := clientFor(t, denied, "j1", "t1").Get(up.URL + "/x"); err == nil {
 		t.Fatal("tunnel should be refused when allow_tunnel is off")
 	}
 
-	allowed := startProxy(t, Policy{JobID: "j1", TokenSHA256: hashToken("t1"),
+	allowed := startProxy(t, Policy{JobID: "j1", MaxRequests: 1000000, TokenSHA256: hashToken("t1"),
 		AllowedHosts: []string{host}, AllowLoopback: true, AllowTunnel: true})
 	resp, body := do(t, clientFor(t, allowed, "j1", "t1"), "GET", up.URL+"/x", nil)
 	if resp.StatusCode != 200 || body != "secure /x" {
@@ -263,18 +263,18 @@ func TestTunnel(t *testing.T) {
 }
 
 func TestConfigValidation(t *testing.T) {
-	good := Policy{JobID: "j", TokenSHA256: hashToken("t"), AllowedHosts: []string{"app.example.test:443"}}
+	good := Policy{JobID: "j", MaxRequests: 1000000, TokenSHA256: hashToken("t"), AllowedHosts: []string{"app.example.test:443"}}
 	if err := (Config{Jobs: []Policy{good}}).Validate(); err != nil {
 		t.Fatalf("valid config rejected: %v", err)
 	}
 	bad := map[string]Config{
 		"no jobs":         {},
-		"no job id":       {Jobs: []Policy{{TokenSHA256: hashToken("t"), AllowedHosts: []string{"a.example.test:443"}}}},
+		"no job id":       {Jobs: []Policy{{MaxRequests: 1000000, TokenSHA256: hashToken("t"), AllowedHosts: []string{"a.example.test:443"}}}},
 		"plaintext token": {Jobs: []Policy{{JobID: "j", TokenSHA256: "secret", AllowedHosts: []string{"a.example.test:443"}}}},
 		"host sans port":  {Jobs: []Policy{{JobID: "j", TokenSHA256: hashToken("t"), AllowedHosts: []string{"a.example.test"}}}},
 		"no hosts":        {Jobs: []Policy{{JobID: "j", TokenSHA256: hashToken("t")}}},
 		"shared token":    {Jobs: []Policy{good, {JobID: "k", TokenSHA256: hashToken("t"), AllowedHosts: []string{"b.example.test:443"}}}},
-		"relative deny":   {Jobs: []Policy{{JobID: "j", TokenSHA256: hashToken("t"), AllowedHosts: []string{"a.example.test:443"}, DenyPaths: []string{"logout"}}}},
+		"relative deny":   {Jobs: []Policy{{JobID: "j", MaxRequests: 1000000, TokenSHA256: hashToken("t"), AllowedHosts: []string{"a.example.test:443"}, DenyPaths: []string{"logout"}}}},
 	}
 	for name, c := range bad {
 		if err := c.Validate(); err == nil {

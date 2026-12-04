@@ -41,7 +41,7 @@ func runSchemathesis(t *testing.T, app http.Handler) (schemathesis.Summary, erro
 
 	sum := sha256.Sum256([]byte(jobToken))
 	p, err := proxy.NewWithOptions(proxy.Config{Jobs: []proxy.Policy{{
-		JobID: jobID, TokenSHA256: hex.EncodeToString(sum[:]),
+		JobID: jobID, MaxRequests: 1000000, TokenSHA256: hex.EncodeToString(sum[:]),
 		AllowedHosts: []string{appURL.Host}, Methods: []string{"GET", "HEAD", "OPTIONS", "POST"},
 		Personas: personas, AllowLoopback: true,
 	}}}, nil, proxy.Options{LookupEnv: func(k string) (string, bool) { v, ok := demoSessions[k]; return v, ok }})

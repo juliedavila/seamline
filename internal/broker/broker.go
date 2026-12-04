@@ -297,8 +297,11 @@ func (b *Broker) policyAllows(ctx context.Context, req Request, issuer string) e
 	var out struct {
 		Result *bool `json:"result"`
 	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&out) != nil {
+	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("policy engine returned status %d", resp.StatusCode)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return fmt.Errorf("policy engine's answer is not JSON: %w", err)
 	}
 	if out.Result == nil || !*out.Result {
 		return &DeniedError{"policy does not allow this persona for this app"}
@@ -497,6 +500,7 @@ func (b *Broker) handleSession(w http.ResponseWriter, r *http.Request) {
 		b.log.Warn("session", "decision", "deny", "app", req.App, "persona", req.Persona, "reason", denied.Reason)
 	case err != nil:
 		// The cause is logged, not returned: it may describe the identity.
+		b.log.Error("session", "decision", "error", "app", req.App, "persona", req.Persona, "err", err.Error())
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "sign-in failed"})
 	default:
 		writeJSON(w, http.StatusOK, s)
