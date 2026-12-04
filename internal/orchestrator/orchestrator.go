@@ -451,6 +451,14 @@ func (o *Orchestrator) finish(rec Record, runDir string, app App) (Record, error
 			return retract("the run could not be recorded: " + why)
 		}
 	}
+	// First sightings are kept for any run whose findings were judged: a
+	// flaw is known from the run that found it, pass or fail. A failure to
+	// save them costs the next run its "new" markers and nothing else.
+	if d != nil && rec.Status != StatusError {
+		if err := (gate.Store{Dir: o.StateDir}).Remember(rec.Release.App, rec.Release.Env, *d); err != nil {
+			slog.Warn("first sightings could not be saved", "run_id", rec.RunID, "err", err.Error())
+		}
+	}
 	// The baseline moves last, and only for a run that is still good.
 	if d != nil && d.Intent.Accepted && rec.Status != StatusError {
 		if err := (gate.Store{Dir: o.StateDir}).Accept(rec.Release.App, rec.Release.Env, doc); err != nil {
