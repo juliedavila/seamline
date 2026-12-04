@@ -1,6 +1,6 @@
 # Interfaces and compatibility
 
-> **This is what 1.0 freezes.** The rule takes effect when 1.0 is tagged. Until then a minor version may still change an interface, and the changelog says when one does.
+> **This is what 1.0 froze.** The rule below is in effect from 1.0.0. Releases before it (0.1.0, 0.1.1) made no such promise.
 
 Seamline has seven interfaces: places where something outside this repository depends on a format or a behaviour. Everything else is internal and can change in any release.
 

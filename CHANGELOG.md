@@ -1,10 +1,10 @@
 # Changelog
 
-Notable changes to Seamline. Versions follow [semantic versioning](https://semver.org/); before 1.0, a minor version may change an interface.
+Notable changes to Seamline. Versions follow [semantic versioning](https://semver.org/); from 1.0 the compatibility rule in [docs/interfaces.md](docs/interfaces.md) applies, and before it a minor version could change an interface.
 
 ## 1.0.0
 
-Not yet released. `v1.0.0-rc.1`, published 2026-12-04, is the release candidate; anything that changes before the final tag is added here.
+The first release under the compatibility rule. `v1.0.0-rc.1` was its release candidate; nothing in the code changed between the two.
 
 **Needs action when you upgrade from 0.1.1.** The entries below give the detail.
 
