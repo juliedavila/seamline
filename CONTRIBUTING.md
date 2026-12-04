@@ -26,8 +26,9 @@ These skip unless you set them up. A maintainer runs them before a release, and 
 | `TestOpenAPISourceAgainstGitHub` (`internal/docsource`) | `SEAMLINE_LIVE_GITHUB=1`, and network access to GitHub | How the harness fetches the OpenAPI document |
 | `TestPresignedURLsAgainstS3` (`internal/sigv4`) | AWS credentials, `SEAMLINE_LIVE_REGION`, `SEAMLINE_LIVE_S3_BUCKET` | Request signing or the ECS runner's file transfer |
 | `TestS3AndSQSSinksAgainstAWS` (`internal/sink`) | The same, plus `SEAMLINE_LIVE_SQS_QUEUE` | The S3 or SQS sink |
+| `TestAnAWSRoleAgainstAWS` (`internal/callerauth`) | AWS credentials, `SEAMLINE_LIVE_AWS=1`, `SEAMLINE_LIVE_AWS_REGION`, `SEAMLINE_LIVE_AWS_ROLE` (the IAM role the credentials belong to) | How the proxy proves its AWS role to the broker |
 
-In CI a test that needs a tool fails when the tool is missing; it does not skip. These five are the exceptions, because CI has no AWS account and does not install `st`.
+In CI a test that needs a tool fails when the tool is missing; it does not skip. The Schemathesis and GitHub tests above are the exceptions: CI does not install `st`. The three AWS tests run in CI's `aws-live` job on main and on this repository's own pull requests, against a test account; a pull request from a fork has no AWS sign-in and skips them.
 
 ## What a change needs
 
