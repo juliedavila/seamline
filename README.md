@@ -29,6 +29,8 @@ A release with flaws is scanned and blocked. The commands and the output are rea
 
 ![Terminal recording: seamline run scans release 1.4.0 and exits 3; the run record shows four findings and a gate decision of fail; the evidence shows one customer reading another customer's order](docs/assets/demo-1-blocked.gif)
 
+**The docs are also a site, with search: <https://juliedavila.github.io/seamline/>.**
+
 Four more recordings are in [docs/demo.md](docs/demo.md): the fixed release passing, a plugin held to its scope, a floor rule, and a first scan waiting for security's approval.
 
 ## How it works
