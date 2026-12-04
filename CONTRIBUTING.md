@@ -16,6 +16,19 @@ scripts/check-pins.sh       # nothing unpinned was added
 
 CI runs all three. In `check.sh` output, a failing `guard` line means a security property broke.
 
+### Tests CI does not run
+
+These skip unless you set them up. A maintainer runs them before a release, and after a change to the code they cover.
+
+| Test | Needs | Run it when you change |
+|---|---|---|
+| `TestSchemathesisFindsTheSeededServerError`, `TestSchemathesisIsQuietOnAFixedApp` (`internal/proof`) | The Schemathesis CLI `st` on your path, at the version in `plugins/schemathesis/requirements.txt` | The Schemathesis adapter. CI runs the first claim through the real image in `check.sh`; the second, that a fixed app yields nothing, runs only here |
+| `TestOpenAPISourceAgainstGitHub` (`internal/docsource`) | `SEAMLINE_LIVE_GITHUB=1`, and network access to GitHub | How the harness fetches the OpenAPI document |
+| `TestPresignedURLsAgainstS3` (`internal/sigv4`) | AWS credentials, `SEAMLINE_LIVE_REGION`, `SEAMLINE_LIVE_S3_BUCKET` | Request signing or the ECS runner's file transfer |
+| `TestS3AndSQSSinksAgainstAWS` (`internal/sink`) | The same, plus `SEAMLINE_LIVE_SQS_QUEUE` | The S3 or SQS sink |
+
+In CI a test that needs a tool fails when the tool is missing; it does not skip. These five are the exceptions, because CI has no AWS account and does not install `st`.
+
 ## What a change needs
 
 - **Tests.** A new behaviour has a test. A new security property has a `guard` line in `deploy/local/check.sh` or a proof test in `internal/proof`.
