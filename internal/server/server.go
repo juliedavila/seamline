@@ -24,6 +24,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/juliedavila/seamline/internal/gate"
@@ -46,6 +47,8 @@ type Server struct {
 	Base context.Context
 
 	inFlight sync.WaitGroup
+	// current replaces Orch after a reload. Nil until the first one.
+	current atomic.Pointer[orchestrator.Orchestrator]
 
 	mu        sync.Mutex
 	verifiers map[string]*oidc.Verifier // by issuer + audience
@@ -110,6 +113,24 @@ func (s *Server) init() {
 	}
 }
 
+// orch is the orchestrator a new request is served with: the one the
+// service started with, or the one the last reload put in its place.
+func (s *Server) orch() *orchestrator.Orchestrator {
+	if o := s.current.Load(); o != nil {
+		return o
+	}
+	return s.Orch
+}
+
+// Reload puts a new registry and runner in place for every request from
+// now on. A run already in flight finishes under the registry it started
+// with. Where runs and state are kept does not change.
+func (s *Server) Reload(reg orchestrator.Registry, runner orchestrator.Runner) {
+	next := *s.orch()
+	next.Registry, next.Runner = reg, runner
+	s.current.Store(&next)
+}
+
 // ServeHTTP routes the service's three endpoints.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
@@ -128,17 +149,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // authorize verifies the caller's workload token against the app's pipeline
-// binding and returns the token's claims.
-func (s *Server) authorize(r *http.Request, appName string) (map[string]any, error) {
+// binding in the registry o holds, and returns the token's claims and that
+// binding.
+func (s *Server) authorize(r *http.Request, appName string, o *orchestrator.Orchestrator) (map[string]any, *orchestrator.Pipeline, error) {
 	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok || token == "" {
-		return nil, &httpError{http.StatusUnauthorized, "a workload token is required"}
+		return nil, nil, &httpError{http.StatusUnauthorized, "a workload token is required"}
 	}
-	app, known := s.Orch.Registry.Apps[appName]
+	app, known := o.Registry.Apps[appName]
 	if !known || app.Pipeline == nil {
 		// The same answer for an unknown app and an unbound one, so the
 		// service does not reveal which apps exist.
-		return nil, &httpError{http.StatusForbidden, "this pipeline may not request scans of that app"}
+		return nil, nil, &httpError{http.StatusForbidden, "this pipeline may not request scans of that app"}
 	}
 	b := app.Pipeline
 	s.mu.Lock()
@@ -152,7 +174,7 @@ func (s *Server) authorize(r *http.Request, appName string) (map[string]any, err
 	claims, err := v.VerifyClaims(token)
 	if err != nil {
 		s.Log.Warn("auth", "decision", "deny", "app", appName, "reason", err.Error())
-		return nil, &httpError{http.StatusUnauthorized, "the workload token was not accepted"}
+		return nil, nil, &httpError{http.StatusUnauthorized, "the workload token was not accepted"}
 	}
 	claims2 := make([]string, 0, len(b.Match))
 	for claim := range b.Match {
@@ -169,10 +191,10 @@ func (s *Server) authorize(r *http.Request, appName string) (map[string]any, err
 		}
 		if !matched {
 			s.Log.Warn("auth", "decision", "deny", "app", appName, "reason", "claim does not match the binding", "claim", claim, "value", got)
-			return nil, &httpError{http.StatusForbidden, "this pipeline may not request scans of that app"}
+			return nil, nil, &httpError{http.StatusForbidden, "this pipeline may not request scans of that app"}
 		}
 	}
-	return claims, nil
+	return claims, b, nil
 }
 
 // claimString renders a claim for comparison. Identifiers arrive as strings
@@ -199,12 +221,13 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "the request must be JSON, at most 4 MB"})
 		return
 	}
-	claims, err := s.authorize(r, req.App)
+	// One registry for the whole request, whatever is reloaded meanwhile.
+	o := s.orch()
+	claims, binding, err := s.authorize(r, req.App, o)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	binding := s.Orch.Registry.Apps[req.App].Pipeline
 	// A profile decides which plugins run. The pipeline gets the default,
 	// or one the harness has listed for it, and never its own pick.
 	if !binding.MayRequest(req.Profile) {
@@ -275,7 +298,7 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 				}
 			}()
 			var ran orchestrator.Record
-			if ran, err = s.Orch.Run(s.base, rel); ran.SpecVersion != "" {
+			if ran, err = o.Run(s.base, rel); ran.SpecVersion != "" {
 				rec = ran
 			}
 		}()
@@ -384,7 +407,7 @@ func (s *Server) fromReleaseRecord(ctx context.Context, req *Request, b *orchest
 	if !releasesource.ValidID(req.ReleaseID) {
 		return &httpError{http.StatusBadRequest, "this app's scans are requested by release_id"}
 	}
-	rec, err := s.Orch.Registry.ReleaseSource.Lookup(ctx, s.HTTP, req.ReleaseID)
+	rec, err := s.orch().Registry.ReleaseSource.Lookup(ctx, s.HTTP, req.ReleaseID)
 	switch {
 	case errors.Is(err, releasesource.ErrRefused):
 		s.Log.Warn("release", "decision", "deny", "app", req.App, "release", req.ReleaseID, "reason", err.Error())
@@ -469,7 +492,8 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request, runID string) {
 		rec, app = &saved, saved.Release.App
 	}
 	// Only the pipeline bound to the run's app may read it.
-	if _, err := s.authorize(r, app); err != nil {
+	_, binding, err := s.authorize(r, app, s.orch())
+	if err != nil {
 		fail(w, err)
 		return
 	}
@@ -477,7 +501,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request, runID string) {
 		writeJSON(w, http.StatusOK, Status{RunID: runID, State: "running"})
 		return
 	}
-	if s.Orch.Registry.Apps[app].Pipeline.Reveal == orchestrator.RevealDecision {
+	if binding.Reveal == orchestrator.RevealDecision {
 		rec = decisionOnly(*rec)
 	}
 	writeJSON(w, http.StatusOK, Status{RunID: runID, State: "finished", Record: rec})

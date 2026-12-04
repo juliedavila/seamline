@@ -32,6 +32,10 @@ inputs:
     description: How long to wait for the scan.
     required: false
     default: "30"
+  busy-wait-minutes:
+    description: How long to keep asking when the harness is at its limit or already scanning this app and environment. 0 fails at once.
+    required: false
+    default: "10"
 
 outputs:
   run-id:
@@ -60,4 +64,5 @@ runs:
         SEAMLINE_OPENAPI: ${{ inputs.openapi }}
         SEAMLINE_PROFILE: ${{ inputs.profile }}
         SEAMLINE_TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
+        SEAMLINE_BUSY_MINUTES: ${{ inputs.busy-wait-minutes }}
       run: bash "$GITHUB_ACTION_PATH/scan.sh"

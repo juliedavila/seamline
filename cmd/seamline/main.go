@@ -164,6 +164,26 @@ func run(args []string) {
 	os.Exit(exitCode(rec.Status, rec.Gate))
 }
 
+// registryForService loads the registry and the runner it names, and
+// refuses one the service could do nothing with.
+func registryForService(path string) (orchestrator.Registry, orchestrator.Runner, int, error) {
+	reg, err := orchestrator.LoadRegistry(path)
+	if err != nil {
+		return reg, nil, 0, err
+	}
+	bound := 0
+	for _, app := range reg.Apps {
+		if app.Pipeline != nil {
+			bound++
+		}
+	}
+	if bound == 0 {
+		return reg, nil, 0, errors.New("no app in the registry has a pipeline binding, so the service would refuse every request")
+	}
+	runner, err := orchestrator.NewRunner(reg.Runner)
+	return reg, runner, bound, err
+}
+
 // exitCode turns a run's status and gate decision into the process exit code.
 func exitCode(status string, d *gate.Decision) int {
 	if d != nil && d.Mode == gate.Enforce {
@@ -200,26 +220,13 @@ func serve(args []string) {
 	if *registry == "" || *keyFile == "" {
 		usage()
 	}
-	reg, err := orchestrator.LoadRegistry(*registry)
+	reg, runner, bound, err := registryForService(*registry)
 	if err != nil {
 		die(err)
-	}
-	bound := 0
-	for _, app := range reg.Apps {
-		if app.Pipeline != nil {
-			bound++
-		}
-	}
-	if bound == 0 {
-		die(fmt.Errorf("no app in the registry has a pipeline binding, so the service would refuse every request"))
 	}
 	key, err := ticket.LoadPrivate(*keyFile)
 	if err != nil {
 		die(fmt.Errorf("ticket signing key: %w", err))
-	}
-	runner, err := orchestrator.NewRunner(reg.Runner)
-	if err != nil {
-		die(err)
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	// SIGTERM and SIGINT cancel the runs in flight, which stops their
@@ -238,6 +245,22 @@ func serve(args []string) {
 	handler := &server.Server{Log: log, MaxConcurrent: *maxRuns, Orch: orch, Base: ctx}
 	srv := &http.Server{Addr: *listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	log.Info("startup", "listen", *listen, "apps_with_pipeline", bound, "tls", *cert != "")
+	// SIGHUP reads the registry again, so an approval or a suppression does
+	// not cost a restart and the scans in flight. A registry that does not
+	// load is refused and the one in use stays.
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	go func() {
+		for range hup {
+			reg, runner, bound, err := registryForService(*registry)
+			if err != nil {
+				log.Error("reload", "event", "refused", "problem", err.Error())
+				continue
+			}
+			handler.Reload(reg, runner)
+			log.Info("reload", "event", "applied", "apps_with_pipeline", bound)
+		}
+	}()
 	served := make(chan error, 1)
 	go func() {
 		if *cert != "" || *tlsKey != "" {
