@@ -13,7 +13,7 @@ This page is for the security or platform engineer who will run Seamline. It des
 | Command | `deploy/local/check.sh` | `seamline run` | `seamline serve` and the GitHub Action | `seamline serve` on ECS |
 | Where plugins run | Docker on your machine | Docker on one host | Docker on one host | One Fargate task per plugin |
 | Where results go | A local directory | A local directory | S3, a signed webhook or SQS | S3, a signed webhook or SQS |
-| Sinks tested | A signed webhook, by `check.sh` | Not used | The webhook, in CI. S3 and SQS against a stand-in in CI, and once against AWS by an opt-in test | S3 and SQS, from inside the VPC on a test run |
+| Sinks tested | A signed webhook, by `check.sh` | Not used | The webhook, in CI. S3 and SQS in CI, against a stand-in and against AWS itself | S3 and SQS, from inside the VPC on a test run |
 | Who holds the signing key | You | The host | The harness service only | The harness service only |
 | Tested in this repository | Yes, in CI on every change | The command is, in CI; your app's wiring is yours to test | Yes, in CI, with real GitHub workload tokens | The Terraform passes validation in CI and is not applied there. Applied by hand three times to a test account |
 
