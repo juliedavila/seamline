@@ -68,6 +68,7 @@ One limit applies whoever writes the declaration: ownership is inferred from wha
 - **Reads across owners.** A resource only one persona lists is requested by another. Nested resources such as `/projects/{projectId}/notes/{noteId}` are reached by listing each parent in turn.
 - **Operations by role.** An operation with `x-seamline-allowed-personas` is requested by a persona not on the list. For a path with parameters, a listed resource supplies the values. The list says who may call the operation, not whose resources they may call it on, so the cross-owner checks still run among the personas it allows.
 - **Writes across owners and roles.** A PUT, PATCH, POST or DELETE is sent by a persona that should be refused. Off by default.
+- **Reads with nobody signed in.** Every GET the document says needs sign-in is requested once with no session. An answer is a `missing-authentication` finding. These are listed in the summary as `operations_requested_without_session`, apart from `operations_tested`, which counts only the checks of who may do what.
 
 **Writes change the target, so they need two switches.** The plugin's entry in the registry sets `SEAMLINE_PERSONA_SWAP_WRITES` to `1` under `env` and drops `read_only`, and the app's `methods` and the proxy's scope allow the method. With either missing, no write is sent and the summary says why. When writes are on:
 
@@ -96,7 +97,9 @@ With both, a write is sent by a persona the owner field does not name. The field
 - **Writes the app answers with neither a refusal nor a success.** An app that checks the body before the caller answers an empty write with 400, which says nothing about who may call it.
 - **Operations with no declaration and no path parameter**, and parameters with no listing operation above them.
 
-Read `operations_tested` before reading "no findings" as "no flaws".
+Read `operations_tested` before reading "no findings" as "no flaws". The gate reads it too: a plugin that finishes with `operations_tested` empty or zero holds the release for review ([gate](gate.md)). A plugin of your own can report the same field in its summary to be judged the same way.
+
+**Evidence is redacted when it is filed.** The plugin kit replaces whatever looks like a credential, a key, a password in a URL, an email address, a card or a social security number with a marker such as `[redacted:credential]` before an evidence file is written. A response that leaked a secret is the finding; the secret is not kept. A plugin that does not use the kit has to do this itself.
 
 ## Findings
 

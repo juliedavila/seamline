@@ -11,8 +11,7 @@ COPY internal ./internal
 COPY spec ./spec
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/plugin ./cmd/plugin-nuclei
 
-# Pinned to the version the adapter was verified against in CI. Before
-# relying on this image, pin the base image to a digest as well.
+# Pinned, by version and digest, to what the adapter was verified against in CI.
 FROM projectdiscovery/nuclei:v3.11.1@sha256:582d5546902e67052097cb2d07296c642d50a1afc5e44623cb038845df9a32eb
 COPY --from=build /out/plugin /usr/local/bin/seamline-plugin
 # Only templates in this directory run. Community templates are not pulled

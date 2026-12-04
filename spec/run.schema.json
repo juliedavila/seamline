@@ -309,6 +309,7 @@
         "warnings",
         "suppressed",
         "expired_suppressions",
+        "untested_plugins",
         "intent"
       ],
       "properties": {
@@ -348,7 +349,9 @@
               "severity",
               "confirmed",
               "plugins",
-              "fingerprints"
+              "fingerprints",
+              "first_seen",
+              "new"
             ],
             "properties": {
               "correlation_key": {
@@ -375,6 +378,32 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "first_seen": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "run_id",
+                  "commit",
+                  "at"
+                ],
+                "properties": {
+                  "run_id": {
+                    "type": "string"
+                  },
+                  "commit": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "string",
+                    "description": "When that run started, RFC 3339."
+                  }
+                },
+                "description": "The first run that reported this flaw for the app and environment."
+              },
+              "new": {
+                "type": "boolean",
+                "description": "True when the first run to report it is this one."
               }
             }
           },
@@ -392,7 +421,9 @@
               "severity",
               "confirmed",
               "plugins",
-              "fingerprints"
+              "fingerprints",
+              "first_seen",
+              "new"
             ],
             "properties": {
               "correlation_key": {
@@ -419,6 +450,32 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "first_seen": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "run_id",
+                  "commit",
+                  "at"
+                ],
+                "properties": {
+                  "run_id": {
+                    "type": "string"
+                  },
+                  "commit": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "string",
+                    "description": "When that run started, RFC 3339."
+                  }
+                },
+                "description": "The first run that reported this flaw for the app and environment."
+              },
+              "new": {
+                "type": "boolean",
+                "description": "True when the first run to report it is this one."
               }
             }
           },
@@ -500,6 +557,13 @@
               }
             }
           }
+        },
+        "untested_plugins": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Plugins that finished and report that they tested no operation. Any entry makes the decision review at best."
         },
         "intent": {
           "type": "object",

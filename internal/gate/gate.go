@@ -135,6 +135,18 @@ type Flaw struct {
 	Confirmed    bool     `json:"confirmed"`
 	Plugins      []string `json:"plugins"`
 	Fingerprints []string `json:"fingerprints"`
+	// FirstSeen is the run that first reported this flaw for the app and
+	// environment, and New says that run is this one. They let a reader
+	// tell a regression from the backlog.
+	FirstSeen Seen `json:"first_seen"`
+	New       bool `json:"new"`
+}
+
+// Seen names a run: the first one in which a flaw was reported.
+type Seen struct {
+	RunID  string `json:"run_id"`
+	Commit string `json:"commit"`
+	At     string `json:"at"`
 }
 
 // Suppressed is a finding a suppression set aside.
@@ -188,7 +200,10 @@ type Decision struct {
 	Suppressed []Suppressed `json:"suppressed"`
 	// ExpiredSuppressions no longer apply; their findings count again.
 	ExpiredSuppressions []Suppression `json:"expired_suppressions"`
-	Intent              IntentResult  `json:"intent"`
+	// UntestedPlugins ran, finished, and report that they tested no
+	// operation at all.
+	UntestedPlugins []string     `json:"untested_plugins"`
+	Intent          IntentResult `json:"intent"`
 }
 
 // Input is everything the gate looks at.
@@ -205,13 +220,20 @@ type Input struct {
 	// Personas are the app's test identities. The gate uses them to spot an
 	// operation whose declaration names nobody the harness can sign in as.
 	Personas []string
-	Now      time.Time
+	// Untested names the plugins whose summary says they tested no
+	// operation. A scan that exercised nothing is not a pass.
+	Untested []string
+	// Run is the run being judged, and Known is the first run that reported
+	// each flaw so far, by correlation key.
+	Run   Seen
+	Known map[string]Seen
+	Now   time.Time
 }
 
 // Evaluate applies a policy to a run.
 func Evaluate(p Policy, in Input) Decision {
 	d := Decision{Mode: p.Mode, Reasons: []string{}, Blocking: []Flaw{}, Warnings: []Flaw{},
-		Suppressed: []Suppressed{}, ExpiredSuppressions: []Suppression{},
+		Suppressed: []Suppressed{}, ExpiredSuppressions: []Suppression{}, UntestedPlugins: []string{},
 		Intent: IntentResult{Baseline: "none", Widened: []intent.Change{}, NewOperations: []string{}, Undeclared: []string{}, Untestable: []string{}, Floor: []FloorViolation{}}}
 	threshold := p.BlockSeverity
 	if threshold == 0 {
@@ -284,6 +306,11 @@ func Evaluate(p Policy, in Input) Decision {
 	for _, k := range keys {
 		fl := *flaws[k]
 		sort.Strings(fl.Plugins)
+		if first, ok := in.Known[k]; ok && first.RunID != in.Run.RunID {
+			fl.FirstSeen = first
+		} else {
+			fl.FirstSeen, fl.New = in.Run, true
+		}
 		if fl.Severity >= threshold && fl.Confirmed {
 			d.Blocking = append(d.Blocking, fl)
 		} else {
@@ -336,6 +363,9 @@ func Evaluate(p Policy, in Input) Decision {
 	// release can be trusted.
 	d.Intent.Accepted = in.Document != nil && untrusted == "" && intentProblem == "" && !unapproved && !firstUnapproved && len(d.Intent.Floor) == 0
 
+	d.UntestedPlugins = append(d.UntestedPlugins, in.Untested...)
+	sort.Strings(d.UntestedPlugins)
+
 	// 4. The decision: the worst of what was found.
 	switch {
 	case untrusted != "":
@@ -346,7 +376,7 @@ func Evaluate(p Policy, in Input) Decision {
 		d.Reasons = append(d.Reasons, intentProblem)
 	case len(d.Intent.Floor) > 0 || len(d.Blocking) > 0:
 		d.Decision = Fail
-	case unapproved, firstUnapproved:
+	case unapproved, firstUnapproved, len(d.UntestedPlugins) > 0:
 		d.Decision = Review
 	default:
 		d.Decision = Pass
@@ -356,6 +386,11 @@ func Evaluate(p Policy, in Input) Decision {
 	}
 	if n := len(d.Intent.Floor); n > 0 {
 		d.Reasons = append(d.Reasons, fmt.Sprintf("%d floor rule violation(s)", n))
+	}
+	for _, name := range d.UntestedPlugins {
+		// No approval clears this: the way out is to give the plugin
+		// something to test, or to take it out of the profile.
+		d.Reasons = append(d.Reasons, fmt.Sprintf("plugin %s ran and tested no operation, so this scan says nothing about what it checks; see operations_skipped in its summary", name))
 	}
 	if n := len(d.Intent.Untestable); n > 0 && d.Intent.ApprovedBy == "" {
 		d.Reasons = append(d.Reasons, fmt.Sprintf("%d operation(s) are declared open to no test persona, so their access control was not tested; security must approve document %s", n, d.Intent.DocumentSHA256))
@@ -488,6 +523,60 @@ func (s Store) file(app, env string) (string, error) {
 		}
 	}
 	return filepath.Join(s.Dir, app, env, "intent-baseline.json"), nil
+}
+
+// Known returns the first run that reported each flaw for the app and
+// environment, by correlation key. It is empty when nothing is stored.
+func (s Store) Known(app, env string) (map[string]Seen, error) {
+	file, err := s.file(app, env)
+	if err != nil {
+		return nil, err
+	}
+	known := map[string]Seen{}
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(file), "flaws-first-seen.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return known, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(raw, &known); err != nil {
+		return nil, fmt.Errorf("flaws-first-seen.json: %w", err)
+	}
+	return known, nil
+}
+
+// Remember records the first sighting of every flaw in a decision that is
+// not stored yet. An earlier sighting is never overwritten.
+func (s Store) Remember(app, env string, d Decision) error {
+	known, err := s.Known(app, env)
+	if err != nil {
+		return err
+	}
+	added := false
+	for _, list := range [][]Flaw{d.Blocking, d.Warnings} {
+		for _, fl := range list {
+			if _, ok := known[fl.Correlation]; !ok {
+				known[fl.Correlation], added = fl.FirstSeen, true
+			}
+		}
+	}
+	if !added {
+		return nil
+	}
+	file, _ := s.file(app, env)
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(known, "", "  ")
+	if err != nil {
+		return err
+	}
+	out := filepath.Join(filepath.Dir(file), "flaws-first-seen.json")
+	if err := os.WriteFile(out+".tmp", append(raw, '\n'), 0o644); err != nil {
+		return err
+	}
+	return os.Rename(out+".tmp", out)
 }
 
 // Baseline returns the stored document, or nil when there is none.

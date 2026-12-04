@@ -402,3 +402,60 @@ func (r *runner) crossOwnerWrite(op operation, lv []level, targets []owned) erro
 	r.sum.Tested = append(r.sum.Tested, op.name()+" (cross-owner-write)")
 	return nil
 }
+
+// noSession checks that a read the document says needs sign-in is refused
+// when nobody is signed in. It is the regression a release most easily
+// brings: an operation that lost its authentication check. Writes are not
+// tried this way: an app that accepted one would be changed by nobody.
+func (r *runner) noSession(op operation) error {
+	if op.public || op.method != "GET" {
+		return nil
+	}
+	concrete := op.path
+	if len(pathParams(op.path)) > 0 {
+		lv, ok := r.levels(op.path)
+		if !ok {
+			return nil // withResources records why this operation has no path
+		}
+		concrete = ""
+		for _, p := range r.k.Job.Personas {
+			chains, err := r.chains(p, lv, 1)
+			if err != nil {
+				return err
+			}
+			if len(chains) > 0 {
+				concrete = fill(op.path, chains[0])
+				break
+			}
+		}
+		if concrete == "" {
+			return nil
+		}
+	}
+	first, err := r.k.Get(r.ctx, "", concrete)
+	if err != nil {
+		return err
+	}
+	if first.BlockReason != "" {
+		return nil
+	}
+	r.sum.NoSession = append(r.sum.NoSession, op.name())
+	if !first.OK() {
+		return nil
+	}
+	second, err := r.k.Get(r.ctx, "", concrete) // confirm by replay
+	if err != nil {
+		return err
+	}
+	return r.k.Report(pluginkit.Finding{
+		Check:       "missing-authentication",
+		Title:       "Operation answers without a session",
+		Severity:    4,
+		Weakness:    "Missing Authentication for Critical Function",
+		CWE:         "CWE-306",
+		Method:      op.method,
+		Path:        op.path,
+		Description: fmt.Sprintf("The document says %s needs sign-in. Requested with no session, it answered %d.", op.name(), first.Status),
+		Confirmed:   second.OK(),
+	}, map[string][]byte{"exchange.txt": exchange(entry{"with no session", "GET " + concrete, first}, entry{"with no session, again", "GET " + concrete, second})})
+}
