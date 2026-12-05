@@ -83,7 +83,7 @@ Plugins share nothing with the packages that handle tickets and tokens. Left out
 | `broker` | Signs test identities in through the identity provider and hands sessions to the proxy |
 | `ticket` | Signs and verifies job tickets (Ed25519) |
 | `oidc` | Verifies RS256 tokens against an issuer's published keys. `oidc/oidctest` is a fake issuer for tests |
-| `pluginkit` | What every Go plugin uses: reads the job, sends requests through the proxy by persona, reports findings in the spec's format, redacting evidence as it files it |
+| `pluginkit` | What every Go plugin uses: reads the job, sends requests through the proxy by persona, reports findings in the spec's format, redacting evidence, titles and descriptions as it files them |
 | `plugins/*` | One package per plugin. `resourceids` is shared by the two that need to find other users' records |
 | `spec` | Validates jobs, manifests, findings, environment profiles and run records against the JSON Schemas in `spec/` |
 | `sink` | Sends a finished run to S3, a signed webhook or SQS |
