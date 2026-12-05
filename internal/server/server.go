@@ -218,6 +218,8 @@ func claimString(v any) string {
 	return ""
 }
 
+// submit answers a request for a scan. It checks the caller, settles what
+// is scanned, reserves the run's place and starts the run in the background.
 func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 	var req Request
 	// The body is read before the caller is known, because it names the
@@ -246,20 +248,10 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
-	// The commit is now settled. Where the registry says so, the harness
-	// reads the document at that commit itself and ignores the pipeline's.
-	openAPIFrom := ""
-	if req.OpenAPI != "" {
-		openAPIFrom = "pipeline"
-	}
-	if src := binding.OpenAPISource; src != nil {
-		doc, err := src.Fetch(r.Context(), s.HTTP, req.Commit)
-		if err != nil {
-			s.Log.Error("openapi", "app", req.App, "commit", req.Commit, "problem", err.Error())
-			fail(w, &httpError{http.StatusBadGateway, "the OpenAPI document could not be read at that commit: " + err.Error()})
-			return
-		}
-		req.OpenAPI, openAPIFrom = string(doc), "harness"
+	openAPIFrom, err := s.settleOpenAPI(r.Context(), &req, binding)
+	if err != nil {
+		fail(w, err)
+		return
 	}
 	runID, err := orchestrator.NewRunID()
 	if err != nil {
@@ -274,22 +266,61 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 
 	rel := orchestrator.Release{App: req.App, Version: req.Version, Commit: req.Commit, Env: req.Env, Profile: req.Profile,
 		ReleaseID: req.ReleaseID, RunID: runID, RequestedBy: requestedBy(binding.Issuer, claims), OpenAPIFrom: openAPIFrom}
-	inbox := ""
+	inbox, err := writeInbox(&rel, req.OpenAPI)
+	if err != nil {
+		s.release(runID, slot, orchestrator.Record{SpecVersion: orchestrator.SpecVersion, RunID: runID, Release: rel, Status: orchestrator.StatusError, Problem: err.Error(), Plugins: []orchestrator.PluginResult{}})
+		fail(w, err)
+		return
+	}
+	s.Log.Info("run", "event", "accepted", "run", runID, "app", req.App, "env", req.Env, "commit", req.Commit, "requested_by", rel.RequestedBy)
+	runCtx, stopRun := s.runContext(runID)
+	s.inFlight.Add(1)
+	go s.runToEnd(runCtx, stopRun, o, rel, runID, slot, inbox)
+	writeJSON(w, http.StatusAccepted, Status{RunID: runID, State: "running"})
+}
+
+// settleOpenAPI says where the run's OpenAPI document comes from. The commit
+// is settled by now. Where the registry says so, the harness reads the
+// document at that commit itself and ignores the pipeline's.
+func (s *Server) settleOpenAPI(ctx context.Context, req *Request, binding *orchestrator.Pipeline) (string, error) {
+	openAPIFrom := ""
 	if req.OpenAPI != "" {
+		openAPIFrom = "pipeline"
+	}
+	if src := binding.OpenAPISource; src != nil {
+		doc, err := src.Fetch(ctx, s.HTTP, req.Commit)
+		if err != nil {
+			s.Log.Error("openapi", "app", req.App, "commit", req.Commit, "problem", err.Error())
+			return openAPIFrom, &httpError{http.StatusBadGateway, "the OpenAPI document could not be read at that commit: " + err.Error()}
+		}
+		req.OpenAPI, openAPIFrom = string(doc), "harness"
+	}
+	return openAPIFrom, nil
+}
+
+// writeInbox puts the OpenAPI document, if there is one, in a temporary
+// directory for the run to read, names the file in the release, and returns
+// the directory.
+func writeInbox(rel *orchestrator.Release, doc string) (string, error) {
+	inbox := ""
+	if doc != "" {
 		dir, err := os.MkdirTemp("", "seamline-inbox-")
 		if err == nil {
 			inbox = dir
 			rel.OpenAPIFile = filepath.Join(dir, "openapi.json")
-			err = os.WriteFile(rel.OpenAPIFile, []byte(req.OpenAPI), 0o600)
+			err = os.WriteFile(rel.OpenAPIFile, []byte(doc), 0o600)
 		}
 		if err != nil {
-			s.release(runID, slot, orchestrator.Record{SpecVersion: orchestrator.SpecVersion, RunID: runID, Release: rel, Status: orchestrator.StatusError, Problem: err.Error(), Plugins: []orchestrator.PluginResult{}})
-			fail(w, err)
-			return
+			return inbox, err
 		}
 	}
-	s.Log.Info("run", "event", "accepted", "run", runID, "app", req.App, "env", req.Env, "commit", req.Commit, "requested_by", rel.RequestedBy)
-	// The run lives under its own context, so it can be stopped alone.
+	return inbox, nil
+}
+
+// runContext makes the context a run lives under. The run lives under its
+// own context, so it can be stopped alone. A stop asked for before the
+// context existed is carried out at once.
+func (s *Server) runContext(runID string) (context.Context, context.CancelCauseFunc) {
 	runCtx, stopRun := context.WithCancelCause(s.base)
 	s.mu.Lock()
 	if rn := s.runs[runID]; rn.asked != nil {
@@ -298,41 +329,46 @@ func (s *Server) submit(w http.ResponseWriter, r *http.Request) {
 		rn.stop = stopRun
 	}
 	s.mu.Unlock()
-	s.inFlight.Add(1)
-	go func() {
-		defer s.inFlight.Done()
-		defer stopRun(nil)
-		// What the pipeline is told if the run panics before it has a record.
-		rec := orchestrator.Record{SpecVersion: orchestrator.SpecVersion, RunID: runID, Release: rel, Plugins: []orchestrator.PluginResult{}}
-		var err error
-		func() {
-			// One run that panics ends as an error. It does not take the
-			// service, and every other run in flight, down with it.
-			defer func() {
-				if p := recover(); p != nil {
-					err = fmt.Errorf("the run stopped on an internal error: %v", p)
-					s.Log.Error("run", "event", "panic", "run", runID, "panic", fmt.Sprint(p))
-				}
-			}()
-			var ran orchestrator.Record
-			if ran, err = o.Run(runCtx, rel); ran.SpecVersion != "" {
-				rec = ran
-			}
-		}()
-		if inbox != "" {
-			_ = os.RemoveAll(inbox)
+	return runCtx, stopRun
+}
+
+// runToEnd runs the release, removes its inbox, and gives up the run's
+// place with the record the pipeline will read.
+func (s *Server) runToEnd(runCtx context.Context, stopRun context.CancelCauseFunc, o *orchestrator.Orchestrator, rel orchestrator.Release, runID, slot, inbox string) {
+	defer s.inFlight.Done()
+	defer stopRun(nil)
+	rec, err := s.runRecovered(runCtx, o, rel, runID)
+	if inbox != "" {
+		_ = os.RemoveAll(inbox)
+	}
+	if err != nil {
+		// The run could not start. The pipeline still gets a record,
+		// and it is an error, never a pass.
+		// A decision reached before the failure goes with it.
+		rec.RunID = runID
+		rec.MarkError(err.Error())
+	}
+	s.release(runID, slot, rec)
+	s.Log.Info("run", "event", "finished", "run", runID, "status", rec.Status)
+}
+
+// runRecovered runs the release and returns its record. One run that panics
+// ends as an error. It does not take the service, and every other run in
+// flight, down with it.
+func (s *Server) runRecovered(runCtx context.Context, o *orchestrator.Orchestrator, rel orchestrator.Release, runID string) (rec orchestrator.Record, err error) {
+	// What the pipeline is told if the run panics before it has a record.
+	rec = orchestrator.Record{SpecVersion: orchestrator.SpecVersion, RunID: runID, Release: rel, Plugins: []orchestrator.PluginResult{}}
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("the run stopped on an internal error: %v", p)
+			s.Log.Error("run", "event", "panic", "run", runID, "panic", fmt.Sprint(p))
 		}
-		if err != nil {
-			// The run could not start. The pipeline still gets a record,
-			// and it is an error, never a pass.
-			// A decision reached before the failure goes with it.
-			rec.RunID = runID
-			rec.MarkError(err.Error())
-		}
-		s.release(runID, slot, rec)
-		s.Log.Info("run", "event", "finished", "run", runID, "status", rec.Status)
 	}()
-	writeJSON(w, http.StatusAccepted, Status{RunID: runID, State: "running"})
+	var ran orchestrator.Record
+	if ran, err = o.Run(runCtx, rel); ran.SpecVersion != "" {
+		rec = ran
+	}
+	return rec, err
 }
 
 // resolveCommit settles which commit is scanned. It is never the request's
@@ -453,6 +489,7 @@ func (s *Server) fromReleaseRecord(ctx context.Context, req *Request, b *orchest
 	return nil
 }
 
+// release records how the run ended and gives up its place.
 func (s *Server) release(runID, slot string, rec orchestrator.Record) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -483,6 +520,36 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request, runID string, st
 		http.NotFound(w, r)
 		return
 	}
+	rn, rec, app, err := s.findRun(runID)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	// Only the pipeline bound to the run's app may read it.
+	claims, binding, err := s.authorize(r, app, s.orch())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if rec == nil {
+		if stop {
+			s.askToStop(rn, runID, app, requestedBy(binding.Issuer, claims))
+			writeJSON(w, http.StatusAccepted, Status{RunID: runID, State: "running"})
+			return
+		}
+		writeJSON(w, http.StatusOK, Status{RunID: runID, State: "running"})
+		return
+	}
+	if binding.Reveal == orchestrator.RevealDecision {
+		rec = decisionOnly(*rec)
+	}
+	writeJSON(w, http.StatusOK, Status{RunID: runID, State: "finished", Record: rec})
+}
+
+// findRun looks a run up in memory and, failing that, on disk. It returns
+// the run when it is in memory, its record when it has finished, and the
+// app it belongs to.
+func (s *Server) findRun(runID string) (*run, *orchestrator.Record, string, error) {
 	s.mu.Lock()
 	rn := s.runs[runID]
 	s.mu.Unlock()
@@ -502,8 +569,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request, runID string, st
 		if err != nil {
 			// Authorize against nothing: answer as for a run of an app the
 			// caller may not see.
-			fail(w, &httpError{http.StatusNotFound, "no such run"})
-			return
+			return nil, nil, "", &httpError{http.StatusNotFound, "no such run"}
 		}
 		if saved.Status == orchestrator.StatusRunning {
 			// Not in memory and never finished: the harness restarted
@@ -512,34 +578,21 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request, runID string, st
 		}
 		rec, app = &saved, saved.Release.App
 	}
-	// Only the pipeline bound to the run's app may read it.
-	claims, binding, err := s.authorize(r, app, s.orch())
-	if err != nil {
-		fail(w, err)
-		return
+	return rn, rec, app, nil
+}
+
+// askToStop ends a run that is still going, or notes the request for a run
+// whose context does not exist yet.
+func (s *Server) askToStop(rn *run, runID, app string, by map[string]string) {
+	s.Log.Info("run", "event", "stop_requested", "run", runID, "app", app, "requested_by", by)
+	cause := &orchestrator.Stopped{By: by["sub"]}
+	s.mu.Lock()
+	if rn.stop != nil {
+		rn.stop(cause)
+	} else if rn.asked == nil {
+		rn.asked = cause
 	}
-	if rec == nil {
-		if stop {
-			by := requestedBy(binding.Issuer, claims)
-			s.Log.Info("run", "event", "stop_requested", "run", runID, "app", app, "requested_by", by)
-			cause := &orchestrator.Stopped{By: by["sub"]}
-			s.mu.Lock()
-			if rn.stop != nil {
-				rn.stop(cause)
-			} else if rn.asked == nil {
-				rn.asked = cause
-			}
-			s.mu.Unlock()
-			writeJSON(w, http.StatusAccepted, Status{RunID: runID, State: "running"})
-			return
-		}
-		writeJSON(w, http.StatusOK, Status{RunID: runID, State: "running"})
-		return
-	}
-	if binding.Reveal == orchestrator.RevealDecision {
-		rec = decisionOnly(*rec)
-	}
-	writeJSON(w, http.StatusOK, Status{RunID: runID, State: "finished", Record: rec})
+	s.mu.Unlock()
 }
 
 // decisionOnly keeps what a pipeline needs to act on a run and nothing that

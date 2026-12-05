@@ -98,16 +98,8 @@ func (c Config) Lookup(ctx context.Context, client *http.Client, id string) (Rel
 		return Release{}, err
 	}
 	req.Header.Set("Accept", "application/json")
-	if c.TokenEnv != "" {
-		token := strings.TrimSpace(os.Getenv(c.TokenEnv))
-		if token == "" {
-			return Release{}, fmt.Errorf("release source: %s is not set", c.TokenEnv)
-		}
-		header, prefix := c.Header, c.Prefix
-		if header == "" {
-			header, prefix = "Authorization", "Bearer "
-		}
-		req.Header.Set(header, prefix+token)
+	if err := c.setToken(req); err != nil {
+		return Release{}, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -139,6 +131,23 @@ func (c Config) Lookup(ctx context.Context, client *http.Client, id string) (Rel
 		return Release{}, fmt.Errorf("%w: the record names no component or no commit", ErrRefused)
 	}
 	return rel, nil
+}
+
+// setToken puts the release system's token on the request, when the
+// configuration names one.
+func (c Config) setToken(req *http.Request) error {
+	if c.TokenEnv != "" {
+		token := strings.TrimSpace(os.Getenv(c.TokenEnv))
+		if token == "" {
+			return fmt.Errorf("release source: %s is not set", c.TokenEnv)
+		}
+		header, prefix := c.Header, c.Prefix
+		if header == "" {
+			header, prefix = "Authorization", "Bearer "
+		}
+		req.Header.Set(header, prefix+token)
+	}
+	return nil
 }
 
 // at reads a string, number or boolean at a dot-separated path.

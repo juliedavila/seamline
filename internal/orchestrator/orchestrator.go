@@ -196,33 +196,10 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 		return rec, err
 	}
 
-	rec.Started = time.Now().UTC()
-	rec.Harness = HarnessVersion()
-	rec.RunID = rel.RunID
-	if rec.RunID == "" {
-		id, err := NewRunID()
-		if err != nil {
-			return rec, err
-		}
-		rec.RunID = id
-	} else if !runIDPattern.MatchString(rec.RunID) {
-		return rec, errors.New("run ID is malformed")
-	}
-	outAbs, err := filepath.Abs(o.OutDir)
+	runDir, err := o.openRun(&rec, rel)
 	if err != nil {
 		return rec, err
 	}
-	runDir := filepath.Join(outAbs, rec.RunID)
-	if err := os.MkdirAll(runDir, 0o755); err != nil {
-		return rec, err
-	}
-	// The run exists on disk from now on, so a restart cannot lose it.
-	started := rec
-	started.Status = StatusRunning
-	if err := writeRecord(started, runDir); err != nil {
-		return rec, err
-	}
-	rec.FindingsFile = filepath.Join(runDir, "findings.jsonl")
 	// From here the run has started. Whatever goes wrong is recorded as an
 	// error and sent out like any other ending; it is not handed back as a
 	// bare error with the record on disk still saying "running".
@@ -236,28 +213,16 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 	}
 	defer all.Close()
 
-	if rel.OpenAPIFile != "" {
-		doc, err := os.ReadFile(rel.OpenAPIFile)
-		if err != nil {
-			return abandon(fmt.Errorf("the OpenAPI document could not be read: %w", err))
-		}
-		if err := os.WriteFile(filepath.Join(runDir, OpenAPICopy), doc, 0o644); err != nil {
-			return abandon(err)
-		}
+	if err := copyOpenAPI(rel, runDir); err != nil {
+		return abandon(err)
 	}
 
 	j := jobParams{rel: rel, app: app, env: env, runDir: runDir, runID: rec.RunID}
 
 	// Sign-in check first. If a persona cannot sign in, the attack plugins
 	// would run unauthenticated and report nothing, which looks like a pass.
-	signInCheck := func(name string) PluginResult {
-		return o.runJob(ctx, j, pluginJob{
-			name: name, plugin: o.Registry.Canary, maxRequests: int64(len(app.Personas) + 3), maxMinutes: 1,
-			env: map[string]string{"SEAMLINE_CANARY_PATH": app.CanaryPath}, readOnly: true,
-		})
-	}
 	if len(app.Personas) > 0 {
-		res := signInCheck("canary")
+		res := o.signInCheck(ctx, j, "canary")
 		rec.Canary = &res
 		if res.Status != StatusComplete {
 			rec.Status = StatusError
@@ -276,7 +241,7 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 	// logged out part-way leaves the later requests unauthenticated, and a
 	// plugin that then finds nothing has not shown there is nothing to find.
 	if len(app.Personas) > 0 && rec.Status != StatusError {
-		res := signInCheck("canary-after")
+		res := o.signInCheck(ctx, j, "canary-after")
 		rec.CanaryAfter = &res
 		if res.Status != StatusComplete {
 			rec.Status = StatusError
@@ -285,6 +250,61 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 	}
 	markStopped(ctx, &rec)
 	return o.finish(rec, runDir, app)
+}
+
+// openRun gives the run its ID and its directory, writes a first record
+// that says "running", and names the findings file.
+func (o *Orchestrator) openRun(rec *Record, rel Release) (string, error) {
+	rec.Started = time.Now().UTC()
+	rec.Harness = HarnessVersion()
+	rec.RunID = rel.RunID
+	if rec.RunID == "" {
+		id, err := NewRunID()
+		if err != nil {
+			return "", err
+		}
+		rec.RunID = id
+	} else if !runIDPattern.MatchString(rec.RunID) {
+		return "", errors.New("run ID is malformed")
+	}
+	outAbs, err := filepath.Abs(o.OutDir)
+	if err != nil {
+		return "", err
+	}
+	runDir := filepath.Join(outAbs, rec.RunID)
+	if err := os.MkdirAll(runDir, 0o755); err != nil {
+		return "", err
+	}
+	// The run exists on disk from now on, so a restart cannot lose it.
+	started := *rec
+	started.Status = StatusRunning
+	if err := writeRecord(started, runDir); err != nil {
+		return "", err
+	}
+	rec.FindingsFile = filepath.Join(runDir, "findings.jsonl")
+	return runDir, nil
+}
+
+// copyOpenAPI copies the release's OpenAPI document, if it has one, into
+// the run directory.
+func copyOpenAPI(rel Release, runDir string) error {
+	if rel.OpenAPIFile == "" {
+		return nil
+	}
+	doc, err := os.ReadFile(rel.OpenAPIFile)
+	if err != nil {
+		return fmt.Errorf("the OpenAPI document could not be read: %w", err)
+	}
+	return os.WriteFile(filepath.Join(runDir, OpenAPICopy), doc, 0o644)
+}
+
+// signInCheck runs the canary plugin under the given job name, to see
+// whether every persona can sign in.
+func (o *Orchestrator) signInCheck(ctx context.Context, j jobParams, name string) PluginResult {
+	return o.runJob(ctx, j, pluginJob{
+		name: name, plugin: o.Registry.Canary, maxRequests: int64(len(j.app.Personas) + 3), maxMinutes: 1,
+		env: map[string]string{"SEAMLINE_CANARY_PATH": j.app.CanaryPath}, readOnly: true,
+	})
 }
 
 // admit checks a release against the registry before anything is written
@@ -445,22 +465,6 @@ func (o *Orchestrator) finish(rec Record, runDir string, app App) (Record, error
 	}
 	rec.Gate = d
 	ctx := context.WithoutCancel(context.Background())
-	// retract rewrites the record as an error and tells every sink again.
-	retract := func(problem string) (Record, error) {
-		rec.MarkError(problem)
-		if err := writeRecord(rec, runDir); err != nil {
-			return rec, err
-		}
-		if len(o.Registry.Sinks) > 0 {
-			// Best effort: a sink that took the first verdict gets the
-			// corrected one, and stored files are overwritten.
-			rec.Corrections = o.Publish(ctx, rec, runDir, EventRunFinished)
-			if err := writeRecord(rec, runDir); err != nil {
-				slog.Warn("run", "event", "record not rewritten after corrections", "run", rec.RunID, "error", err.Error())
-			}
-		}
-		return rec, nil
-	}
 	if err := writeRecord(rec, runDir); err != nil {
 		rec.MarkError("the run record could not be written: " + err.Error())
 		return rec, err
@@ -470,21 +474,14 @@ func (o *Orchestrator) finish(rec Record, runDir string, app App) (Record, error
 		if why, failed := sink.Failed(rec.Deliveries); failed {
 			// A result that was not recorded where it must be is not a
 			// result anyone can rely on. The run is an error, whatever it found.
-			return retract("the run could not be recorded: " + why)
+			return o.retract(ctx, rec, runDir, "the run could not be recorded: "+why)
 		}
 	}
-	// First sightings are kept for any run whose findings were judged: a
-	// flaw is known from the run that found it, pass or fail. A failure to
-	// save them costs the next run its "new" markers and nothing else.
-	if d != nil && rec.Status != StatusError {
-		if err := (gate.Store{Dir: o.StateDir}).Remember(rec.Release.App, rec.Release.Env, *d); err != nil {
-			slog.Warn("first sightings could not be saved", "run_id", rec.RunID, "err", err.Error())
-		}
-	}
+	o.rememberFirstSightings(rec, d)
 	// The baseline moves last, and only for a run that is still good.
 	if d != nil && d.Intent.Accepted && rec.Status != StatusError {
 		if err := (gate.Store{Dir: o.StateDir}).Accept(rec.Release.App, rec.Release.Env, doc); err != nil {
-			return retract("the accepted OpenAPI document could not be saved as the baseline: " + err.Error())
+			return o.retract(ctx, rec, runDir, "the accepted OpenAPI document could not be saved as the baseline: "+err.Error())
 		}
 	}
 	if len(o.Registry.Sinks) == 0 {
@@ -497,6 +494,35 @@ func (o *Orchestrator) finish(rec Record, runDir string, app App) (Record, error
 	return rec, nil
 }
 
+// retract rewrites the record as an error and tells every sink again.
+func (o *Orchestrator) retract(ctx context.Context, rec Record, runDir, problem string) (Record, error) {
+	rec.MarkError(problem)
+	if err := writeRecord(rec, runDir); err != nil {
+		return rec, err
+	}
+	if len(o.Registry.Sinks) > 0 {
+		// Best effort: a sink that took the first verdict gets the
+		// corrected one, and stored files are overwritten.
+		rec.Corrections = o.Publish(ctx, rec, runDir, EventRunFinished)
+		if err := writeRecord(rec, runDir); err != nil {
+			slog.Warn("run", "event", "record not rewritten after corrections", "run", rec.RunID, "error", err.Error())
+		}
+	}
+	return rec, nil
+}
+
+// rememberFirstSightings keeps the first sightings of any run whose findings
+// were judged: a flaw is known from the run that found it, pass or fail. A
+// failure to save them costs the next run its "new" markers and nothing else.
+func (o *Orchestrator) rememberFirstSightings(rec Record, d *gate.Decision) {
+	if d != nil && rec.Status != StatusError {
+		if err := (gate.Store{Dir: o.StateDir}).Remember(rec.Release.App, rec.Release.Env, *d); err != nil {
+			slog.Warn("first sightings could not be saved", "run_id", rec.RunID, "err", err.Error())
+		}
+	}
+}
+
+// writeRecord writes the record to run.json in the run directory.
 func writeRecord(rec Record, runDir string) error {
 	data, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {

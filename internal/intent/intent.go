@@ -77,33 +77,51 @@ func Parse(raw []byte) (Document, error) {
 		if strings.HasPrefix(path, "x-") {
 			continue
 		}
-		byMethod, ok := item.(map[string]any)
-		if !ok {
-			return d, fmt.Errorf("OpenAPI document: path %s is not an object", path)
-		}
-		for _, m := range methods {
-			raw, present := byMethod[m]
-			if !present {
-				continue
-			}
-			op, ok := raw.(map[string]any)
-			if !ok {
-				return d, fmt.Errorf("OpenAPI document: %s %s is not an object", strings.ToUpper(m), path)
-			}
-			o := Operation{Authenticated: requiresAuth(doc, op)}
-			if v, declared := op[AllowedPersonas]; declared {
-				// A declaration that cannot be read is refused. Reading it as
-				// an empty list would take the operation out of every check.
-				allowed, err := stringList(v)
-				if err != nil {
-					return d, fmt.Errorf("%s %s: %s: %w", strings.ToUpper(m), path, AllowedPersonas, err)
-				}
-				o.Declared, o.Allowed = true, allowed
-			}
-			d.Operations[strings.ToUpper(m)+" "+path] = o
+		if err := readPath(doc, path, item, d.Operations); err != nil {
+			return d, err
 		}
 	}
 	return d, nil
+}
+
+// readPath reads the operations of one path into ops, by "METHOD /path".
+func readPath(doc map[string]any, path string, item any, ops map[string]Operation) error {
+	byMethod, ok := item.(map[string]any)
+	if !ok {
+		return fmt.Errorf("OpenAPI document: path %s is not an object", path)
+	}
+	for _, m := range methods {
+		raw, present := byMethod[m]
+		if !present {
+			continue
+		}
+		o, err := readOperation(doc, path, m, raw)
+		if err != nil {
+			return err
+		}
+		ops[strings.ToUpper(m)+" "+path] = o
+	}
+	return nil
+}
+
+// readOperation reads the intent of one operation: whether it needs a
+// session, and who it says may call it.
+func readOperation(doc map[string]any, path, m string, raw any) (Operation, error) {
+	op, ok := raw.(map[string]any)
+	if !ok {
+		return Operation{}, fmt.Errorf("OpenAPI document: %s %s is not an object", strings.ToUpper(m), path)
+	}
+	o := Operation{Authenticated: requiresAuth(doc, op)}
+	if v, declared := op[AllowedPersonas]; declared {
+		// A declaration that cannot be read is refused. Reading it as
+		// an empty list would take the operation out of every check.
+		allowed, err := stringList(v)
+		if err != nil {
+			return Operation{}, fmt.Errorf("%s %s: %s: %w", strings.ToUpper(m), path, AllowedPersonas, err)
+		}
+		o.Declared, o.Allowed = true, allowed
+	}
+	return o, nil
 }
 
 // requiresAuth applies OpenAPI's rule: an operation's own security list
@@ -238,34 +256,47 @@ func Compare(old, new Document) Diff {
 			diff.NewOperations = append(diff.NewOperations, name)
 			continue
 		}
-		if before.Authenticated && !now.Authenticated {
-			diff.Widened = append(diff.Widened, Change{Kind: SignInRemoved, Operation: name})
-			continue
-		}
-		switch {
-		case before.Declared && !now.Declared:
-			diff.Widened = append(diff.Widened, Change{Kind: DeclarationRemoved, Operation: name})
-		case before.Declared && now.Declared:
-			added := minus(now.Allowed, before.Allowed)
-			if contains(before.Allowed, Any) {
-				added = nil // everyone was already allowed
-			}
-			var named []string
-			for _, p := range added {
-				if p == Any {
-					diff.Widened = append(diff.Widened, Change{Kind: AnyAdded, Operation: name})
-				} else {
-					named = append(named, p)
-				}
-			}
-			if len(named) > 0 && !contains(now.Allowed, Any) {
-				diff.Widened = append(diff.Widened, Change{Kind: PersonaAdded, Operation: name, Personas: named})
-			}
-		}
-		// Undeclared before and declared now is a gain in coverage, not a
-		// widening: there was no stated intent to widen.
+		diff.Widened = append(diff.Widened, widenings(name, before, now)...)
 	}
 	return diff
+}
+
+// widenings lists the ways one operation allows more now than it did before.
+func widenings(name string, before, now Operation) []Change {
+	if before.Authenticated && !now.Authenticated {
+		return []Change{{Kind: SignInRemoved, Operation: name}}
+	}
+	switch {
+	case before.Declared && !now.Declared:
+		return []Change{{Kind: DeclarationRemoved, Operation: name}}
+	case before.Declared && now.Declared:
+		return allowedWidenings(name, before, now)
+	}
+	// Undeclared before and declared now is a gain in coverage, not a
+	// widening: there was no stated intent to widen.
+	return nil
+}
+
+// allowedWidenings lists what an operation's allowed list gained: "*", or
+// personas by name.
+func allowedWidenings(name string, before, now Operation) []Change {
+	var out []Change
+	added := minus(now.Allowed, before.Allowed)
+	if contains(before.Allowed, Any) {
+		added = nil // everyone was already allowed
+	}
+	var named []string
+	for _, p := range added {
+		if p == Any {
+			out = append(out, Change{Kind: AnyAdded, Operation: name})
+		} else {
+			named = append(named, p)
+		}
+	}
+	if len(named) > 0 && !contains(now.Allowed, Any) {
+		out = append(out, Change{Kind: PersonaAdded, Operation: name, Personas: named})
+	}
+	return out
 }
 
 func contains(list []string, s string) bool {

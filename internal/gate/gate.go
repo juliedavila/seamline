@@ -88,7 +88,23 @@ func (p Policy) Validate() error {
 	if p.BlockSeverity < 0 || p.BlockSeverity > 5 {
 		return errors.New("gate: block_severity must be between 1 and 5")
 	}
-	for _, r := range p.Floor {
+	if err := validateFloor(p.Floor); err != nil {
+		return err
+	}
+	if err := validateSuppressions(p.Suppressions); err != nil {
+		return err
+	}
+	for _, a := range p.IntentApprovals {
+		if len(a.DocumentSHA256) != 64 || a.ApprovedBy == "" || a.Reason == "" {
+			return errors.New("gate: an intent approval needs the document's SHA-256, an approver and a reason")
+		}
+	}
+	return nil
+}
+
+// validateFloor reports the first floor rule that is malformed or does nothing.
+func validateFloor(rules []FloorRule) error {
+	for _, r := range rules {
 		if !strings.HasPrefix(r.PathPrefix, "/") {
 			return fmt.Errorf("gate: floor rule path prefix %q must start with /", r.PathPrefix)
 		}
@@ -101,17 +117,18 @@ func (p Policy) Validate() error {
 			}
 		}
 	}
-	for _, s := range p.Suppressions {
+	return nil
+}
+
+// validateSuppressions reports the first suppression that lacks a
+// fingerprint, a reason, an approver or an expiry date.
+func validateSuppressions(all []Suppression) error {
+	for _, s := range all {
 		if len(s.Fingerprint) < 16 || s.Reason == "" || s.ApprovedBy == "" {
 			return errors.New("gate: a suppression needs a fingerprint, a reason and an approver")
 		}
 		if _, err := time.Parse("2006-01-02", s.Expires); err != nil {
 			return fmt.Errorf("gate: suppression %s needs an expiry date (YYYY-MM-DD)", s.Fingerprint)
-		}
-	}
-	for _, a := range p.IntentApprovals {
-		if len(a.DocumentSHA256) != 64 || a.ApprovedBy == "" || a.Reason == "" {
-			return errors.New("gate: an intent approval needs the document's SHA-256, an approver and a reason")
 		}
 	}
 	return nil
@@ -267,6 +284,15 @@ func Evaluate(p Policy, in Input) Decision {
 	sort.Strings(d.UntestedPlugins)
 
 	// 4. The decision: the worst of what was found.
+	d.decide(untrusted, intentProblem, unapproved, firstUnapproved)
+	d.explain(threshold, unapproved, firstUnapproved)
+	d.BlocksRelease = p.Mode == Enforce && d.Decision != Pass
+	return d
+}
+
+// decide sets the decision to the worst of what was found. When the scan or
+// the declared access could not be judged, it gives that as the reason.
+func (d *Decision) decide(untrusted, intentProblem string, unapproved, firstUnapproved bool) {
 	switch {
 	case untrusted != "":
 		d.Decision = Error
@@ -281,9 +307,6 @@ func Evaluate(p Policy, in Input) Decision {
 	default:
 		d.Decision = Pass
 	}
-	d.explain(threshold, unapproved, firstUnapproved)
-	d.BlocksRelease = p.Mode == Enforce && d.Decision != Pass
-	return d
 }
 
 // scanProblem says why the scan cannot be trusted, or nothing if it can.
@@ -446,6 +469,8 @@ func (d *Decision) explain(threshold int, unapproved, firstUnapproved bool) {
 	}
 }
 
+// floorViolations lists every operation that breaks a floor rule, rule by
+// rule and, within a rule, in the order of the operations' names.
 func floorViolations(rules []FloorRule, doc intent.Document) []FloorViolation {
 	var out []FloorViolation
 	names := make([]string, 0, len(doc.Operations))
@@ -461,28 +486,35 @@ func floorViolations(rules []FloorRule, doc intent.Document) []FloorViolation {
 			if !underPrefix(path, rule.PathPrefix) {
 				continue
 			}
-			add := func(problem string) {
+			for _, problem := range floorProblems(rule, op) {
 				out = append(out, FloorViolation{Rule: label, Operation: name, Problem: problem})
 			}
-			if rule.RequireDeclared && op.Authenticated && !op.Declared {
-				add("does not declare who may call it")
-			}
-			if len(rule.Only) == 0 {
-				continue
-			}
-			switch {
-			case !op.Authenticated:
-				add("requires no sign-in")
-			case !op.Declared:
-				if !rule.RequireDeclared { // otherwise already reported above
-					add("does not declare who may call it")
-				}
-			default:
-				for _, persona := range op.Allowed {
-					if !contains(rule.Only, persona) {
-						add(fmt.Sprintf("allows %q; only %s may ever be allowed", persona, strings.Join(rule.Only, ", ")))
-					}
-				}
+		}
+	}
+	return out
+}
+
+// floorProblems says how one operation under a rule's path prefix breaks
+// the rule.
+func floorProblems(rule FloorRule, op intent.Operation) []string {
+	var out []string
+	if rule.RequireDeclared && op.Authenticated && !op.Declared {
+		out = append(out, "does not declare who may call it")
+	}
+	if len(rule.Only) == 0 {
+		return out
+	}
+	switch {
+	case !op.Authenticated:
+		out = append(out, "requires no sign-in")
+	case !op.Declared:
+		if !rule.RequireDeclared { // otherwise already reported above
+			out = append(out, "does not declare who may call it")
+		}
+	default:
+		for _, persona := range op.Allowed {
+			if !contains(rule.Only, persona) {
+				out = append(out, fmt.Sprintf("allows %q; only %s may ever be allowed", persona, strings.Join(rule.Only, ", ")))
 			}
 		}
 	}

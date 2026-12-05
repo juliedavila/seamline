@@ -92,3 +92,39 @@ func TestARegistryWithAPluginTheRunnerCannotStartIsRefused(t *testing.T) {
 		t.Errorf("an unused plugin was refused: %v", err)
 	}
 }
+
+// Claim: with the ecs runner, a plugin a profile uses needs a
+// task_definition, and so does the canary of an app with personas.
+func TestAnECSRegistryWithAPluginThatHasNoTaskDefinitionIsRefused(t *testing.T) {
+	registry := func(plugin, canary orchestrator.Plugin, personas []string) orchestrator.Registry {
+		return orchestrator.Registry{
+			ProxyURL: "http://proxy.seamline.internal:8080",
+			Runner: orchestrator.RunnerConfig{Kind: "ecs", Region: "eu-west-1", Cluster: "seamline",
+				Subnets: []string{"subnet-aaa"}, SecurityGroups: []string{"sg-plugins"}, Bucket: "seamline-runs"},
+			Canary:  canary,
+			Plugins: map[string]orchestrator.Plugin{"fake": plugin, "spare": {}},
+			Apps: map[string]orchestrator.App{"orders-api": {
+				Environments: map[string]orchestrator.Environment{"staging": {BaseURL: "https://orders.example.test", Hosts: []string{"orders.example.test:443"}}},
+				Personas:     personas, CanaryPath: "/whoami",
+				Profiles: map[string]orchestrator.Profile{"release-fast": {Plugins: []string{"fake"}, MaxRequests: 10, MaxMinutes: 1}},
+			}},
+		}
+	}
+	task := orchestrator.Plugin{TaskDefinition: "seamline-plugin-fake"}
+	// An image or a command does not make a plugin startable on ECS.
+	elsewhere := orchestrator.Plugin{Image: "seamline-fake", Command: []string{"/bin/fake"}}
+	if err := registry(task, task, []string{"admin"}).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		reg  orchestrator.Registry
+		want string
+	}{
+		"plugin has no task definition": {registry(elsewhere, task, nil), `plugin "fake", in app "orders-api" profile "release-fast", needs a task_definition`},
+		"canary has no task definition": {registry(task, elsewhere, []string{"admin"}), "canary"},
+	} {
+		if err := c.reg.Validate(); err == nil || !strings.Contains(err.Error(), c.want) || !strings.Contains(err.Error(), "task_definition") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

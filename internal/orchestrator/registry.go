@@ -167,6 +167,20 @@ func (r Registry) Validate() error {
 	if err := r.validateStartable(); err != nil {
 		return err
 	}
+	if err := r.validatePlugins(); err != nil {
+		return err
+	}
+	for name, app := range r.Apps {
+		if err := r.validateApp(name, app); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validatePlugins checks each plugin's service budget and that it sets none
+// of the variables the harness sets itself.
+func (r Registry) validatePlugins() error {
 	for name, p := range r.Plugins {
 		if len(p.Services) > 0 && p.ServiceRequests <= 0 {
 			return fmt.Errorf("registry: plugin %q uses services, so it needs service_requests", name)
@@ -177,18 +191,13 @@ func (r Registry) Validate() error {
 			}
 		}
 	}
-	for name, app := range r.Apps {
-		if err := r.validateApp(name, app); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
+// validateRunner checks the proxy URL and the runner's settings.
 func (r Registry) validateRunner() error {
-	u, err := url.Parse(r.ProxyURL)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
-		return errors.New("registry: proxy_url must be an http(s) URL without credentials")
+	if err := r.validateProxyURL(); err != nil {
+		return err
 	}
 	if r.Runner.Kind != "docker" && r.Runner.Kind != "exec" && r.Runner.Kind != "ecs" {
 		return errors.New(`registry: runner.kind must be "docker", "ecs" or "exec"`)
@@ -202,46 +211,94 @@ func (r Registry) validateRunner() error {
 	return nil
 }
 
+// validateProxyURL checks that the proxy URL is http(s) and carries no credentials.
+func (r Registry) validateProxyURL() error {
+	u, err := url.Parse(r.ProxyURL)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
+		return errors.New("registry: proxy_url must be an http(s) URL without credentials")
+	}
+	return nil
+}
+
 // validateStartable checks that the runner can start every plugin an app
 // uses. A plugin the runner cannot start is a mistake to find now, not when
 // the first release arrives.
 func (r Registry) validateStartable() error {
-	startable := func(what string, p Plugin) error {
-		switch {
-		case r.Runner.Kind == "docker" && p.Image == "":
-			return fmt.Errorf("registry: %s needs an image for the docker runner", what)
-		case r.Runner.Kind == "exec" && len(p.Command) == 0:
-			return fmt.Errorf("registry: %s needs a command for the exec runner", what)
-		case r.Runner.Kind == "ecs" && p.TaskDefinition == "":
-			return fmt.Errorf("registry: %s needs a task_definition for the ecs runner", what)
-		}
-		return nil
-	}
 	for name, app := range r.Apps {
 		if len(app.Personas) > 0 {
-			if err := startable("canary, which app "+strconv.Quote(name)+" needs for its sign-in check,", r.Canary); err != nil {
+			if err := r.startable("canary, which app "+strconv.Quote(name)+" needs for its sign-in check,", r.Canary); err != nil {
 				return err
 			}
 		}
-		for pname, profile := range app.Profiles {
-			for _, pl := range profile.Plugins {
-				p, ok := r.Plugins[pl]
-				if !ok {
-					continue // an unknown plugin is reported with the profile
-				}
-				if err := startable(fmt.Sprintf("plugin %q, in app %q profile %q,", pl, name, pname), p); err != nil {
-					return err
-				}
+		if err := r.profilesStartable(name, app); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// profilesStartable checks that the runner can start every plugin the app's
+// profiles name.
+func (r Registry) profilesStartable(name string, app App) error {
+	for pname, profile := range app.Profiles {
+		for _, pl := range profile.Plugins {
+			p, ok := r.Plugins[pl]
+			if !ok {
+				continue // an unknown plugin is reported with the profile
+			}
+			if err := r.startable(fmt.Sprintf("plugin %q, in app %q profile %q,", pl, name, pname), p); err != nil {
+				return err
 			}
 		}
 	}
 	return nil
 }
 
+// startable reports what the plugin lacks for the registry's kind of runner.
+// What names the plugin in the error.
+func (r Registry) startable(what string, p Plugin) error {
+	switch {
+	case r.Runner.Kind == "docker" && p.Image == "":
+		return fmt.Errorf("registry: %s needs an image for the docker runner", what)
+	case r.Runner.Kind == "exec" && len(p.Command) == 0:
+		return fmt.Errorf("registry: %s needs a command for the exec runner", what)
+	case r.Runner.Kind == "ecs" && p.TaskDefinition == "":
+		return fmt.Errorf("registry: %s needs a task_definition for the ecs runner", what)
+	}
+	return nil
+}
+
+// validateApp checks one app: its environments, pipeline, gate policy,
+// personas and profiles.
 func (r Registry) validateApp(name string, app App) error {
 	if len(app.Environments) == 0 || len(app.Profiles) == 0 {
 		return fmt.Errorf("registry: app %q needs environments and profiles", name)
 	}
+	if err := validateEnvironments(name, app); err != nil {
+		return err
+	}
+	if err := r.validateAppPipeline(name, app); err != nil {
+		return err
+	}
+	if app.Gate != nil {
+		if err := app.Gate.Validate(); err != nil {
+			return fmt.Errorf("registry: app %q: %w", name, err)
+		}
+	}
+	if err := validatePersonas(name, app); err != nil {
+		return err
+	}
+	for pname, p := range app.Profiles {
+		if err := r.validateProfile(name, app, pname, p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateEnvironments checks that every environment is pre-production and
+// has a base URL and hosts.
+func validateEnvironments(name string, app App) error {
 	for envName, env := range app.Environments {
 		if envname.Production(envName) {
 			return fmt.Errorf("registry: app %q lists a production environment; Seamline scans pre-production only", name)
@@ -253,24 +310,32 @@ func (r Registry) validateApp(name string, app App) error {
 			return fmt.Errorf("registry: app %q environment %q needs hosts", name, envName)
 		}
 	}
-	if app.Pipeline != nil {
-		if err := app.Pipeline.validate(); err != nil {
-			return fmt.Errorf("registry: app %q: %w", name, err)
-		}
-		for _, profile := range app.Pipeline.Profiles {
-			if _, ok := app.Profiles[profile]; !ok {
-				return fmt.Errorf("registry: app %q: pipeline may request profile %q, which the app does not have", name, profile)
-			}
-		}
-		if app.Pipeline.CommitFrom == CommitFromReleaseSource && r.ReleaseSource == nil {
-			return fmt.Errorf("registry: app %q takes its commit from the release source, but the registry has no release_source", name)
+	return nil
+}
+
+// validateAppPipeline checks the app's pipeline binding, if it has one,
+// against the app's profiles and the registry's release source.
+func (r Registry) validateAppPipeline(name string, app App) error {
+	if app.Pipeline == nil {
+		return nil
+	}
+	if err := app.Pipeline.validate(); err != nil {
+		return fmt.Errorf("registry: app %q: %w", name, err)
+	}
+	for _, profile := range app.Pipeline.Profiles {
+		if _, ok := app.Profiles[profile]; !ok {
+			return fmt.Errorf("registry: app %q: pipeline may request profile %q, which the app does not have", name, profile)
 		}
 	}
-	if app.Gate != nil {
-		if err := app.Gate.Validate(); err != nil {
-			return fmt.Errorf("registry: app %q: %w", name, err)
-		}
+	if app.Pipeline.CommitFrom == CommitFromReleaseSource && r.ReleaseSource == nil {
+		return fmt.Errorf("registry: app %q takes its commit from the release source, but the registry has no release_source", name)
 	}
+	return nil
+}
+
+// validatePersonas checks that each persona identity belongs to a listed
+// persona and to no other, and that an app with personas has a canary path.
+func validatePersonas(name string, app App) error {
 	identities := map[string]string{}
 	for persona, identity := range app.PersonaIdentities {
 		if !slices.Contains(app.Personas, persona) || identity == "" {
@@ -284,14 +349,10 @@ func (r Registry) validateApp(name string, app App) error {
 	if len(app.Personas) > 0 && !strings.HasPrefix(app.CanaryPath, "/") {
 		return fmt.Errorf("registry: app %q has personas, so it needs a canary_path", name)
 	}
-	for pname, p := range app.Profiles {
-		if err := r.validateProfile(name, app, pname, p); err != nil {
-			return err
-		}
-	}
 	return nil
 }
 
+// validateProfile checks one profile's limits and the plugins it names.
 func (r Registry) validateProfile(name string, app App, pname string, p Profile) error {
 	if len(p.Plugins) == 0 || p.MaxRequests <= 0 || p.MaxMinutes <= 0 {
 		return fmt.Errorf("registry: app %q profile %q needs plugins, max_requests and max_minutes", name, pname)
@@ -398,6 +459,7 @@ const (
 // GitHubIssuer is the issuer of GitHub Actions workload tokens.
 const GitHubIssuer = "https://token.actions.githubusercontent.com"
 
+// validate reports the first problem in the pipeline binding.
 func (p Pipeline) validate() error {
 	if !strings.HasPrefix(p.Issuer, "https://") && !strings.HasPrefix(p.Issuer, "http://") {
 		return errors.New("pipeline needs an issuer URL")
@@ -432,17 +494,24 @@ func (p Pipeline) validate() error {
 		return errors.New("pipeline sets both commit_claim and commit_from release_source; choose one")
 	}
 	if p.Issuer == GitHubIssuer {
-		if p.CommitFrom == CommitFromReleaseSource {
-			return errors.New("a GitHub pipeline's token names its commit; commit_from release_source would only weaken it")
-		}
-		// A repository name can be renamed or re-registered by someone
-		// else; its numeric ID cannot.
-		if len(p.Match["repository_id"]) == 0 {
-			return errors.New("a GitHub pipeline must match on repository_id")
-		}
-		if len(p.Match["ref"]) == 0 && len(p.Match["environment"]) == 0 {
-			return errors.New("a GitHub pipeline must match on ref or environment, or any branch and any pull request could request a scan")
-		}
+		return p.validateGitHub()
+	}
+	return nil
+}
+
+// validateGitHub applies the extra rules for a pipeline whose tokens come
+// from GitHub Actions.
+func (p Pipeline) validateGitHub() error {
+	if p.CommitFrom == CommitFromReleaseSource {
+		return errors.New("a GitHub pipeline's token names its commit; commit_from release_source would only weaken it")
+	}
+	// A repository name can be renamed or re-registered by someone
+	// else; its numeric ID cannot.
+	if len(p.Match["repository_id"]) == 0 {
+		return errors.New("a GitHub pipeline must match on repository_id")
+	}
+	if len(p.Match["ref"]) == 0 && len(p.Match["environment"]) == 0 {
+		return errors.New("a GitHub pipeline must match on ref or environment, or any branch and any pull request could request a scan")
 	}
 	return nil
 }
