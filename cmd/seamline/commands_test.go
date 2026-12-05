@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/juliedavila/seamline/internal/orchestrator"
 	"github.com/juliedavila/seamline/internal/ticket"
@@ -165,5 +166,14 @@ func TestRegistryForService(t *testing.T) {
 	_, runner, _, err = registryForService(filepath.Join(dir, "missing.json"))
 	if err == nil || runner != nil {
 		t.Errorf("missing registry: runner %v, err %v; want an error", runner, err)
+	}
+}
+
+// Claim: the service gives up on a caller that never finishes its request
+// headers, within a time that neither cuts off a slow caller nor lets a
+// stalled one hold a connection.
+func TestTheServiceLimitsHowLongACallerMayTakeToSendHeaders(t *testing.T) {
+	if headerReadLimit < time.Second || headerReadLimit > time.Minute {
+		t.Fatalf("the service waits %s for request headers", headerReadLimit)
 	}
 }

@@ -49,6 +49,11 @@ import (
 	"github.com/juliedavila/seamline/internal/ticket"
 )
 
+// headerReadLimit is how long the service waits for a caller to finish
+// sending its request headers, so a caller that stalls cannot hold a
+// connection open.
+var headerReadLimit = 10 * time.Second
+
 func main() {
 	if len(os.Args) < 2 {
 		usage()
@@ -242,7 +247,7 @@ func serve(args []string) {
 		log.Warn("run", "event", "interrupted", "run", id, "status", orchestrator.StatusError)
 	}
 	handler := &server.Server{Log: log, MaxConcurrent: *maxRuns, Orch: orch, Base: ctx}
-	srv := &http.Server{Addr: *listen, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Addr: *listen, Handler: handler, ReadHeaderTimeout: headerReadLimit}
 	log.Info("startup", "listen", *listen, "apps_with_pipeline", bound, "tls", *cert != "")
 	// SIGHUP reads the registry again, so an approval or a suppression does
 	// not cost a restart and the scans in flight. A registry that does not

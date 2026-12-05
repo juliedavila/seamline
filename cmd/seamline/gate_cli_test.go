@@ -1,12 +1,16 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/juliedavila/seamline/internal/gate"
 	"github.com/juliedavila/seamline/internal/orchestrator"
+	"github.com/juliedavila/seamline/internal/sink"
 )
 
 // Claim: "seamline gate" prints the new decision and exits with the same
@@ -108,5 +112,32 @@ func TestGateRefusesWhatItCannotJudge(t *testing.T) {
 			seamline(t, "gate", "-registry", c.registry, "-run", c.runDir, "-state", filepath.Join(t.TempDir(), "state")).
 				refused(t, c.name, c.why)
 		})
+	}
+}
+
+// Claim: a decision that a required sink refused is still printed, and the
+// command exits 1: a pass nobody recorded is not a pass a pipeline may act on.
+func TestGateFailsWhenASinkRefusesTheDecision(t *testing.T) {
+	t.Parallel()
+	var asked atomic.Int64
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(hook.Close)
+	reg := testRegistry(okScript, enforce())
+	reg.Sinks = []sink.Config{{Kind: "webhook", URL: hook.URL, SecretEnv: "SEAMLINE_TEST_HOOK_SECRET"}}
+	fx := newFixture(t, reg)
+	runDir := handRun(t, orchestrator.StatusComplete)
+	got := invocation{env: []string{"SEAMLINE_TEST_HOOK_SECRET=not-a-real-secret"}}.run(t,
+		"gate", "-registry", fx.registry, "-run", runDir, "-state", fx.state)
+	if got.code != 1 {
+		t.Errorf("exit %d, want 1\nstdout: %s\nstderr: %s", got.code, got.stdout, got.stderr)
+	}
+	if d := got.decision(t); d.Decision != gate.Pass {
+		t.Errorf("the decision printed was %q, want the pass that could not be recorded", d.Decision)
+	}
+	if asked.Load() == 0 {
+		t.Error("the sink was never asked")
 	}
 }
