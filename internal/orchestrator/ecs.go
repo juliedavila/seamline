@@ -72,7 +72,7 @@ func (r ECSRunner) aws(ctx context.Context, args ...string) ([]byte, error) {
 		if len(msg) > 400 {
 			msg = msg[:400]
 		}
-		return nil, fmt.Errorf("aws %s %s: %v: %s", args[0], args[1], err, msg)
+		return nil, fmt.Errorf("aws %s %s: %w: %s", args[0], args[1], err, msg)
 	}
 	return stdout.Bytes(), nil
 }

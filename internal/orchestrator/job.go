@@ -169,7 +169,7 @@ func writeJobFile(file string, j jobParams, pj pluginJob, jobID, openAPI string)
 	var doc any
 	_ = json.Unmarshal(raw, &doc)
 	if problems, err := spec.ValidateNamed("job", doc); err != nil || len(problems) > 0 {
-		return fmt.Errorf("the job does not match the spec: %v %s", err, strings.Join(problems, "; "))
+		return fmt.Errorf("the job does not match the spec: %w %s", err, strings.Join(problems, "; "))
 	}
 	return os.WriteFile(file, append(raw, '\n'), 0o644)
 }
@@ -255,7 +255,7 @@ func collectFindings(workDir, jobID string, all *os.File) (int, error) {
 			return n, fmt.Errorf("findings line %d is not JSON", line)
 		}
 		if problems, err := spec.ValidateNamedAsReader("finding", doc); err != nil || len(problems) > 0 {
-			return n, fmt.Errorf("findings line %d does not match the spec: %v %s", line, err, strings.Join(problems, "; "))
+			return n, fmt.Errorf("findings line %d does not match the spec: %w %s", line, err, strings.Join(problems, "; "))
 		}
 		// Two keys that differ only in case read as one field to some
 		// readers and as two to others. Whoever reads the stored finding

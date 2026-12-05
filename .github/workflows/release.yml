@@ -30,6 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the next step needs main's history
+          persist-credentials: false
       - name: The tagged commit is on main
         # Anyone who can push a tag could otherwise publish signed images
         # from a commit that was never reviewed.

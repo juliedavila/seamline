@@ -19,12 +19,12 @@ func main() {
 		os.Exit(pluginkit.ExitFailed)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), schemathesis.Timeout(k))
-	defer cancel()
 
 	summary, runErr := schemathesis.Run(ctx, k, schemathesis.Options{
 		Binary:  os.Getenv("SEAMLINE_SCHEMATHESIS_BIN"),
 		Persona: os.Getenv("SEAMLINE_PERSONA"),
 	})
+	cancel()
 	if err := k.Finish(summary); err != nil {
 		fmt.Fprintln(os.Stderr, "schemathesis:", err)
 		os.Exit(pluginkit.ExitFailed)

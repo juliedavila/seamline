@@ -20,8 +20,8 @@ func main() {
 		os.Exit(pluginkit.ExitFailed)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(k.Job.Budget.MaxMinutes)*time.Minute)
-	defer cancel()
 	summary, runErr := canary.Run(ctx, k, os.Getenv("SEAMLINE_CANARY_PATH"))
+	cancel()
 	if err := k.Finish(summary); err != nil {
 		fmt.Fprintln(os.Stderr, "canary:", err)
 		os.Exit(pluginkit.ExitFailed)

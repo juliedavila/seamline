@@ -87,7 +87,7 @@ func TestServiceCallGetsTheCredentialFromTheProxy(t *testing.T) {
 	c := clientFor(t, r.px, "run1-agent", r.ticket(nil))
 	resp, body := do(t, c, "POST", r.model.URL+"/v1/messages", map[string]string{
 		"x-api-key": "plugin-supplied", "Authorization": "Bearer plugin-supplied", "Cookie": "a=b", "anthropic-version": "2023-06-01"})
-	if resp.StatusCode != 200 || !strings.Contains(body, "ok") {
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "ok") {
 		t.Fatalf("status %d body %s", resp.StatusCode, body)
 	}
 	got := r.stub.seen[0]
@@ -128,14 +128,14 @@ func TestServiceIsNarrow(t *testing.T) {
 	}
 	// The service budget is its own.
 	for i := 0; i < 2; i++ {
-		if resp, _ := do(t, c, "POST", r.model.URL+"/v1/messages", nil); resp.StatusCode != 200 {
+		if resp, _ := do(t, c, "POST", r.model.URL+"/v1/messages", nil); resp.StatusCode != http.StatusOK {
 			t.Fatalf("call %d: status %d", i, resp.StatusCode)
 		}
 	}
 	resp, _ := do(t, c, "POST", r.model.URL+"/v1/messages", nil)
 	wantBlocked(t, resp, 429, ReasonBudgetExhausted)
 	// The target is still reachable and unaffected.
-	if resp, _ := do(t, c, "GET", r.app.URL+"/a", nil); resp.StatusCode == 403 || resp.StatusCode == 429 {
+	if resp, _ := do(t, c, "GET", r.app.URL+"/a", nil); resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
 		t.Fatalf("target request after the service budget ran out: %d", resp.StatusCode)
 	}
 }
@@ -254,7 +254,7 @@ func TestTheProxyRedactsWhatLeavesForAService(t *testing.T) {
 	// An app response, inside a tool result, inside a model request.
 	leaky := `{"model":"m","max_tokens":100,"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1",` +
 		`"content":"{\"status\":200,\"untrusted_response_body\":\"{\\\"signing_secret\\\":\\\"s3cr3t-value-123\\\",\\\"owner\\\":\\\"alice@example.test\\\",\\\"item\\\":\\\"keyboard\\\"}\"}"}]}]}`
-	if resp := post(t, c, model+"/v1/messages", leaky); resp.StatusCode != 200 {
+	if resp := post(t, c, model+"/v1/messages", leaky); resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
 	got := stub.bodies[0]

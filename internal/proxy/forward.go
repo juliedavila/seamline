@@ -24,7 +24,7 @@ import (
 // relays the request. r.URL must be absolute and its host already in scope.
 func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, j *job, hostport string) {
 	if svc := j.services[hostport]; svc != nil {
-		p.forwardService(w, r, j, svc, hostport)
+		p.forwardService(w, r, j, svc)
 		return
 	}
 	switch {
@@ -156,13 +156,13 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request, j *job) {
 	switch {
 	case j.services[hostport] != nil:
 		// A service is never tunnelled blind.
-		p.intercept(w, r, j, hostport)
+		p.intercept(w, j, hostport)
 	case !j.policy.InterceptTLS && !j.policy.AllowTunnel:
 		p.block(w, r, j, http.StatusForbidden, ReasonTunnelNotAllowed)
 	case !j.hosts[hostport]:
 		p.block(w, r, j, http.StatusForbidden, ReasonHostNotInScope)
 	case j.policy.InterceptTLS:
-		p.intercept(w, r, j, hostport)
+		p.intercept(w, j, hostport)
 	default:
 		p.tunnel(w, r, j, hostport)
 	}
@@ -170,7 +170,7 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request, j *job) {
 
 // intercept terminates the client's TLS with a certificate from the proxy's
 // CA, then treats each request inside like any other proxied request.
-func (p *Proxy) intercept(w http.ResponseWriter, r *http.Request, j *job, hostport string) {
+func (p *Proxy) intercept(w http.ResponseWriter, j *job, hostport string) {
 	host, port, _ := net.SplitHostPort(hostport)
 	hj, ok := w.(http.Hijacker)
 	if !ok {
@@ -209,7 +209,7 @@ func (p *Proxy) intercept(w http.ResponseWriter, r *http.Request, j *job, hostpo
 		ErrorLog:          log.New(io.Discard, "", 0),
 		ConnState: func(_ net.Conn, s http.ConnState) {
 			if s == http.StateClosed || s == http.StateHijacked {
-				ln.Close()
+				_ = ln.Close()
 			}
 		},
 	}

@@ -14,7 +14,7 @@ deploy/local/check.sh       # every end-to-end check; needs Docker
 scripts/check-pins.sh       # nothing unpinned was added
 ```
 
-CI runs all three, the tests with the race detector on (`go test -race ./...`), and a lint job: `gofmt`, `go vet`, `actionlint`, `shellcheck`, `staticcheck` and `govulncheck`. In `check.sh` output, a failing `guard` line means a security property broke.
+CI runs all three, the tests with the race detector on (`go test -race ./...`), and a lint job: `gofmt`, `go mod tidy -diff`, `golangci-lint` (the linters in `.golangci.yml`, with `go vet` and `staticcheck` among them), `deadcode`, `actionlint`, `zizmor`, `shellcheck` and `govulncheck`. To run the Go linters before you push: `go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run ./...`. In `check.sh` output, a failing `guard` line means a security property broke.
 
 ### Tests CI does not run
 
@@ -35,7 +35,7 @@ In CI a test that needs a tool fails when the tool is missing; it does not skip.
 - **Tests.** A new behaviour has a test. A new security property has a `guard` line in `deploy/local/check.sh` or a proof test in `internal/proof`.
 - **No new Go dependencies.** The Go code uses the standard library only. If you believe a dependency is justified, open an issue first.
 - **Pinned inputs.** Actions by commit SHA, images by digest, Python packages by hash. See [docs/supply-chain.md](docs/supply-chain.md).
-- **Formatted code.** `gofmt` and `go vet` are clean, and the rest of the lint job passes.
+- **Formatted code.** `gofmt` and `golangci-lint` are clean, and the rest of the lint job passes.
 - **Diagrams re-rendered.** The diagrams are images, because not every GitHub client renders Mermaid. Edit the source in `docs/diagrams/`, run `scripts/render-diagrams.py` (it needs Python Playwright, a local Chrome and Mermaid's browser bundle; the script's header says how), and commit the PNGs and `docs/assets/diagram-sources.sha256`. Look at each image before you commit it: the layout is automatic and can put a line where none belongs.
 - **Docs that check out.** `go test ./internal/proof` fails on a link or heading anchor that leads nowhere, a figure whose source changed without a new render, and a Go version that differs between `go.mod`, the Dockerfiles and the README.
 - **Recordings and the site.** The terminal recordings in `docs/demo.md` are made from tapes in `docs/demo/`; after changing a tape, run `docs/demo/record.sh` (it needs [VHS](https://github.com/charmbracelet/vhs) and the local stack). The docs site is built from `docs/` by the setup in `site/`: a new page needs an entry in the sidebar in `site/.vitepress/config.ts`. To see it, run `bun install && bun run dev` in `site/`.

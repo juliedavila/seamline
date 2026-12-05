@@ -1,0 +1,43 @@
+# golangci-lint runs every Go linter this repository uses in one pass.
+# CI runs it at the version named in .github/workflows/ci.yml.
+version: "2"
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - bodyclose # a response body that is never closed
+    - copyloopvar
+    - errorlint # errors compared or wrapped in a way that loses the chain
+    - exhaustive # a switch over an enum that misses a value
+    - gocritic
+    - misspell
+    - nilerr # an error checked and then dropped
+    - noctx # a request or command started without a context
+    - unconvert
+    - unparam # a parameter or result nobody uses
+    - usestdlibvars
+    - wastedassign
+  settings:
+    errcheck:
+      # Closing, removing and printing to a stream are best effort here: the
+      # error has nowhere useful to go. A close that ends a write is checked
+      # by hand where it matters.
+      exclude-functions:
+        - (io.Closer).Close
+        - (*os.File).Close
+        - (net.Conn).Close
+        - (net.Listener).Close
+        - (*net/http.Response).Body.Close
+        - os.Remove
+        - os.RemoveAll
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
+  exclusions:
+    rules:
+      # Tests and stand-ins talk to servers they started themselves. An
+      # unclosed body or a request without a context costs nothing there.
+      - path: (_test\.go|test/[^/]+\.go)$
+        linters: [bodyclose, noctx, errcheck]
+      # A test helper may take a value that is the same at every call today.
+      - path: _test\.go$
+        linters: [unparam]

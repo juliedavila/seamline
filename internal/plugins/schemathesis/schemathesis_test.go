@@ -1,6 +1,7 @@
 package schemathesis
 
 import (
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -28,7 +29,7 @@ func TestParseReport(t *testing.T) {
 	if fl.Operation != "POST /orders" || fl.Check != "not_a_server_error" || fl.Code != "ST101" || fl.Status != 500 {
 		t.Fatalf("failure: %+v", fl)
 	}
-	if fl.Method != "POST" || !strings.HasSuffix(fl.URI, "/orders") || fl.ContentType != "application/json" {
+	if fl.Method != http.MethodPost || !strings.HasSuffix(fl.URI, "/orders") || fl.ContentType != "application/json" {
 		t.Fatalf("request: %s %s (%s)", fl.Method, fl.URI, fl.ContentType)
 	}
 	if !strings.Contains(string(fl.Body), `"quantity": 0`) || !strings.Contains(string(fl.Response), "internal error") {

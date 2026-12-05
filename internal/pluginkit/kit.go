@@ -236,7 +236,11 @@ type Response struct {
 // if the proxy has none or cannot be asked.
 func proxyCA(proxy *url.URL) []byte {
 	direct := &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: 5 * time.Second}
-	resp, err := direct.Get("http://" + proxy.Host + "/.seamline/ca.pem")
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+proxy.Host+"/.seamline/ca.pem", nil)
+	if err != nil {
+		return nil
+	}
+	resp, err := direct.Do(req)
 	if err != nil {
 		return nil
 	}

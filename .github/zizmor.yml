@@ -1,0 +1,7 @@
+# zizmor audits the workflows for security mistakes. CI runs it in the lint
+# job.
+rules:
+  # The check that the workflows are well formed does not accept the "$/"
+  # spelling for an action in this repository, so the "./" spelling stays.
+  self-repository:
+    disable: true

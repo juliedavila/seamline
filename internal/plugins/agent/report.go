@@ -94,7 +94,7 @@ func (r *runner) judge(ctx context.Context, claim string, in map[string]any, p r
 	case "unauthenticated_access":
 		return unauthenticatedAccess(p, f), nil
 	case "cross_user_read":
-		param, why, err := r.crossUser(ctx, p.q, str(in, "owner_persona"), p.template, p.op, p.documented, p.resp)
+		param, why, err := r.crossUser(ctx, p.q, str(in, "owner_persona"), p.template, p.documented, p.resp)
 		if err != nil || why != "" {
 			return why, err
 		}
@@ -191,7 +191,7 @@ func (r *runner) file(f pluginkit.Finding, q request, replay *pluginkit.Response
 // reader getting the owner's exact response count.
 //
 // It returns the path parameter's name, or a reason the claim is refused.
-func (r *runner) crossUser(ctx context.Context, q request, owner, template string, op intent.Operation, documented bool, replay *pluginkit.Response) (param, why string, err error) {
+func (r *runner) crossUser(ctx context.Context, q request, owner, template string, documented bool, replay *pluginkit.Response) (param, why string, err error) {
 	segs := strings.Split(strings.Trim(template, "/"), "/")
 	last := segs[len(segs)-1]
 	concrete := strings.Split(strings.Trim(q.path, "/"), "/")

@@ -151,10 +151,10 @@ func run(args []string) {
 		die(err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	o := &orchestrator.Orchestrator{Registry: reg, Key: key, Runner: runner, OutDir: *out, StateDir: *state}
 	rec, err := o.Run(ctx, rel)
+	stop()
 	if err != nil {
 		die(err)
 	}
@@ -232,7 +232,6 @@ func serve(args []string) {
 	// SIGTERM and SIGINT cancel the runs in flight, which stops their
 	// plugins, and each run is then recorded as an error before exit.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	defer stop()
 	orch := &orchestrator.Orchestrator{Registry: reg, Key: key, Runner: runner, OutDir: *out, StateDir: *state}
 	// Runs cut off by the last stop are closed as errors before any new one.
 	closed, err := orch.RecoverInterrupted(ctx)
@@ -277,9 +276,11 @@ func serve(args []string) {
 	}
 	log.Info("shutdown", "event", "signal")
 	grace, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
 	_ = srv.Shutdown(grace)
-	if !handler.Wait(grace) {
+	done := handler.Wait(grace)
+	cancel()
+	stop()
+	if !done {
 		log.Error("shutdown", "event", "runs still in flight; they will be closed as errors at the next start")
 		os.Exit(1)
 	}

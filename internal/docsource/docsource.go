@@ -55,7 +55,7 @@ func (c Config) Validate() error {
 	if err != nil || u.Host == "" {
 		return errors.New("openapi_source needs a url")
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && loopback(u.Hostname())) {
+	if u.Scheme != "https" && (u.Scheme != "http" || !loopback(u.Hostname())) {
 		return errors.New("openapi_source url must be https (plain http is accepted only for a loopback address)")
 	}
 	if strings.Count(c.URL, "{commit}") != 1 {

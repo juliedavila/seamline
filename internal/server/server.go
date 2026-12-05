@@ -554,7 +554,7 @@ func (s *Server) findRun(runID string) (*run, *orchestrator.Record, string, erro
 	rn := s.runs[runID]
 	s.mu.Unlock()
 	var rec *orchestrator.Record
-	app := ""
+	var app string
 	switch {
 	case rn != nil:
 		app = rn.app

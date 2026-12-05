@@ -4,6 +4,7 @@
 package oidc
 
 import (
+	"context"
 	"crypto"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -175,7 +176,9 @@ func (v *Verifier) client() *http.Client {
 }
 
 // key returns the issuer's signing key with the given ID, fetching the key
-// set when the ID is unknown, at most once every ten seconds.
+// set when the ID is unknown, at most once every ten seconds. The fetched
+// set serves every caller, so no one caller's context ends the fetch; the
+// client's timeout bounds it.
 func (v *Verifier) key(kid string) (*rsa.PublicKey, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -183,7 +186,7 @@ func (v *Verifier) key(kid string) (*rsa.PublicKey, error) {
 	// again, so a key it has withdrawn stops being accepted. If the issuer
 	// cannot be reached the old set serves for up to a day.
 	if v.keys != nil && time.Since(v.fetched) > keyTTL {
-		if keys, err := FetchKeys(v.client(), v.Issuer); err == nil {
+		if keys, err := FetchKeys(context.Background(), v.client(), v.Issuer); err == nil {
 			v.keys, v.fetched = keys, time.Now()
 		} else if time.Since(v.fetched) > keyStaleLimit {
 			v.keys = nil
@@ -196,7 +199,7 @@ func (v *Verifier) key(kid string) (*rsa.PublicKey, error) {
 	if time.Since(v.fetched) < 10*time.Second && v.keys != nil {
 		return nil, errors.New("token is signed with a key the issuer does not publish")
 	}
-	keys, err := FetchKeys(v.client(), v.Issuer)
+	keys, err := FetchKeys(context.Background(), v.client(), v.Issuer)
 	if err != nil {
 		return nil, fmt.Errorf("fetch issuer keys: %w", err)
 	}
@@ -222,10 +225,19 @@ type Discovery struct {
 	JWKSURI               string `json:"jwks_uri"`
 }
 
+// get sends a GET that ends when ctx does.
+func get(ctx context.Context, c *http.Client, target string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, err
+	}
+	return c.Do(req)
+}
+
 // Discover fetches an issuer's metadata and checks it names the same issuer.
-func Discover(c *http.Client, issuer string) (Discovery, error) {
+func Discover(ctx context.Context, c *http.Client, issuer string) (Discovery, error) {
 	var d Discovery
-	resp, err := c.Get(strings.TrimRight(issuer, "/") + "/.well-known/openid-configuration")
+	resp, err := get(ctx, c, strings.TrimRight(issuer, "/")+"/.well-known/openid-configuration")
 	if err != nil {
 		return d, err
 	}
@@ -243,12 +255,12 @@ func Discover(c *http.Client, issuer string) (Discovery, error) {
 }
 
 // FetchKeys returns the issuer's RSA signing keys by key ID.
-func FetchKeys(c *http.Client, issuer string) (map[string]*rsa.PublicKey, error) {
-	d, err := Discover(c, issuer)
+func FetchKeys(ctx context.Context, c *http.Client, issuer string) (map[string]*rsa.PublicKey, error) {
+	d, err := Discover(ctx, c, issuer)
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.Get(d.JWKSURI)
+	resp, err := get(ctx, c, d.JWKSURI)
 	if err != nil {
 		return nil, err
 	}
