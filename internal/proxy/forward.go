@@ -20,6 +20,9 @@ import (
 	"time"
 )
 
+// dialLimit is how long the proxy waits to connect to a target or service.
+var dialLimit = 10 * time.Second
+
 // forward applies the job's request rules, attaches a persona's session and
 // relays the request. r.URL must be absolute and its host already in scope.
 func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, j *job, hostport string) {
@@ -282,7 +285,7 @@ func (p *Proxy) safeDial(j *job) func(ctx context.Context, network, addr string)
 			if !ipAllowed(ip, j.policy.AllowLoopback || (svc != nil && svc.loopback)) {
 				continue
 			}
-			d := net.Dialer{Timeout: 10 * time.Second}
+			d := net.Dialer{Timeout: dialLimit}
 			return d.DialContext(ctx, "tcp", netip.AddrPortFrom(ip, uint16(port)).String())
 		}
 		return nil, &blockError{reason: ReasonAddressBlocked}

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func startProxyWith(t *testing.T, opts Options, jobs ...Policy) (*Proxy, string) {
@@ -68,7 +69,7 @@ func trustingClient(t *testing.T, proxyURL, jobID, token string, roots *x509.Cer
 	return &http.Client{Transport: &http.Transport{
 		Proxy:           http.ProxyURL(u),
 		TLSClientConfig: &tls.Config{RootCAs: roots},
-	}}
+	}, Timeout: 20 * time.Second}
 }
 
 func caPool(t *testing.T, p *Proxy) *x509.CertPool {

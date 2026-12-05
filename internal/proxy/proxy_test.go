@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func hashToken(t string) string {
@@ -55,6 +56,8 @@ func clientFor(t *testing.T, proxyURL, jobID, token string) *http.Client {
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // test servers only
 		},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		// A proxy that never answers fails the test; it does not hang it.
+		Timeout: 20 * time.Second,
 	}
 }
 

@@ -44,7 +44,12 @@ func TestASlowSignInForOnePersonaDoesNotHoldTheOthers(t *testing.T) {
 		admins.Add(1)
 		go func() { defer admins.Done(); get("admin") }()
 	}
-	<-adminAsked // the broker is now holding the admin sign-in
+	select {
+	case <-adminAsked: // the broker is now holding the admin sign-in
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("the broker was never asked to sign the admin in")
+	}
 	done := make(chan int, 1)
 	go func() { done <- get("customer_basic") }()
 	select {
