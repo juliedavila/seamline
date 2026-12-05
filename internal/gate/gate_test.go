@@ -162,6 +162,17 @@ func TestWideningNeedsApproval(t *testing.T) {
 	}
 }
 
+// Claim: a stored baseline that cannot be read is an error. It is not
+// treated as a first declaration, which an approval could wave through.
+func TestAnUnreadableBaselineIsAnError(t *testing.T) {
+	i := in()
+	i.Baseline = []byte("not an OpenAPI document")
+	d := Evaluate(Policy{Mode: Enforce}, i)
+	if d.Decision != Error || !d.BlocksRelease || d.Intent.Accepted || !strings.Contains(strings.Join(d.Reasons, "; "), "the stored baseline cannot be read") {
+		t.Fatalf("unreadable baseline: %+v", d)
+	}
+}
+
 func TestFirstDeclarationAndNoDocument(t *testing.T) {
 	i := in()
 	i.Baseline = nil

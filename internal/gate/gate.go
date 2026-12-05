@@ -244,28 +244,75 @@ func Evaluate(p Policy, in Input) Decision {
 	}
 
 	// 1. Can the scan be trusted at all?
-	untrusted := ""
-	switch {
-	case in.RunStatus == "complete":
-	case in.RunStatus == "partial":
-		untrusted = "the scan stopped early, so its coverage is incomplete"
-	default:
-		untrusted = "the scan did not complete"
-		if in.RunProblem != "" {
-			untrusted += ": " + in.RunProblem
-		}
-	}
-
+	untrusted := scanProblem(in)
 	// 2. Findings, after suppressions.
+	d.weighFindings(in, d.activeSuppressions(p.Suppressions, in.Now), threshold)
+	// 3. Declared access: floor rules, then widening.
+	intentProblem := d.checkIntent(p, in)
+	// An operation nobody can be signed in to reach is not tested at all.
+	// Declaring one is the app team's to do and security's to approve, the
+	// same as widening: otherwise an empty list would switch a check off.
+	unapproved := len(d.Intent.Widened)+len(d.Intent.Untestable) > 0 && d.Intent.ApprovedBy == ""
+	// An approval covers widening. It never covers a floor rule: only the
+	// harness can change the floor.
+	// A first document has nothing to be compared with, so someone has to
+	// read it once. Otherwise losing the stored baseline (an empty volume, a
+	// different working directory) would quietly accept whatever came next.
+	firstUnapproved := d.Intent.Baseline == "first" && d.Intent.ApprovedBy == ""
+	// A document becomes the baseline only when the scan that tested the
+	// release can be trusted.
+	d.Intent.Accepted = in.Document != nil && untrusted == "" && intentProblem == "" && !unapproved && !firstUnapproved && len(d.Intent.Floor) == 0
+
+	d.UntestedPlugins = append(d.UntestedPlugins, in.Untested...)
+	sort.Strings(d.UntestedPlugins)
+
+	// 4. The decision: the worst of what was found.
+	switch {
+	case untrusted != "":
+		d.Decision = Error
+		d.Reasons = append(d.Reasons, untrusted)
+	case intentProblem != "":
+		d.Decision = Error
+		d.Reasons = append(d.Reasons, intentProblem)
+	case len(d.Intent.Floor) > 0 || len(d.Blocking) > 0:
+		d.Decision = Fail
+	case unapproved, firstUnapproved, len(d.UntestedPlugins) > 0:
+		d.Decision = Review
+	default:
+		d.Decision = Pass
+	}
+	d.explain(threshold, unapproved, firstUnapproved)
+	d.BlocksRelease = p.Mode == Enforce && d.Decision != Pass
+	return d
+}
+
+// scanProblem says why the scan cannot be trusted, or nothing if it can.
+func scanProblem(in Input) string {
+	switch in.RunStatus {
+	case "complete":
+		return ""
+	case "partial":
+		return "the scan stopped early, so its coverage is incomplete"
+	}
+	problem := "the scan did not complete"
+	if in.RunProblem != "" {
+		problem += ": " + in.RunProblem
+	}
+	return problem
+}
+
+// activeSuppressions returns the suppressions that apply now, by
+// fingerprint, and records the ones that do not.
+func (d *Decision) activeSuppressions(all []Suppression, now time.Time) map[string]Suppression {
 	active := map[string]Suppression{}
-	for _, s := range p.Suppressions {
+	for _, s := range all {
 		expires, err := time.Parse("2006-01-02", s.Expires)
 		switch {
-		case err != nil || !in.Now.Before(expires.Add(24*time.Hour)):
+		case err != nil || !now.Before(expires.Add(24*time.Hour)):
 			d.ExpiredSuppressions = append(d.ExpiredSuppressions, s)
 		// A suppression applies through the end of its expiry date, so
 		// that is where its length is measured to.
-		case expires.Add(24*time.Hour).Sub(in.Now) > MaxSuppressionDays*24*time.Hour:
+		case expires.Add(24*time.Hour).Sub(now) > MaxSuppressionDays*24*time.Hour:
 			// A suppression that runs too long is treated as not there.
 			d.ExpiredSuppressions = append(d.ExpiredSuppressions, s)
 			d.Reasons = append(d.Reasons, fmt.Sprintf("suppression %s is ignored: it runs more than %d days", s.Fingerprint, MaxSuppressionDays))
@@ -273,6 +320,12 @@ func Evaluate(p Policy, in Input) Decision {
 			active[s.Fingerprint] = s
 		}
 	}
+	return active
+}
+
+// weighFindings sets aside the suppressed findings, groups the rest into
+// flaws, and sorts each flaw into blocking or warning.
+func (d *Decision) weighFindings(in Input, active map[string]Suppression, threshold int) {
 	flaws := map[string]*Flaw{}
 	for _, f := range in.Findings {
 		if s, ok := active[f.Fingerprint]; ok {
@@ -317,70 +370,48 @@ func Evaluate(p Policy, in Input) Decision {
 			d.Warnings = append(d.Warnings, fl)
 		}
 	}
+}
 
-	// 3. Declared access: floor rules, then widening.
-	intentProblem := ""
-	if in.Document != nil {
-		doc, err := intent.Parse(in.Document)
-		if err != nil {
-			intentProblem = err.Error()
-		} else {
-			d.Intent.DocumentSHA256 = doc.SHA256
-			d.Intent.Undeclared = append(d.Intent.Undeclared, doc.Undeclared()...)
-			d.Intent.Untestable = append(d.Intent.Untestable, doc.Untestable(in.Personas)...)
-			d.Intent.Floor = append(d.Intent.Floor, floorViolations(p.Floor, doc)...)
-			d.Intent.Baseline = "first"
-			if in.Baseline != nil {
-				base, err := intent.Parse(in.Baseline)
-				if err != nil {
-					intentProblem = "the stored baseline cannot be read: " + err.Error()
-				} else {
-					d.Intent.Baseline, d.Intent.BaselineSHA256 = "previous", base.SHA256
-					diff := intent.Compare(base, doc)
-					d.Intent.Widened, d.Intent.NewOperations = diff.Widened, diff.NewOperations
-				}
-			}
-			for _, a := range p.IntentApprovals {
-				if a.DocumentSHA256 == doc.SHA256 {
-					d.Intent.ApprovedBy = a.ApprovedBy
-				}
-			}
+// checkIntent compares the release's OpenAPI document with the floor rules
+// and with the stored baseline. It returns why that could not be done, or
+// nothing.
+func (d *Decision) checkIntent(p Policy, in Input) string {
+	if in.Document == nil {
+		if len(p.Floor) > 0 {
+			return "the policy has floor rules but the release came with no OpenAPI document to check them against"
 		}
-	} else if len(p.Floor) > 0 {
-		intentProblem = "the policy has floor rules but the release came with no OpenAPI document to check them against"
+		return ""
 	}
-	// An operation nobody can be signed in to reach is not tested at all.
-	// Declaring one is the app team's to do and security's to approve, the
-	// same as widening: otherwise an empty list would switch a check off.
-	unapproved := len(d.Intent.Widened)+len(d.Intent.Untestable) > 0 && d.Intent.ApprovedBy == ""
-	// An approval covers widening. It never covers a floor rule: only the
-	// harness can change the floor.
-	// A first document has nothing to be compared with, so someone has to
-	// read it once. Otherwise losing the stored baseline (an empty volume, a
-	// different working directory) would quietly accept whatever came next.
-	firstUnapproved := d.Intent.Baseline == "first" && d.Intent.ApprovedBy == ""
-	// A document becomes the baseline only when the scan that tested the
-	// release can be trusted.
-	d.Intent.Accepted = in.Document != nil && untrusted == "" && intentProblem == "" && !unapproved && !firstUnapproved && len(d.Intent.Floor) == 0
-
-	d.UntestedPlugins = append(d.UntestedPlugins, in.Untested...)
-	sort.Strings(d.UntestedPlugins)
-
-	// 4. The decision: the worst of what was found.
-	switch {
-	case untrusted != "":
-		d.Decision = Error
-		d.Reasons = append(d.Reasons, untrusted)
-	case intentProblem != "":
-		d.Decision = Error
-		d.Reasons = append(d.Reasons, intentProblem)
-	case len(d.Intent.Floor) > 0 || len(d.Blocking) > 0:
-		d.Decision = Fail
-	case unapproved, firstUnapproved, len(d.UntestedPlugins) > 0:
-		d.Decision = Review
-	default:
-		d.Decision = Pass
+	doc, err := intent.Parse(in.Document)
+	if err != nil {
+		return err.Error()
 	}
+	problem := ""
+	d.Intent.DocumentSHA256 = doc.SHA256
+	d.Intent.Undeclared = append(d.Intent.Undeclared, doc.Undeclared()...)
+	d.Intent.Untestable = append(d.Intent.Untestable, doc.Untestable(in.Personas)...)
+	d.Intent.Floor = append(d.Intent.Floor, floorViolations(p.Floor, doc)...)
+	d.Intent.Baseline = "first"
+	if in.Baseline != nil {
+		base, err := intent.Parse(in.Baseline)
+		if err != nil {
+			problem = "the stored baseline cannot be read: " + err.Error()
+		} else {
+			d.Intent.Baseline, d.Intent.BaselineSHA256 = "previous", base.SHA256
+			diff := intent.Compare(base, doc)
+			d.Intent.Widened, d.Intent.NewOperations = diff.Widened, diff.NewOperations
+		}
+	}
+	for _, a := range p.IntentApprovals {
+		if a.DocumentSHA256 == doc.SHA256 {
+			d.Intent.ApprovedBy = a.ApprovedBy
+		}
+	}
+	return problem
+}
+
+// explain adds the reasons behind the decision, in a fixed order.
+func (d *Decision) explain(threshold int, unapproved, firstUnapproved bool) {
 	if n := len(d.Blocking); n > 0 {
 		d.Reasons = append(d.Reasons, fmt.Sprintf("%d confirmed flaw(s) at or above severity %d", n, threshold))
 	}
@@ -413,8 +444,6 @@ func Evaluate(p Policy, in Input) Decision {
 	if n := len(d.ExpiredSuppressions); n > 0 {
 		d.Reasons = append(d.Reasons, fmt.Sprintf("%d suppression(s) no longer apply", n))
 	}
-	d.BlocksRelease = p.Mode == Enforce && d.Decision != Pass
-	return d
 }
 
 func floorViolations(rules []FloorRule, doc intent.Document) []FloorViolation {

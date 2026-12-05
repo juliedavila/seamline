@@ -309,49 +309,12 @@ func (c Config) Validate() error {
 		return errors.New("config: at least one job, or a tickets section, is required")
 	}
 	for name, svc := range c.Services {
-		if !personaName.MatchString(name) {
-			return fmt.Errorf("config: service name %q is not a valid handle", name)
-		}
-		if _, _, err := net.SplitHostPort(svc.Host); err != nil {
-			return fmt.Errorf("config: service %q: host must be host:port", name)
-		}
-		if h := http.CanonicalHeaderKey(svc.Header); svc.Header == "" || svc.ValueEnv == "" || forbiddenSessionHeader[h] ||
-			strings.HasPrefix(strings.ToLower(h), strings.ToLower(ReservedHeaderPrefix)) {
-			return fmt.Errorf("config: service %q needs a usable header and a value_env", name)
-		}
-		if len(svc.PathPrefixes) == 0 {
-			return fmt.Errorf("config: service %q needs path_prefixes: a service is never a whole host", name)
-		}
-		for _, pre := range svc.PathPrefixes {
-			if !strings.HasPrefix(pre, "/") || pre == "/" {
-				return fmt.Errorf("config: service %q: path prefix %q must start with / and not be the root", name, pre)
-			}
-		}
-	}
-	if c.Tickets != nil {
-		if err := c.Tickets.validate(); err != nil {
+		if err := svc.validate(name); err != nil {
 			return err
 		}
-		for _, sc := range c.Tickets.Scopes {
-			for _, name := range sc.Services {
-				if _, ok := c.Services[name]; !ok {
-					return fmt.Errorf("config: tickets: scope %s/%s allows unknown service %q", sc.App, sc.Env, name)
-				}
-				if c.Tickets.MaxServiceRequests <= 0 {
-					return errors.New("config: tickets: max_service_requests is required when a scope allows a service")
-				}
-			}
-		}
 	}
-	for _, j := range c.Jobs {
-		for _, name := range j.Services {
-			if _, ok := c.Services[name]; !ok {
-				return fmt.Errorf("config: job %q lists unknown service %q", j.JobID, name)
-			}
-		}
-		if len(j.Services) > 0 && j.ServiceRequests <= 0 {
-			return fmt.Errorf("config: job %q lists services, so it needs service_requests", j.JobID)
-		}
+	if err := c.validateServiceUse(); err != nil {
+		return err
 	}
 	if c.Broker != nil {
 		if c.Broker.URL == "" {
@@ -381,52 +344,122 @@ func (c Config) Validate() error {
 			return fmt.Errorf("config: job %q: token is shared with another job", j.JobID)
 		}
 		tokens[j.TokenSHA256] = true
-		if len(j.AllowedHosts) == 0 {
-			return fmt.Errorf("config: job %q: allowed_hosts is required", j.JobID)
+		if err := c.validateJob(j); err != nil {
+			return err
 		}
-		for _, h := range j.AllowedHosts {
-			if _, _, err := net.SplitHostPort(h); err != nil {
-				return fmt.Errorf("config: job %q: allowed host %q must be host:port", j.JobID, h)
-			}
+	}
+	return nil
+}
+
+func (svc Service) validate(name string) error {
+	if !personaName.MatchString(name) {
+		return fmt.Errorf("config: service name %q is not a valid handle", name)
+	}
+	if _, _, err := net.SplitHostPort(svc.Host); err != nil {
+		return fmt.Errorf("config: service %q: host must be host:port", name)
+	}
+	if svc.Header == "" || svc.ValueEnv == "" || !usableHeader(svc.Header) {
+		return fmt.Errorf("config: service %q needs a usable header and a value_env", name)
+	}
+	if len(svc.PathPrefixes) == 0 {
+		return fmt.Errorf("config: service %q needs path_prefixes: a service is never a whole host", name)
+	}
+	for _, pre := range svc.PathPrefixes {
+		if !strings.HasPrefix(pre, "/") || pre == "/" {
+			return fmt.Errorf("config: service %q: path prefix %q must start with / and not be the root", name, pre)
 		}
-		for _, p := range j.DenyPaths {
-			if !strings.HasPrefix(p, "/") {
-				return fmt.Errorf("config: job %q: deny path %q must start with /", j.JobID, p)
-			}
+	}
+	return nil
+}
+
+// usableHeader reports whether a credential may be attached in this header:
+// not one the proxy manages itself, and not one of its own.
+func usableHeader(header string) bool {
+	h := http.CanonicalHeaderKey(header)
+	return h != "" && !forbiddenSessionHeader[h] && !strings.HasPrefix(strings.ToLower(h), strings.ToLower(ReservedHeaderPrefix))
+}
+
+// validateServiceUse checks that every service a ticket scope or a job
+// names exists and has a budget.
+func (c Config) validateServiceUse() error {
+	if c.Tickets != nil {
+		if err := c.Tickets.validate(); err != nil {
+			return err
 		}
-		if j.MaxRequests < 0 {
-			return fmt.Errorf("config: job %q: max_requests cannot be negative", j.JobID)
-		}
-		for name, p := range j.Personas {
-			if !personaName.MatchString(name) {
-				return fmt.Errorf("config: job %q: persona %q must be a lowercase handle", j.JobID, name)
-			}
-			switch {
-			case p.Broker && p.ValueEnv != "":
-				return fmt.Errorf("config: job %q: persona %q sets both broker and value_env", j.JobID, name)
-			case !p.Broker && p.ValueEnv == "":
-				return fmt.Errorf("config: job %q: persona %q needs value_env or broker", j.JobID, name)
-			case p.Broker && c.Broker == nil:
-				return fmt.Errorf("config: job %q: persona %q uses the broker, but no broker is configured", j.JobID, name)
-			case p.Broker && len(c.AllowedIssuers) == 0:
-				return fmt.Errorf("config: job %q: persona %q uses the broker, so allowed_issuers is required", j.JobID, name)
-			case p.Broker && (j.App == "" || j.Env == ""):
-				return fmt.Errorf("config: job %q: persona %q uses the broker, so the job needs app and env", j.JobID, name)
-			}
-			if h := http.CanonicalHeaderKey(p.Header); h == "" || forbiddenSessionHeader[h] ||
-				strings.HasPrefix(strings.ToLower(h), strings.ToLower(ReservedHeaderPrefix)) {
-				return fmt.Errorf("config: job %q: persona %q cannot use header %q", j.JobID, name, p.Header)
-			}
-			for _, h := range p.Hosts {
-				if _, _, err := net.SplitHostPort(h); err != nil {
-					return fmt.Errorf("config: job %q: persona %q host %q must be host:port", j.JobID, name, h)
+		for _, sc := range c.Tickets.Scopes {
+			for _, name := range sc.Services {
+				if _, ok := c.Services[name]; !ok {
+					return fmt.Errorf("config: tickets: scope %s/%s allows unknown service %q", sc.App, sc.Env, name)
+				}
+				if c.Tickets.MaxServiceRequests <= 0 {
+					return errors.New("config: tickets: max_service_requests is required when a scope allows a service")
 				}
 			}
 		}
-		if j.DefaultPersona != "" {
-			if _, ok := j.Personas[j.DefaultPersona]; !ok {
-				return fmt.Errorf("config: job %q: default_persona %q is not defined", j.JobID, j.DefaultPersona)
+	}
+	for _, j := range c.Jobs {
+		for _, name := range j.Services {
+			if _, ok := c.Services[name]; !ok {
+				return fmt.Errorf("config: job %q lists unknown service %q", j.JobID, name)
 			}
+		}
+		if len(j.Services) > 0 && j.ServiceRequests <= 0 {
+			return fmt.Errorf("config: job %q lists services, so it needs service_requests", j.JobID)
+		}
+	}
+	return nil
+}
+
+// validateJob checks one fixed job's hosts, paths and personas.
+func (c Config) validateJob(j Policy) error {
+	if len(j.AllowedHosts) == 0 {
+		return fmt.Errorf("config: job %q: allowed_hosts is required", j.JobID)
+	}
+	for _, h := range j.AllowedHosts {
+		if _, _, err := net.SplitHostPort(h); err != nil {
+			return fmt.Errorf("config: job %q: allowed host %q must be host:port", j.JobID, h)
+		}
+	}
+	for _, p := range j.DenyPaths {
+		if !strings.HasPrefix(p, "/") {
+			return fmt.Errorf("config: job %q: deny path %q must start with /", j.JobID, p)
+		}
+	}
+	for name, p := range j.Personas {
+		if err := c.validatePersona(j, name, p); err != nil {
+			return err
+		}
+	}
+	if j.DefaultPersona != "" {
+		if _, ok := j.Personas[j.DefaultPersona]; !ok {
+			return fmt.Errorf("config: job %q: default_persona %q is not defined", j.JobID, j.DefaultPersona)
+		}
+	}
+	return nil
+}
+
+func (c Config) validatePersona(j Policy, name string, p Persona) error {
+	if !personaName.MatchString(name) {
+		return fmt.Errorf("config: job %q: persona %q must be a lowercase handle", j.JobID, name)
+	}
+	switch {
+	case p.Broker && p.ValueEnv != "":
+		return fmt.Errorf("config: job %q: persona %q sets both broker and value_env", j.JobID, name)
+	case !p.Broker && p.ValueEnv == "":
+		return fmt.Errorf("config: job %q: persona %q needs value_env or broker", j.JobID, name)
+	case p.Broker && c.Broker == nil:
+		return fmt.Errorf("config: job %q: persona %q uses the broker, but no broker is configured", j.JobID, name)
+	case p.Broker && len(c.AllowedIssuers) == 0:
+		return fmt.Errorf("config: job %q: persona %q uses the broker, so allowed_issuers is required", j.JobID, name)
+	case p.Broker && (j.App == "" || j.Env == ""):
+		return fmt.Errorf("config: job %q: persona %q uses the broker, so the job needs app and env", j.JobID, name)
+	}
+	if !usableHeader(p.Header) {
+		return fmt.Errorf("config: job %q: persona %q cannot use header %q", j.JobID, name, p.Header)
+	}
+	for _, h := range p.Hosts {
+		if _, _, err := net.SplitHostPort(h); err != nil {
+			return fmt.Errorf("config: job %q: persona %q host %q must be host:port", j.JobID, name, h)
 		}
 	}
 	return nil
