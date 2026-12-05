@@ -102,19 +102,9 @@ func (r *runner) ownedBy(lv []level) ([]owned, error) {
 			return nil, err
 		}
 		for _, chain := range chains {
-			shared := false
-			for _, other := range r.k.Job.Personas {
-				if other == p || r.privileged[other] {
-					continue
-				}
-				has, err := r.listsChain(other, lv, chain)
-				if err != nil {
-					return nil, err
-				}
-				if has {
-					shared = true
-					break
-				}
+			shared, err := r.listedByAnother(p, lv, chain)
+			if err != nil {
+				return nil, err
 			}
 			if !shared {
 				out = append(out, owned{owner: p, chain: chain, basis: "listed only by"})
@@ -122,4 +112,22 @@ func (r *runner) ownedBy(lv []level) ([]owned, error) {
 		}
 	}
 	return out, nil
+}
+
+// listedByAnother says whether a resource that persona p lists is also
+// listed by another persona that may not read across owners.
+func (r *runner) listedByAnother(p string, lv []level, chain []string) (bool, error) {
+	for _, other := range r.k.Job.Personas {
+		if other == p || r.privileged[other] {
+			continue
+		}
+		has, err := r.listsChain(other, lv, chain)
+		if err != nil {
+			return false, err
+		}
+		if has {
+			return true, nil
+		}
+	}
+	return false, nil
 }

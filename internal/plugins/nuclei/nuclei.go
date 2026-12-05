@@ -87,13 +87,44 @@ func Run(ctx context.Context, k *pluginkit.Kit, o Options) (Summary, error) {
 		return sum, fmt.Errorf("read proxy stats: %w", err)
 	}
 
+	hits, err := scanPasses(ctx, k, o, &sum)
+	if err != nil {
+		return sum, err
+	}
+
+	// Replay and bookkeeping get their own short allowance.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	for _, h := range hits {
+		confirmed, err := reportHit(ctx, k, h)
+		if !confirmed {
+			sum.Unconfirmed++
+		}
+		if err != nil {
+			return sum, err
+		}
+	}
+
+	after, err := k.ProxyStats(ctx)
+	if err != nil {
+		return sum, fmt.Errorf("read proxy stats: %w", err)
+	}
+	err = count(&sum, k, o, before, after)
+	return sum, err
+}
+
+// hit is one match and the persona whose pass found it.
+type hit struct {
+	res     Result
+	persona string
+}
+
+// scanPasses runs the unauthenticated pass, then the persona's, and returns
+// each distinct match once, under the first pass that found it.
+func scanPasses(ctx context.Context, k *pluginkit.Kit, o Options, sum *Summary) ([]hit, error) {
 	passes := []string{""} // unauthenticated first
 	if o.Persona != "" {
 		passes = append(passes, o.Persona)
-	}
-	type hit struct {
-		res     Result
-		persona string
 	}
 	var hits []hit
 	seen := map[string]bool{}
@@ -105,7 +136,7 @@ func Run(ctx context.Context, k *pluginkit.Kit, o Options) (Summary, error) {
 		sum.Passes = append(sum.Passes, label)
 		results, err := scan(ctx, k, o, persona)
 		if err != nil {
-			return sum, fmt.Errorf("%s pass: %w", label, err)
+			return nil, fmt.Errorf("%s pass: %w", label, err)
 		}
 		for _, res := range results {
 			key := res.TemplateID + "|" + res.Method + "|" + pathOf(res.MatchedAt)
@@ -116,45 +147,40 @@ func Run(ctx context.Context, k *pluginkit.Kit, o Options) (Summary, error) {
 			hits = append(hits, hit{res, persona})
 		}
 	}
+	return hits, nil
+}
 
-	// Replay and bookkeeping get their own short allowance.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-	defer cancel()
-	for _, h := range hits {
-		path := pathOf(h.res.MatchedAt)
-		confirmed, replay := confirm(ctx, k, h.persona, h.res)
-		if !confirmed {
-			sum.Unconfirmed++
-		}
-		desc := h.res.Description
-		if desc == "" {
-			desc = h.res.Name
-		}
-		who := "without authentication"
-		if h.persona != "" {
-			who = "as persona " + h.persona
-		}
-		if err := k.Report(pluginkit.Finding{
-			Check:         h.res.TemplateID,
-			Title:         h.res.Name,
-			Description:   fmt.Sprintf("%s Matched by Nuclei template %s at %s %s, %s.", strings.TrimSpace(desc), h.res.TemplateID, h.res.Method, path, who),
-			Severity:      severityID(h.res.Severity),
-			Weakness:      h.res.Name,
-			CWE:           h.res.CWE,
-			Method:        h.res.Method,
-			Path:          path,
-			Persona:       h.persona,
-			Authenticated: h.persona != "",
-			Confirmed:     confirmed,
-		}, map[string][]byte{"exchange.txt": evidence(h.res, h.persona, replay)}); err != nil {
-			return sum, err
-		}
+// reportHit replays a match and files it as a finding. It says whether the
+// replay confirmed the match.
+func reportHit(ctx context.Context, k *pluginkit.Kit, h hit) (confirmed bool, err error) {
+	path := pathOf(h.res.MatchedAt)
+	confirmed, replay := confirm(ctx, k, h.persona, h.res)
+	desc := h.res.Description
+	if desc == "" {
+		desc = h.res.Name
 	}
+	who := "without authentication"
+	if h.persona != "" {
+		who = "as persona " + h.persona
+	}
+	return confirmed, k.Report(pluginkit.Finding{
+		Check:         h.res.TemplateID,
+		Title:         h.res.Name,
+		Description:   fmt.Sprintf("%s Matched by Nuclei template %s at %s %s, %s.", strings.TrimSpace(desc), h.res.TemplateID, h.res.Method, path, who),
+		Severity:      severityID(h.res.Severity),
+		Weakness:      h.res.Name,
+		CWE:           h.res.CWE,
+		Method:        h.res.Method,
+		Path:          path,
+		Persona:       h.persona,
+		Authenticated: h.persona != "",
+		Confirmed:     confirmed,
+	}, map[string][]byte{"exchange.txt": evidence(h.res, h.persona, replay)})
+}
 
-	after, err := k.ProxyStats(ctx)
-	if err != nil {
-		return sum, fmt.Errorf("read proxy stats: %w", err)
-	}
+// count fills in the summary's totals from the proxy's counts before and
+// after the run. It fails when the persona was refused on every request.
+func count(sum *Summary, k *pluginkit.Kit, o Options, before, after pluginkit.ProxyStats) error {
 	sum.Requests = after.Requests - before.Requests
 	sum.Findings = k.Findings()
 	if k.Job.Budget.MaxRequests > 0 && sum.Requests >= k.Job.Budget.MaxRequests {
@@ -166,10 +192,10 @@ func Run(ctx context.Context, k *pluginkit.Kit, o Options) (Summary, error) {
 		// Templates often probe paths that do not exist, so "no authenticated
 		// response" alone proves nothing. Being refused every time does.
 		if sum.Authenticated == 0 && p1.Rejected-p0.Rejected > 0 {
-			return sum, fmt.Errorf("persona %s was refused on every request; this is a coverage failure, not a clean scan", o.Persona)
+			return fmt.Errorf("persona %s was refused on every request; this is a coverage failure, not a clean scan", o.Persona)
 		}
 	}
-	return sum, nil
+	return nil
 }
 
 // scan runs one Nuclei pass and returns its matches.

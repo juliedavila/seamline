@@ -113,18 +113,9 @@ type Kit struct {
 
 // New validates the job and prepares the output directory.
 func New(plugin Plugin, cfg Config) (*Kit, error) {
-	raw, err := os.ReadFile(cfg.JobFile)
+	raw, err := readJob(cfg.JobFile)
 	if err != nil {
-		return nil, fmt.Errorf("read job: %w", err)
-	}
-	var doc any
-	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, fmt.Errorf("job is not JSON: %w", err)
-	}
-	if problems, err := spec.ValidateNamedAsReader("job", doc); err != nil {
 		return nil, err
-	} else if len(problems) > 0 {
-		return nil, fmt.Errorf("job does not match the spec: %s", strings.Join(problems, "; "))
 	}
 	k := &Kit{Plugin: plugin, cfg: cfg, outDir: filepath.Join(cfg.WorkDir, "out")}
 	if err := json.Unmarshal(raw, &k.Job); err != nil {
@@ -143,13 +134,9 @@ func New(plugin Plugin, cfg Config) (*Kit, error) {
 	k.proxy = proxyURL
 	tr := &http.Transport{Proxy: http.ProxyURL(proxyURL), TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 	if cfg.CAFile != "" {
-		pem, err := os.ReadFile(cfg.CAFile)
+		pool, err := caFilePool(cfg.CAFile)
 		if err != nil {
-			return nil, fmt.Errorf("read CA file: %w", err)
-		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(pem) {
-			return nil, errors.New("CA file holds no certificates")
+			return nil, err
 		}
 		tr.TLSClientConfig.RootCAs = pool
 	} else if pem := proxyCA(proxyURL); pem != nil {
@@ -157,25 +144,8 @@ func New(plugin Plugin, cfg Config) (*Kit, error) {
 		// The proxy is the plugin's only neighbour and already sees every
 		// request, so trusting its certificate adds nothing it could not do;
 		// and the CA is name-constrained to the hosts it intercepts.
-		pool, err := x509.SystemCertPool()
-		if err != nil || pool == nil {
-			pool = x509.NewCertPool()
-		}
-		if pool.AppendCertsFromPEM(pem) {
-			tr.TLSClientConfig.RootCAs = pool
-			// An upstream tool makes its own connections and needs the
-			// certificate as a file. Without this, a tool that verifies
-			// TLS could not reach an intercepted target at all.
-			file := filepath.Join(cfg.WorkDir, "proxy-ca.pem")
-			// The work directory may not exist yet: it is created with
-			// the output directory, further down.
-			if err := os.MkdirAll(cfg.WorkDir, 0o755); err != nil {
-				return nil, fmt.Errorf("write the proxy's CA certificate: %w", err)
-			}
-			if err := os.WriteFile(file, pem, 0o644); err != nil {
-				return nil, fmt.Errorf("write the proxy's CA certificate: %w", err)
-			}
-			k.cfg.CAFile = file
+		if err := k.trustProxyCA(tr, pem); err != nil {
+			return nil, err
 		}
 	}
 	k.client = &http.Client{
@@ -194,6 +164,64 @@ func New(plugin Plugin, cfg Config) (*Kit, error) {
 		return nil, err
 	}
 	return k, nil
+}
+
+// readJob reads the job file and checks it against the spec.
+func readJob(path string) ([]byte, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read job: %w", err)
+	}
+	var doc any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("job is not JSON: %w", err)
+	}
+	if problems, err := spec.ValidateNamedAsReader("job", doc); err != nil {
+		return nil, err
+	} else if len(problems) > 0 {
+		return nil, fmt.Errorf("job does not match the spec: %s", strings.Join(problems, "; "))
+	}
+	return raw, nil
+}
+
+// caFilePool reads the certificates in a CA file into a pool of their own.
+func caFilePool(path string) (*x509.CertPool, error) {
+	pem, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read CA file: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, errors.New("CA file holds no certificates")
+	}
+	return pool, nil
+}
+
+// trustProxyCA adds the proxy's interception CA to the system's roots for
+// the transport, and saves it as a file in the work directory.
+func (k *Kit) trustProxyCA(tr *http.Transport, pem []byte) error {
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil
+	}
+	tr.TLSClientConfig.RootCAs = pool
+	// An upstream tool makes its own connections and needs the
+	// certificate as a file. Without this, a tool that verifies
+	// TLS could not reach an intercepted target at all.
+	file := filepath.Join(k.cfg.WorkDir, "proxy-ca.pem")
+	// The work directory may not exist yet: it is created with
+	// the output directory, further down.
+	if err := os.MkdirAll(k.cfg.WorkDir, 0o755); err != nil {
+		return fmt.Errorf("write the proxy's CA certificate: %w", err)
+	}
+	if err := os.WriteFile(file, pem, 0o644); err != nil {
+		return fmt.Errorf("write the proxy's CA certificate: %w", err)
+	}
+	k.cfg.CAFile = file
+	return nil
 }
 
 // Response is what a plugin sees of a target's answer.
