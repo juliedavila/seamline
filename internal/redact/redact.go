@@ -24,16 +24,24 @@ type rule struct {
 	group int
 }
 
+// sensitiveName matches a field name that says its value is sensitive, up to
+// and including the separator before the value.
+const sensitiveName = `(?i)["']?[A-Za-z0-9_.-]*(?:passw(?:or)?d|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|authorization|session[_-]?id|cookie|credential|ssn|cvv|card[_-]?number|iban|account[_-]?number)[A-Za-z0-9_.-]*["']?\s*[:=]\s*`
+
 var rules = []rule{
 	{kind: "private-key", re: regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|\z)`)},
 	{kind: "jwt", re: regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*`)},
 	{kind: "credential", re: regexp.MustCompile(`(?i)\b(?:bearer|basic)\s+([A-Za-z0-9._~+/=-]{12,})`), group: 1},
 	{kind: "aws-key", re: regexp.MustCompile(`\b(?:AKIA|ASIA)[0-9A-Z]{16}\b`)},
 	{kind: "api-key", re: regexp.MustCompile(`\b(?:sk|pk|rk|ghp|gho|ghs|ghu|github_pat|xox[abprs])[-_][A-Za-z0-9_-]{16,}`)},
+	// A sensitive field name followed by a value in quotes. The value runs to
+	// the closing quote, so a secret with spaces in it goes whole.
+	{kind: "secret", group: 1, re: regexp.MustCompile(sensitiveName + `"((?:[^"\\\n]|\\.){3,})"`)},
+	{kind: "secret", group: 1, re: regexp.MustCompile(sensitiveName + `'([^'\n]{3,})'`)},
 	// A sensitive field name followed by its value, in JSON, a query
-	// string or a header.
+	// string or a header. Without quotes the value ends at the first space.
 	{kind: "secret", group: 1, re: regexp.MustCompile(
-		`(?i)["']?[A-Za-z0-9_.-]*(?:passw(?:or)?d|secret|token|api[_-]?key|access[_-]?key|private[_-]?key|authorization|session[_-]?id|cookie|credential|ssn|cvv|card[_-]?number|iban|account[_-]?number)[A-Za-z0-9_.-]*["']?\s*[:=]\s*["']?([^"'\s,;&}{\]\[]{3,})`)},
+		sensitiveName + `["']?([^"'\s,;&}{\]\[]{3,})`)},
 	// The password in a URL such as postgres://user:password@host/db.
 	{kind: "url-password", group: 1, re: regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@"']+:([^@\s/"']+)@`)},
 	{kind: "email", re: regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`)},

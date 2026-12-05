@@ -186,3 +186,21 @@ func TestNestingIsFollowedExactlyToTheLimit(t *testing.T) {
 		t.Errorf("past the limit the secret survived: %s", out)
 	}
 }
+
+func TestAQuotedSecretWithSpacesIsRedactedWhole(t *testing.T) {
+	cases := map[string]string{
+		`{"password":"correct horse battery"}`:    `{"password":"[redacted:secret]"}`,
+		`password="correct horse battery" user=a`: `password="[redacted:secret]" user=a`,
+		`api_key: 'one two three', next`:          `api_key: '[redacted:secret]', next`,
+		`{"token":"a \"quoted\" part"}`:           `{"token":"[redacted:secret]"}`,
+		// A value with no quotes still ends at the first space.
+		`password: hunter2 and more`: `password: [redacted:secret] and more`,
+		// A quote does not run past the end of its line.
+		"secret=\"abc\ndef\"": "secret=\"[redacted:secret]\ndef\"",
+	}
+	for in, want := range cases {
+		if got := Text(in); got != want {
+			t.Errorf("Text(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
