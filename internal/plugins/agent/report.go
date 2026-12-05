@@ -62,7 +62,7 @@ func (r *runner) report(ctx context.Context, in map[string]any) (string, bool, e
 		return r.reject(replay, "the harness blocked the replay: "+replay.BlockReason)
 	}
 
-	f := pluginkit.Finding{Title: redact.Capped(title, 200), Method: q.method, Path: template, Parameter: str(in, "parameter"),
+	f := pluginkit.Finding{Title: redact.Capped(title, 200), Method: q.method, Path: template, Parameter: redact.Capped(str(in, "parameter"), 200),
 		Persona: q.persona, Authenticated: q.persona != "",
 		Description: "Reported by the agent plugin. " + redact.Capped(str(in, "reasoning"), 1000)}
 	why, err := r.judge(ctx, claim, in, replayed{q, template, op, documented, replay}, &f)

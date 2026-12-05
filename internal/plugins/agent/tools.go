@@ -90,8 +90,9 @@ func (r *runner) execute(ctx context.Context, call ToolCall) (string, bool, erro
 			}
 			return toolError("the request could not be sent")
 		}
-		out := map[string]any{"status": resp.Status, "content_type": resp.Header.Get("Content-Type"),
-			// The application's words, as data: redacted, capped, labelled.
+		// The application's words, as data: redacted, capped, labelled. Its
+		// content type is the application's words too.
+		out := map[string]any{"status": resp.Status, "content_type": redact.Capped(resp.Header.Get("Content-Type"), 200),
 			"untrusted_response_body": redact.Capped(string(resp.Body), r.limits.BodyCap)}
 		if resp.BlockReason != "" {
 			out = map[string]any{"blocked_by_harness": resp.BlockReason}
@@ -129,7 +130,9 @@ func (r *runner) matchOperation(method, path string) (name, template string, op 
 			}
 		}
 		// The most literal template wins: /orders/export over /orders/{id}.
-		if match && literal > best {
+		// Two equally literal templates are settled by name, so a request
+		// is judged against the same operation on every run.
+		if match && (literal > best || literal == best && candidate < name) {
 			best, name, template, op, ok = literal, candidate, tmpl, o, true
 		}
 	}
