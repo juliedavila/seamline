@@ -19,18 +19,7 @@ func Field(body []byte, param, id, field string) string {
 	}
 	items, ok := v.([]any)
 	if obj, isObj := v.(map[string]any); isObj {
-		for _, key := range []string{"items", "data", "results"} {
-			if arr, isArr := obj[key].([]any); isArr {
-				items, ok = arr, true
-				break
-			}
-		}
-		if !ok {
-			if items = onlyObjectArray(obj); items != nil {
-				ok = true
-			}
-		}
-		if !ok {
+		if items, ok = listing(obj); !ok {
 			return idString(obj[field])
 		}
 	}
@@ -39,13 +28,33 @@ func Field(body []byte, param, id, field string) string {
 		if !isObj {
 			continue
 		}
-		for _, key := range []string{param, "id"} {
-			if got := idString(obj[key]); got != "" {
-				if got == id {
-					return idString(obj[field])
-				}
-				break
-			}
+		if got := itemID(obj, param); got != "" && got == id {
+			return idString(obj[field])
+		}
+	}
+	return ""
+}
+
+// listing returns the array a wrapper object holds: the one under "items",
+// "data" or "results", or else its only array of objects.
+func listing(obj map[string]any) ([]any, bool) {
+	for _, key := range []string{"items", "data", "results"} {
+		if arr, isArr := obj[key].([]any); isArr {
+			return arr, true
+		}
+	}
+	if items := onlyObjectArray(obj); items != nil {
+		return items, true
+	}
+	return nil, false
+}
+
+// itemID returns an item's ID: its param field, or its "id" field when that
+// one is empty.
+func itemID(obj map[string]any, param string) string {
+	for _, key := range []string{param, "id"} {
+		if got := idString(obj[key]); got != "" {
+			return got
 		}
 	}
 	return ""
@@ -63,15 +72,7 @@ func FromCollection(body []byte, param string) []string {
 	items, ok := v.([]any)
 	if !ok {
 		if obj, isObj := v.(map[string]any); isObj {
-			for _, key := range []string{"items", "data", "results"} {
-				if arr, isArr := obj[key].([]any); isArr {
-					items = arr
-					break
-				}
-			}
-			if items == nil {
-				items = onlyObjectArray(obj)
-			}
+			items, _ = listing(obj)
 		}
 	}
 	var out []string
@@ -81,16 +82,24 @@ func FromCollection(body []byte, param string) []string {
 		if !ok {
 			continue
 		}
-		for _, key := range []string{param, "id"} {
-			id := idString(obj[key])
-			if usable(id) && !seen[id] {
-				seen[id] = true
-				out = append(out, id)
-				break
-			}
+		if id := newID(obj, param, seen); id != "" {
+			seen[id] = true
+			out = append(out, id)
 		}
 	}
 	return out
+}
+
+// newID returns the first of an item's param and "id" fields that holds a
+// usable ID not seen before, or "".
+func newID(obj map[string]any, param string, seen map[string]bool) string {
+	for _, key := range []string{param, "id"} {
+		id := idString(obj[key])
+		if usable(id) && !seen[id] {
+			return id
+		}
+	}
+	return ""
 }
 
 // onlyObjectArray returns the one field of obj that is an array of objects.

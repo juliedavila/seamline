@@ -136,27 +136,11 @@ var tools = []ToolDef{
 
 // Run drives the model until it finishes or a limit stops it.
 func Run(ctx context.Context, k *pluginkit.Kit, next Next, modelAPI, modelName string, limits Limits) (Summary, error) {
-	if limits.MaxSteps <= 0 {
-		limits.MaxSteps = DefaultLimits.MaxSteps
-	}
-	if limits.MaxTokens <= 0 {
-		limits.MaxTokens = DefaultLimits.MaxTokens
-	}
-	if limits.BodyCap <= 0 {
-		limits.BodyCap = DefaultLimits.BodyCap
-	}
-	r := &runner{k: k, limits: limits, reported: map[string]bool{}, touched: map[string]bool{},
+	r := &runner{k: k, limits: limits.orDefaults(), reported: map[string]bool{}, touched: map[string]bool{},
 		sum: Summary{Plugin: Info.Name, ModelAPI: modelAPI, Model: modelName,
 			Note: "A clean agent run is not evidence of coverage."}}
-	if k.Job.Target.OpenAPI != "" {
-		raw, err := os.ReadFile(k.Job.Target.OpenAPI)
-		if err != nil {
-			return r.fail(fmt.Errorf("read the OpenAPI document: %w", err))
-		}
-		if r.doc, err = intent.Parse(raw); err != nil {
-			return r.fail(err)
-		}
-		r.hasDoc = true
+	if err := r.readDocument(); err != nil {
+		return r.fail(err)
 	}
 	transcript, err := os.Create(k.WorkDir() + "/out/agent-transcript.jsonl")
 	if err != nil {
@@ -166,13 +150,12 @@ func Run(ctx context.Context, k *pluginkit.Kit, next Next, modelAPI, modelName s
 	r.log = json.NewEncoder(transcript)
 
 	system := r.systemPrompt()
-	history := []Message{{Role: "user", Text: "Begin. Use the tools; reply without a tool call when you are finished."}}
-	idle, pressed := 0, false
+	talk := &conversation{history: []Message{{Role: "user", Text: "Begin. Use the tools; reply without a tool call when you are finished."}}}
 	for {
 		if ctx.Err() != nil {
 			return r.stop(StopTime)
 		}
-		reply, err := next(ctx, system, tools, history)
+		reply, err := next(ctx, system, tools, talk.history)
 		if err != nil {
 			if ctx.Err() != nil {
 				return r.stop(StopTime)
@@ -187,45 +170,14 @@ func Run(ctx context.Context, k *pluginkit.Kit, next Next, modelAPI, modelName s
 
 		if len(reply.Calls) == 0 {
 			// Finished, or talking instead of acting.
-			switch untested := r.untested(); {
-			case r.sum.Steps == 0 && idle >= 1:
-				return r.stop(StopNoAction)
-			case r.sum.Steps == 0:
-				// Models sometimes need one nudge; more is not progress.
-				idle++
-				history = append(history, Message{Role: "assistant", Text: reply.Text},
-					Message{Role: "user", Text: "Use the http_request tool to test the application, or reply DONE if there is nothing to test."})
-			case !pressed && len(untested) > 0 && r.sum.Steps < r.limits.MaxSteps:
-				// It stopped with operations it never touched. Say so once;
-				// if it still says it is done, it is done.
-				pressed = true
-				history = append(history, Message{Role: "assistant", Text: reply.Text},
-					Message{Role: "user", Text: fmt.Sprintf("You have not yet sent a request to these operations: %s. You have %d steps left. Test them, and report anything suspect, or reply DONE if you have nothing more to try.",
-						strings.Join(untested, "; "), r.limits.MaxSteps-r.sum.Steps)})
-			default:
-				return r.stop(StopDone)
+			if stopped := r.answerIdle(talk, reply.Text); stopped != "" {
+				return r.stop(stopped)
 			}
 			continue
 		}
-		var results []ToolResult
-		stopped := ""
-		for _, call := range reply.Calls {
-			if r.sum.Steps >= r.limits.MaxSteps {
-				stopped = StopSteps
-				results = append(results, ToolResult{ID: call.ID, Content: `{"error":"step limit reached"}`, IsError: true})
-				continue
-			}
-			r.sum.Steps++
-			content, isErr, err := r.execute(ctx, call)
-			if errors.Is(err, pluginkit.ErrBudget) {
-				stopped = StopBudget
-				content, isErr = `{"error":"request budget exhausted"}`, true
-			} else if err != nil {
-				return r.fail(err)
-			}
-			results = append(results, ToolResult{ID: call.ID, Content: content, IsError: isErr})
-			input, _ := json.Marshal(call.Input)
-			r.record("tool", map[string]any{"name": call.Name, "input": redact.Capped(string(input), 1000), "result": json.RawMessage(content)})
+		results, stopped, err := r.executeAll(ctx, reply.Calls)
+		if err != nil {
+			return r.fail(err)
 		}
 		if stopped != "" {
 			return r.stop(stopped)
@@ -233,10 +185,97 @@ func Run(ctx context.Context, k *pluginkit.Kit, next Next, modelAPI, modelName s
 		if r.sum.InputTokens+r.sum.OutputTokens >= r.limits.MaxTokens {
 			return r.stop(StopTokens)
 		}
-		history = append(history, Message{Role: "assistant", Text: reply.Text, Calls: reply.Calls},
+		talk.history = append(talk.history, Message{Role: "assistant", Text: reply.Text, Calls: reply.Calls},
 			// The model is told where it stands, so it can pace itself.
 			Message{Role: "user", Results: results, Text: fmt.Sprintf("Steps used: %d of %d.", r.sum.Steps, r.limits.MaxSteps)})
 	}
+}
+
+// orDefaults fills any limit left at zero from DefaultLimits.
+func (l Limits) orDefaults() Limits {
+	if l.MaxSteps <= 0 {
+		l.MaxSteps = DefaultLimits.MaxSteps
+	}
+	if l.MaxTokens <= 0 {
+		l.MaxTokens = DefaultLimits.MaxTokens
+	}
+	if l.BodyCap <= 0 {
+		l.BodyCap = DefaultLimits.BodyCap
+	}
+	return l
+}
+
+// readDocument loads the job's OpenAPI document, when it names one.
+func (r *runner) readDocument() error {
+	if r.k.Job.Target.OpenAPI == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(r.k.Job.Target.OpenAPI)
+	if err != nil {
+		return fmt.Errorf("read the OpenAPI document: %w", err)
+	}
+	if r.doc, err = intent.Parse(raw); err != nil {
+		return err
+	}
+	r.hasDoc = true
+	return nil
+}
+
+// conversation is what has been said to and by the model, and how it has
+// been prompted when it answered without using a tool.
+type conversation struct {
+	history []Message
+	idle    int  // nudges given before the model's first step
+	pressed bool // the model was told once which operations it left untested
+}
+
+// answerIdle handles a reply that used no tool. It adds a prompt to the
+// conversation when one is due, or returns the reason the run stops.
+func (r *runner) answerIdle(talk *conversation, text string) (stopped string) {
+	switch untested := r.untested(); {
+	case r.sum.Steps == 0 && talk.idle >= 1:
+		return StopNoAction
+	case r.sum.Steps == 0:
+		// Models sometimes need one nudge; more is not progress.
+		talk.idle++
+		talk.history = append(talk.history, Message{Role: "assistant", Text: text},
+			Message{Role: "user", Text: "Use the http_request tool to test the application, or reply DONE if there is nothing to test."})
+	case !talk.pressed && len(untested) > 0 && r.sum.Steps < r.limits.MaxSteps:
+		// It stopped with operations it never touched. Say so once;
+		// if it still says it is done, it is done.
+		talk.pressed = true
+		talk.history = append(talk.history, Message{Role: "assistant", Text: text},
+			Message{Role: "user", Text: fmt.Sprintf("You have not yet sent a request to these operations: %s. You have %d steps left. Test them, and report anything suspect, or reply DONE if you have nothing more to try.",
+				strings.Join(untested, "; "), r.limits.MaxSteps-r.sum.Steps)})
+	default:
+		return StopDone
+	}
+	return ""
+}
+
+// executeAll runs the tool calls of one reply, in order, and returns what
+// the model is told for each. stopped is set when the step limit or the
+// request budget was reached on the way.
+func (r *runner) executeAll(ctx context.Context, calls []ToolCall) (results []ToolResult, stopped string, err error) {
+	for _, call := range calls {
+		if r.sum.Steps >= r.limits.MaxSteps {
+			stopped = StopSteps
+			results = append(results, ToolResult{ID: call.ID, Content: `{"error":"step limit reached"}`, IsError: true})
+			continue
+		}
+		r.sum.Steps++
+		content, isErr, err := r.execute(ctx, call)
+		if errors.Is(err, pluginkit.ErrBudget) {
+			stopped = StopBudget
+			content, isErr = `{"error":"request budget exhausted"}`, true
+		} else if err != nil {
+			return nil, "", err
+		}
+		results = append(results, ToolResult{ID: call.ID, Content: content, IsError: isErr})
+		input, _ := json.Marshal(call.Input)
+		r.record("tool", map[string]any{"name": call.Name, "input": redact.Capped(string(input), 1000), "result": json.RawMessage(content)})
+	}
+	return results, stopped, nil
 }
 
 // untested lists the documented operations no request has been sent to.

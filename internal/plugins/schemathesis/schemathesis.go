@@ -104,26 +104,7 @@ func Run(ctx context.Context, k *pluginkit.Kit, o Options) (Summary, error) {
 	if err := os.RemoveAll(reportDir); err != nil {
 		return sum, err
 	}
-	// No --max-time: with it Schemathesis keeps fuzzing until the time is
-	// used up. The run is bounded by examples per operation, and the caller's
-	// context enforces the job's time budget.
-	args := []string{"run", k.Job.Target.OpenAPI,
-		"--url", k.Job.Target.BaseURL,
-		"--proxy", k.ProxyURL(),
-		"--checks", "not_a_server_error",
-		"--max-examples", strconv.Itoa(o.MaxExamples),
-		"--request-timeout", "10",
-		"--seed", "1",
-		"--report", "ndjson",
-		"--report-dir", reportDir,
-	}
-	if o.Persona != "" {
-		args = append(args, "-H", pluginkit.PersonaHeader+": "+o.Persona)
-	}
-	if ca := k.CAFile(); ca != "" {
-		args = append(args, "--tls-verify", ca)
-	}
-	cmd := exec.CommandContext(ctx, o.Binary, args...)
+	cmd := exec.CommandContext(ctx, o.Binary, toolArgs(k, o, reportDir)...)
 	// The tool gets its proxy from --proxy only. Proxy variables inherited
 	// from the environment could send traffic somewhere else.
 	cmd.Env = cleanEnv(os.Environ())
@@ -131,19 +112,7 @@ func Run(ctx context.Context, k *pluginkit.Kit, o Options) (Summary, error) {
 	cmd.Stdout, cmd.Stderr = &output, &output
 	runErr := cmd.Run()
 
-	// Schemathesis exits non-zero when it finds failures, so the report, not
-	// the exit code, says whether the run happened.
-	files, _ := filepath.Glob(filepath.Join(reportDir, "*.ndjson"))
-	if len(files) == 0 {
-		return sum, fmt.Errorf("schemathesis produced no report (%v): %s", runErr, tail(output.String(), 600))
-	}
-	sort.Strings(files)
-	f, err := os.Open(files[len(files)-1])
-	if err != nil {
-		return sum, err
-	}
-	defer f.Close()
-	rep, err := ParseReport(f)
+	rep, err := latestReport(reportDir, runErr, &output)
 	if err != nil {
 		return sum, err
 	}
@@ -164,9 +133,67 @@ func Run(ctx context.Context, k *pluginkit.Kit, o Options) (Summary, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
 
+	if err := reportFailures(ctx, k, o, rep.Failures, &sum); err != nil {
+		return sum, err
+	}
+
+	after, err := k.ProxyStats(ctx)
+	if err != nil {
+		return sum, fmt.Errorf("read proxy stats: %w", err)
+	}
+	err = count(&sum, k, o, before, after)
+	return sum, err
+}
+
+// toolArgs builds the Schemathesis command line for a run.
+func toolArgs(k *pluginkit.Kit, o Options, reportDir string) []string {
+	// No --max-time: with it Schemathesis keeps fuzzing until the time is
+	// used up. The run is bounded by examples per operation, and the caller's
+	// context enforces the job's time budget.
+	args := []string{"run", k.Job.Target.OpenAPI,
+		"--url", k.Job.Target.BaseURL,
+		"--proxy", k.ProxyURL(),
+		"--checks", "not_a_server_error",
+		"--max-examples", strconv.Itoa(o.MaxExamples),
+		"--request-timeout", "10",
+		"--seed", "1",
+		"--report", "ndjson",
+		"--report-dir", reportDir,
+	}
+	if o.Persona != "" {
+		args = append(args, "-H", pluginkit.PersonaHeader+": "+o.Persona)
+	}
+	if ca := k.CAFile(); ca != "" {
+		args = append(args, "--tls-verify", ca)
+	}
+	return args
+}
+
+// latestReport reads the newest report the tool left in reportDir. runErr
+// and output are how the tool ended and what it printed, for the error when
+// there is no report.
+func latestReport(reportDir string, runErr error, output *bytes.Buffer) (Report, error) {
+	// Schemathesis exits non-zero when it finds failures, so the report, not
+	// the exit code, says whether the run happened.
+	files, _ := filepath.Glob(filepath.Join(reportDir, "*.ndjson"))
+	if len(files) == 0 {
+		return Report{}, fmt.Errorf("schemathesis produced no report (%v): %s", runErr, tail(output.String(), 600))
+	}
+	sort.Strings(files)
+	f, err := os.Open(files[len(files)-1])
+	if err != nil {
+		return Report{}, err
+	}
+	defer f.Close()
+	return ParseReport(f)
+}
+
+// reportFailures replays each failure and files it as a finding, counting
+// in the summary the ones the replay did not confirm.
+func reportFailures(ctx context.Context, k *pluginkit.Kit, o Options, failures []Failure, sum *Summary) error {
 	// One finding per operation and check, however many inputs triggered it.
 	seen := map[string]bool{}
-	for _, fl := range rep.Failures {
+	for _, fl := range failures {
 		key := fl.Operation + "|" + fl.Check
 		if seen[key] {
 			continue
@@ -191,14 +218,16 @@ func Run(ctx context.Context, k *pluginkit.Kit, o Options) (Summary, error) {
 			Authenticated: o.Persona != "",
 			Confirmed:     confirmed,
 		}, map[string][]byte{"exchange.txt": evidence(fl, replay)}); err != nil {
-			return sum, err
+			return err
 		}
 	}
+	return nil
+}
 
-	after, err := k.ProxyStats(ctx)
-	if err != nil {
-		return sum, fmt.Errorf("read proxy stats: %w", err)
-	}
+// count fills in the summary's totals from the proxy's counts before and
+// after the run. It fails when the persona never got an authenticated
+// response in a run that was otherwise complete.
+func count(sum *Summary, k *pluginkit.Kit, o Options, before, after pluginkit.ProxyStats) error {
 	sum.Requests = after.Requests - before.Requests
 	sum.Findings = k.Findings()
 	if k.Job.Budget.MaxRequests > 0 && sum.Requests >= k.Job.Budget.MaxRequests {
@@ -207,10 +236,10 @@ func Run(ctx context.Context, k *pluginkit.Kit, o Options) (Summary, error) {
 	if o.Persona != "" {
 		sum.Authenticated = after.Personas[o.Persona].Authenticated - before.Personas[o.Persona].Authenticated
 		if sum.Authenticated == 0 && !sum.Partial {
-			return sum, fmt.Errorf("persona %s never received an authenticated response; this is a coverage failure, not a clean scan", o.Persona)
+			return fmt.Errorf("persona %s never received an authenticated response; this is a coverage failure, not a clean scan", o.Persona)
 		}
 	}
-	return sum, nil
+	return nil
 }
 
 // confirm replays the failing request once. A finding is confirmed only if
@@ -335,33 +364,39 @@ func (b *b64) bytes() []byte {
 	return out
 }
 
+// recordedCheck is one check's outcome in a scenario's record.
+type recordedCheck struct {
+	Name        string `json:"name"`
+	Status      string `json:"status"`
+	FailureInfo struct {
+		Failure struct {
+			Code      string `json:"code"`
+			Title     string `json:"title"`
+			Operation string `json:"operation"`
+		} `json:"failure"`
+	} `json:"failure_info"`
+}
+
+// interaction is one request of a scenario and the answer it got.
+type interaction struct {
+	Request struct {
+		Method  string              `json:"method"`
+		URI     string              `json:"uri"`
+		Headers map[string][]string `json:"headers"`
+		Body    *b64                `json:"body"`
+	} `json:"request"`
+	Response *struct {
+		Status  int  `json:"status_code"`
+		Content *b64 `json:"content"`
+	} `json:"response"`
+}
+
 func scenarioFailures(raw json.RawMessage) []Failure {
 	var v struct {
 		Recorder struct {
-			Label  string `json:"label"`
-			Checks map[string][]struct {
-				Name        string `json:"name"`
-				Status      string `json:"status"`
-				FailureInfo struct {
-					Failure struct {
-						Code      string `json:"code"`
-						Title     string `json:"title"`
-						Operation string `json:"operation"`
-					} `json:"failure"`
-				} `json:"failure_info"`
-			} `json:"checks"`
-			Interactions map[string]struct {
-				Request struct {
-					Method  string              `json:"method"`
-					URI     string              `json:"uri"`
-					Headers map[string][]string `json:"headers"`
-					Body    *b64                `json:"body"`
-				} `json:"request"`
-				Response *struct {
-					Status  int  `json:"status_code"`
-					Content *b64 `json:"content"`
-				} `json:"response"`
-			} `json:"interactions"`
+			Label        string                     `json:"label"`
+			Checks       map[string][]recordedCheck `json:"checks"`
+			Interactions map[string]interaction     `json:"interactions"`
 		} `json:"recorder"`
 	}
 	if json.Unmarshal(raw, &v) != nil {
@@ -382,31 +417,37 @@ func scenarioFailures(raw json.RawMessage) []Failure {
 			if !ok || in.Response == nil {
 				continue
 			}
-			fl := Failure{
-				Operation: v.Recorder.Label, Check: c.Name,
-				Code: c.FailureInfo.Failure.Code, Title: c.FailureInfo.Failure.Title,
-				Method: in.Request.Method, URI: in.Request.URI, Body: in.Request.Body.bytes(),
-				Status: in.Response.Status, Response: in.Response.Content.bytes(),
-			}
-			for name, values := range in.Request.Headers {
-				if strings.EqualFold(name, "Content-Type") && len(values) > 0 {
-					fl.ContentType = values[0]
-				}
-			}
-			// A stateful scenario's label is not an operation. Prefer the
-			// operation the failed check names, then fall back to the
-			// request itself.
-			if op := c.FailureInfo.Failure.Operation; isOperation(op) {
-				fl.Operation = op
-			} else if !isOperation(fl.Operation) {
-				if u, err := url.Parse(fl.URI); err == nil {
-					fl.Operation = fl.Method + " " + u.Path
-				}
-			}
-			out = append(out, fl)
+			out = append(out, failureOf(v.Recorder.Label, c, in))
 		}
 	}
 	return out
+}
+
+// failureOf describes a failed check and the answered request it failed on.
+// label is the scenario's label.
+func failureOf(label string, c recordedCheck, in interaction) Failure {
+	fl := Failure{
+		Operation: label, Check: c.Name,
+		Code: c.FailureInfo.Failure.Code, Title: c.FailureInfo.Failure.Title,
+		Method: in.Request.Method, URI: in.Request.URI, Body: in.Request.Body.bytes(),
+		Status: in.Response.Status, Response: in.Response.Content.bytes(),
+	}
+	for name, values := range in.Request.Headers {
+		if strings.EqualFold(name, "Content-Type") && len(values) > 0 {
+			fl.ContentType = values[0]
+		}
+	}
+	// A stateful scenario's label is not an operation. Prefer the
+	// operation the failed check names, then fall back to the
+	// request itself.
+	if op := c.FailureInfo.Failure.Operation; isOperation(op) {
+		fl.Operation = op
+	} else if !isOperation(fl.Operation) {
+		if u, err := url.Parse(fl.URI); err == nil {
+			fl.Operation = fl.Method + " " + u.Path
+		}
+	}
+	return fl
 }
 
 // isOperation reports whether s looks like "METHOD /path".
