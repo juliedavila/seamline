@@ -183,3 +183,16 @@ func TestUntestable(t *testing.T) {
 		t.Fatalf("untestable, personas unknown: %v", got)
 	}
 }
+
+// Claim: when an operation gains "*" and named personas in the same change,
+// the widening is reported once, as opened to everyone. The names add
+// nothing to "*", and listing them would read as a second, smaller change.
+func TestOpeningToEveryoneIsReportedWithoutTheNamesAddedBesideIt(t *testing.T) {
+	old := doc(nil, map[string][]string{"get /admin/users": {"admin"}})
+	now := doc(nil, map[string][]string{"get /admin/users": {"admin", "*", "support"}})
+	got := Compare(old, now)
+	want := []Change{{Kind: AnyAdded, Operation: "GET /admin/users"}}
+	if !reflect.DeepEqual(got.Widened, want) {
+		t.Fatalf("widened %+v, want %+v", got.Widened, want)
+	}
+}

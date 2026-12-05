@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -86,5 +87,23 @@ func TestConfigIsValidated(t *testing.T) {
 	}
 	if err := (Config{URL: "https://releases.example.test/v1/releases/{id}"}).Validate(); err != nil {
 		t.Error(err)
+	}
+}
+
+// Claim: a release source whose token variable is not set is an error, not
+// a refusal, and nothing is sent to the release system without the token.
+func TestLookupWithoutItsTokenSendsNothing(t *testing.T) {
+	cfg, auth := source(t, map[string]string{
+		"/v1/releases/REL-1042": `{"status":"open","component":{"name":"orders-api"},"artifact":{"commit":"abc123","version":"1.4.0"}}`,
+	})
+	for _, value := range []string{"", "  \n"} {
+		t.Setenv("RELEASES_TOKEN", value)
+		rel, err := cfg.Lookup(context.Background(), nil, "REL-1042")
+		if err == nil || errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "RELEASES_TOKEN is not set") {
+			t.Errorf("token %q: want an error naming the variable, got %+v, %v", value, rel, err)
+		}
+	}
+	if len(*auth) != 0 {
+		t.Errorf("a request was sent without the token; credentials sent: %q", *auth)
 	}
 }
