@@ -4,6 +4,7 @@ Notable changes to Seamline. Versions follow [semantic versioning](https://semve
 
 ## Unreleased
 
+- **A finding's title and description are redacted for every plugin.** The plugin kit already replaced anything that looks like a secret or personal data in evidence files. A title and a description were stored as the plugin wrote them, so the protection rested on each plugin. The kit now treats them the same way.
 - **The agent plugin redacts and caps an application's content type.** The response body was redacted and capped before the model saw it, and the `Content-Type` header was passed as the application sent it, so a long or sensitive header reached the model and the transcript. It is now treated like the body. The parameter name a model gives for a finding is redacted and capped as well.
 - **The agent plugin judges a request against the same operation on every run.** When a request fitted two templates with the same number of literal parts, such as `/orders/{id}` and `/{tenant}/export`, the choice followed map order and could change from run to run. The tie is now settled by name.
 - **A quoted secret with spaces is redacted whole.** In free text, a value in quotes under a sensitive name, such as `password="correct horse battery"`, was redacted only up to its first space, and the rest stayed in the evidence. The value is now redacted up to its closing quote. A JSON document's own fields were already redacted whole; this is for text, and for JSON nested past the depth the redactor opens. A value with no quotes still ends at the first space.

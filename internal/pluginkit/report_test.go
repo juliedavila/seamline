@@ -296,3 +296,27 @@ func TestFinishReportsASummaryItCannotWrite(t *testing.T) {
 		t.Error("Finish succeeded though summary.json could not be written")
 	}
 }
+
+// Claim: a secret or an address in a finding's title or description is
+// replaced with a marker before the finding is stored, for every plugin.
+func TestAFindingsTitleAndDescriptionAreRedacted(t *testing.T) {
+	k := offlineKit(t)
+	f := aFinding()
+	f.Title = "Debug page shows password=hunter2-swordfish"
+	f.Description = "The page greeted jane.roe@example.test by name."
+	if err := k.Report(f, nil); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(k.outDir, "findings.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leaked := range []string{"hunter2-swordfish", "jane.roe@example.test"} {
+		if strings.Contains(string(raw), leaked) {
+			t.Errorf("findings.jsonl holds %q", leaked)
+		}
+	}
+	if !strings.Contains(string(raw), "Debug page shows") || !strings.Contains(string(raw), "The page greeted") {
+		t.Errorf("the rest of the words were lost: %s", raw)
+	}
+}

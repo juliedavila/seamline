@@ -419,6 +419,9 @@ func (k *Kit) Fingerprint(f Finding) string {
 // keys are file names; they are stored under out/evidence/<fingerprint>/.
 func (k *Kit) Report(f Finding, evidence map[string][]byte) error {
 	uid := k.Fingerprint(f)
+	// A title and a description are a plugin's own words, and a plugin may
+	// quote the application in them. They get the same treatment as evidence.
+	f.Title, f.Description = redact.Text(f.Title), redact.Text(f.Description)
 	var names []any
 	for name := range evidence {
 		if name != filepath.Base(name) || name == "." || name == ".." {
