@@ -204,3 +204,17 @@ func TestAQuotedSecretWithSpacesIsRedactedWhole(t *testing.T) {
 		}
 	}
 }
+
+// Claim: after a scheme word such as Bearer, the token is what is replaced,
+// however short, and the scheme word stays.
+func TestAShortTokenAfterASchemeWordIsRedacted(t *testing.T) {
+	for in, want := range map[string]string{
+		"Authorization: Bearer abc123":    "Authorization: Bearer [redacted:secret]",
+		"authorization=Basic dXNlcjpw":    "authorization=Basic [redacted:secret]",
+		"Proxy-Authorization: Bearer xyz": "Proxy-Authorization: Bearer [redacted:secret]",
+	} {
+		if got := Text(in); got != want {
+			t.Errorf("Text(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -265,4 +266,21 @@ func TestOnlyRSASigningKeysAreUsed(t *testing.T) {
 	}
 	_, err = v.Verify(idp.token(t, a, "encryption"))
 	wantErr(t, "a token signed with an encryption key", err, "does not publish")
+}
+
+// Claim: a key set that answers with an error status is reported with that
+// status, even when its body would parse.
+func TestAKeySetThatAnswersWithAnErrorStatusIsRefused(t *testing.T) {
+	var s *httptest.Server
+	s = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/openid-configuration") {
+			_, _ = fmt.Fprintf(w, `{"issuer":%q,"jwks_uri":%q}`, s.URL, s.URL+"/keys")
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"keys":[]}`))
+	}))
+	t.Cleanup(s.Close)
+	_, err := FetchKeys(context.Background(), s.Client(), s.URL)
+	wantErr(t, "fetch keys", err, "key set returned status 503")
 }

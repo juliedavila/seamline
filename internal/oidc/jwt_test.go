@@ -189,3 +189,13 @@ func TestAnAudienceListWithoutOursIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// Claim: a token with no expiry is refused, and the reason says so.
+func TestVerifyRefusesATokenWithNoExpiryAndSaysWhy(t *testing.T) {
+	idp := realm(t, "test")
+	v := &oidc.Verifier{Issuer: idp.Issuer()}
+	_, err := v.Verify(idp.MintClaims(map[string]any{"exp": 0}, 0))
+	if err == nil || !strings.Contains(err.Error(), "no expiry") {
+		t.Fatalf("a token with no expiry: err %v, want no expiry", err)
+	}
+}
