@@ -139,24 +139,62 @@ func NewWithOptions(cfg Config, log *slog.Logger, opts Options) (*Proxy, error) 
 		p.issuers[iss] = true
 	}
 	if cfg.Broker != nil {
-		cred, err := callerauth.NewCredential(cfg.Broker.client(), callerauth.ClientOptions{LookupEnv: lookup, AWS: opts.BrokerAWS})
-		if err != nil {
+		if err := p.useBroker(cfg.Broker, lookup, opts.BrokerAWS); err != nil {
 			return nil, err
 		}
-		tlsConfig, err := cred.TLSConfig()
-		if err != nil {
-			return nil, err
-		}
-		p.brokerURL, p.brokerCred = strings.TrimRight(cfg.Broker.URL, "/"), cred
-		// The broker is control plane: reached directly, never through
-		// another proxy, and never with a job's dialer.
-		p.brokerHTTP = &http.Client{Timeout: 45 * time.Second, Transport: &http.Transport{Proxy: nil, TLSClientConfig: tlsConfig}}
 	}
 
 	p.roots, p.lookup, p.services = opts.UpstreamRoots, lookup, cfg.Services
 
+	intercepted, err := p.addFixedJobs(cfg.Jobs)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Tickets != nil {
+		hosts, err := p.useTickets(cfg.Tickets, opts.TicketKeys)
+		if err != nil {
+			return nil, err
+		}
+		intercepted = append(intercepted, hosts...)
+	}
+	hosts, err := serviceHosts(cfg.Services, lookup)
+	if err != nil {
+		return nil, err
+	}
+	intercepted = append(intercepted, hosts...)
+	if len(intercepted) > 0 {
+		ca, err := newCA(intercepted)
+		if err != nil {
+			return nil, err
+		}
+		p.ca = ca
+	}
+	return p, nil
+}
+
+// useBroker sets up the proxy's credential for the identity broker and the
+// client it reaches the broker with.
+func (p *Proxy) useBroker(cfg *BrokerConfig, lookup func(string) (string, bool), aws *sigv4.Provider) error {
+	cred, err := callerauth.NewCredential(cfg.client(), callerauth.ClientOptions{LookupEnv: lookup, AWS: aws})
+	if err != nil {
+		return err
+	}
+	tlsConfig, err := cred.TLSConfig()
+	if err != nil {
+		return err
+	}
+	p.brokerURL, p.brokerCred = strings.TrimRight(cfg.URL, "/"), cred
+	// The broker is control plane: reached directly, never through
+	// another proxy, and never with a job's dialer.
+	p.brokerHTTP = &http.Client{Timeout: 45 * time.Second, Transport: &http.Transport{Proxy: nil, TLSClientConfig: tlsConfig}}
+	return nil
+}
+
+// addFixedJobs builds the jobs listed in the configuration and returns the
+// hosts of those that intercept TLS.
+func (p *Proxy) addFixedJobs(jobs []Policy) ([]string, error) {
 	var intercepted []string
-	for _, pol := range cfg.Jobs {
+	for _, pol := range jobs {
 		j, err := p.newJob(pol)
 		if err != nil {
 			return nil, err
@@ -168,34 +206,47 @@ func NewWithOptions(cfg Config, log *slog.Logger, opts Options) (*Proxy, error) 
 		}
 		p.jobs[pol.TokenSHA256] = j
 	}
-	if cfg.Tickets != nil {
-		p.tickets, p.scopes = cfg.Tickets, map[string]TicketScope{}
-		p.ticketKeys = append(p.ticketKeys, opts.TicketKeys...)
-		for _, file := range cfg.Tickets.PublicKeyFiles {
-			key, err := ticket.LoadPublic(file)
-			if err != nil {
-				return nil, fmt.Errorf("tickets: public key %s: %w", file, err)
-			}
-			p.ticketKeys = append(p.ticketKeys, key)
+	return intercepted, nil
+}
+
+// useTickets loads the ticket verification keys and records each scope
+// under its app and environment. It returns the hosts of the scopes that
+// intercept TLS.
+func (p *Proxy) useTickets(cfg *TicketConfig, extraKeys []ed25519.PublicKey) ([]string, error) {
+	p.tickets, p.scopes = cfg, map[string]TicketScope{}
+	p.ticketKeys = append(p.ticketKeys, extraKeys...)
+	for _, file := range cfg.PublicKeyFiles {
+		key, err := ticket.LoadPublic(file)
+		if err != nil {
+			return nil, fmt.Errorf("tickets: public key %s: %w", file, err)
 		}
-		if len(p.ticketKeys) == 0 {
-			return nil, errors.New("tickets: no public key to verify tickets with")
-		}
-		for _, sc := range cfg.Tickets.Scopes {
-			for i, h := range sc.Hosts {
-				n, err := normalizeHostPort(h, "")
-				if err != nil {
-					return nil, err
-				}
-				sc.Hosts[i] = n
-				if sc.InterceptTLS {
-					intercepted = append(intercepted, n)
-				}
-			}
-			p.scopes[sc.App+"/"+sc.Env] = sc
-		}
+		p.ticketKeys = append(p.ticketKeys, key)
 	}
-	for name, svc := range cfg.Services {
+	if len(p.ticketKeys) == 0 {
+		return nil, errors.New("tickets: no public key to verify tickets with")
+	}
+	var intercepted []string
+	for _, sc := range cfg.Scopes {
+		for i, h := range sc.Hosts {
+			n, err := normalizeHostPort(h, "")
+			if err != nil {
+				return nil, err
+			}
+			sc.Hosts[i] = n
+			if sc.InterceptTLS {
+				intercepted = append(intercepted, n)
+			}
+		}
+		p.scopes[sc.App+"/"+sc.Env] = sc
+	}
+	return intercepted, nil
+}
+
+// serviceHosts checks that every service's credential is set and returns
+// the services' hosts.
+func serviceHosts(services map[string]Service, lookup func(string) (string, bool)) ([]string, error) {
+	var hosts []string
+	for name, svc := range services {
 		// Fail at startup, not on first use, if a service's credential is missing.
 		if v, ok := lookup(svc.ValueEnv); !ok || v == "" {
 			return nil, fmt.Errorf("service %q: environment variable %s is not set", name, svc.ValueEnv)
@@ -206,16 +257,9 @@ func NewWithOptions(cfg Config, log *slog.Logger, opts Options) (*Proxy, error) 
 		if err != nil {
 			return nil, err
 		}
-		intercepted = append(intercepted, n)
+		hosts = append(hosts, n)
 	}
-	if len(intercepted) > 0 {
-		ca, err := newCA(intercepted)
-		if err != nil {
-			return nil, err
-		}
-		p.ca = ca
-	}
-	return p, nil
+	return hosts, nil
 }
 
 // CACertPEM returns the interception CA certificate, or nil when no job

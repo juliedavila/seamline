@@ -261,28 +261,37 @@ func (t *TicketConfig) validate() error {
 	}
 	seen := map[string]bool{}
 	for _, sc := range t.Scopes {
-		if sc.App == "" || sc.Env == "" {
-			return errors.New("config: tickets: every scope needs app and env")
+		if err := sc.validate(seen); err != nil {
+			return err
 		}
-		if envname.Production(sc.Env) {
-			return fmt.Errorf("config: tickets: scope %s/%s is a production environment", sc.App, sc.Env)
+	}
+	return nil
+}
+
+// validate checks one ticket scope. seen holds the scopes checked before
+// it, so a second scope for the same app and environment is refused.
+func (sc TicketScope) validate(seen map[string]bool) error {
+	if sc.App == "" || sc.Env == "" {
+		return errors.New("config: tickets: every scope needs app and env")
+	}
+	if envname.Production(sc.Env) {
+		return fmt.Errorf("config: tickets: scope %s/%s is a production environment", sc.App, sc.Env)
+	}
+	if seen[sc.App+"/"+sc.Env] {
+		return fmt.Errorf("config: tickets: duplicate scope %s/%s", sc.App, sc.Env)
+	}
+	seen[sc.App+"/"+sc.Env] = true
+	if len(sc.Hosts) == 0 {
+		return fmt.Errorf("config: tickets: scope %s/%s needs hosts", sc.App, sc.Env)
+	}
+	for _, h := range sc.Hosts {
+		if _, _, err := net.SplitHostPort(h); err != nil {
+			return fmt.Errorf("config: tickets: scope %s/%s: host %q must be host:port", sc.App, sc.Env, h)
 		}
-		if seen[sc.App+"/"+sc.Env] {
-			return fmt.Errorf("config: tickets: duplicate scope %s/%s", sc.App, sc.Env)
-		}
-		seen[sc.App+"/"+sc.Env] = true
-		if len(sc.Hosts) == 0 {
-			return fmt.Errorf("config: tickets: scope %s/%s needs hosts", sc.App, sc.Env)
-		}
-		for _, h := range sc.Hosts {
-			if _, _, err := net.SplitHostPort(h); err != nil {
-				return fmt.Errorf("config: tickets: scope %s/%s: host %q must be host:port", sc.App, sc.Env, h)
-			}
-		}
-		for _, d := range sc.DenyPaths {
-			if !strings.HasPrefix(d, "/") {
-				return fmt.Errorf("config: tickets: scope %s/%s: deny path %q must start with /", sc.App, sc.Env, d)
-			}
+	}
+	for _, d := range sc.DenyPaths {
+		if !strings.HasPrefix(d, "/") {
+			return fmt.Errorf("config: tickets: scope %s/%s: deny path %q must start with /", sc.App, sc.Env, d)
 		}
 	}
 	return nil
@@ -317,37 +326,56 @@ func (c Config) Validate() error {
 		return err
 	}
 	if c.Broker != nil {
-		if c.Broker.URL == "" {
-			return errors.New("config: broker needs url")
-		}
-		if err := c.Broker.client().Validate(); err != nil {
-			return fmt.Errorf("config: %w", err)
+		if err := c.Broker.validate(); err != nil {
+			return err
 		}
 	}
 	ids := map[string]bool{}
 	tokens := map[string]bool{}
 	for i, j := range c.Jobs {
-		if j.JobID == "" {
-			return fmt.Errorf("config: jobs[%d]: job_id is required", i)
+		if err := validateJobIdentity(i, j, ids, tokens); err != nil {
+			return err
 		}
-		if j.MaxRequests <= 0 {
-			return fmt.Errorf("config: jobs[%d]: max_requests is required; a job with no limit is not accepted", i)
-		}
-		if ids[j.JobID] {
-			return fmt.Errorf("config: duplicate job_id %q", j.JobID)
-		}
-		ids[j.JobID] = true
-		if b, err := hex.DecodeString(j.TokenSHA256); err != nil || len(b) != 32 || j.TokenSHA256 != strings.ToLower(j.TokenSHA256) {
-			return fmt.Errorf("config: job %q: token_sha256 must be 64 lowercase hex characters", j.JobID)
-		}
-		if tokens[j.TokenSHA256] {
-			return fmt.Errorf("config: job %q: token is shared with another job", j.JobID)
-		}
-		tokens[j.TokenSHA256] = true
 		if err := c.validateJob(j); err != nil {
 			return err
 		}
 	}
+	return nil
+}
+
+// validate checks that the broker has a URL and one usable way to prove
+// which workload the proxy is.
+func (b BrokerConfig) validate() error {
+	if b.URL == "" {
+		return errors.New("config: broker needs url")
+	}
+	if err := b.client().Validate(); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	return nil
+}
+
+// validateJobIdentity checks a fixed job's ID, budget and token hash. ids
+// and tokens hold those of the jobs checked before it, so a repeat is
+// refused.
+func validateJobIdentity(i int, j Policy, ids, tokens map[string]bool) error {
+	if j.JobID == "" {
+		return fmt.Errorf("config: jobs[%d]: job_id is required", i)
+	}
+	if j.MaxRequests <= 0 {
+		return fmt.Errorf("config: jobs[%d]: max_requests is required; a job with no limit is not accepted", i)
+	}
+	if ids[j.JobID] {
+		return fmt.Errorf("config: duplicate job_id %q", j.JobID)
+	}
+	ids[j.JobID] = true
+	if b, err := hex.DecodeString(j.TokenSHA256); err != nil || len(b) != 32 || j.TokenSHA256 != strings.ToLower(j.TokenSHA256) {
+		return fmt.Errorf("config: job %q: token_sha256 must be 64 lowercase hex characters", j.JobID)
+	}
+	if tokens[j.TokenSHA256] {
+		return fmt.Errorf("config: job %q: token is shared with another job", j.JobID)
+	}
+	tokens[j.TokenSHA256] = true
 	return nil
 }
 
@@ -383,18 +411,8 @@ func usableHeader(header string) bool {
 // names exists and has a budget.
 func (c Config) validateServiceUse() error {
 	if c.Tickets != nil {
-		if err := c.Tickets.validate(); err != nil {
+		if err := c.validateTicketServices(); err != nil {
 			return err
-		}
-		for _, sc := range c.Tickets.Scopes {
-			for _, name := range sc.Services {
-				if _, ok := c.Services[name]; !ok {
-					return fmt.Errorf("config: tickets: scope %s/%s allows unknown service %q", sc.App, sc.Env, name)
-				}
-				if c.Tickets.MaxServiceRequests <= 0 {
-					return errors.New("config: tickets: max_service_requests is required when a scope allows a service")
-				}
-			}
 		}
 	}
 	for _, j := range c.Jobs {
@@ -405,6 +423,25 @@ func (c Config) validateServiceUse() error {
 		}
 		if len(j.Services) > 0 && j.ServiceRequests <= 0 {
 			return fmt.Errorf("config: job %q lists services, so it needs service_requests", j.JobID)
+		}
+	}
+	return nil
+}
+
+// validateTicketServices checks the tickets section, and that every service
+// a scope allows exists and has a budget.
+func (c Config) validateTicketServices() error {
+	if err := c.Tickets.validate(); err != nil {
+		return err
+	}
+	for _, sc := range c.Tickets.Scopes {
+		for _, name := range sc.Services {
+			if _, ok := c.Services[name]; !ok {
+				return fmt.Errorf("config: tickets: scope %s/%s allows unknown service %q", sc.App, sc.Env, name)
+			}
+			if c.Tickets.MaxServiceRequests <= 0 {
+				return errors.New("config: tickets: max_service_requests is required when a scope allows a service")
+			}
 		}
 	}
 	return nil
@@ -442,6 +479,23 @@ func (c Config) validatePersona(j Policy, name string, p Persona) error {
 	if !personaName.MatchString(name) {
 		return fmt.Errorf("config: job %q: persona %q must be a lowercase handle", j.JobID, name)
 	}
+	if err := c.validatePersonaSource(j, name, p); err != nil {
+		return err
+	}
+	if !usableHeader(p.Header) {
+		return fmt.Errorf("config: job %q: persona %q cannot use header %q", j.JobID, name, p.Header)
+	}
+	for _, h := range p.Hosts {
+		if _, _, err := net.SplitHostPort(h); err != nil {
+			return fmt.Errorf("config: job %q: persona %q host %q must be host:port", j.JobID, name, h)
+		}
+	}
+	return nil
+}
+
+// validatePersonaSource checks that a persona's session comes from exactly
+// one place, and that a brokered one has what the broker needs.
+func (c Config) validatePersonaSource(j Policy, name string, p Persona) error {
 	switch {
 	case p.Broker && p.ValueEnv != "":
 		return fmt.Errorf("config: job %q: persona %q sets both broker and value_env", j.JobID, name)
@@ -453,14 +507,6 @@ func (c Config) validatePersona(j Policy, name string, p Persona) error {
 		return fmt.Errorf("config: job %q: persona %q uses the broker, so allowed_issuers is required", j.JobID, name)
 	case p.Broker && (j.App == "" || j.Env == ""):
 		return fmt.Errorf("config: job %q: persona %q uses the broker, so the job needs app and env", j.JobID, name)
-	}
-	if !usableHeader(p.Header) {
-		return fmt.Errorf("config: job %q: persona %q cannot use header %q", j.JobID, name, p.Header)
-	}
-	for _, h := range p.Hosts {
-		if _, _, err := net.SplitHostPort(h); err != nil {
-			return fmt.Errorf("config: job %q: persona %q host %q must be host:port", j.JobID, name, h)
-		}
 	}
 	return nil
 }

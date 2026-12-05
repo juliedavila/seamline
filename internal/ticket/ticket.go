@@ -81,23 +81,11 @@ func Verify(keys []ed25519.PublicKey, token string, now time.Time, maxTTL time.D
 	if !Looks(token) {
 		return c, errors.New("not a ticket")
 	}
-	dot := strings.LastIndexByte(token, '.')
-	if dot <= len(prefix) {
-		return c, errors.New("ticket is malformed")
+	body, sig, err := splitSigned(token)
+	if err != nil {
+		return c, err
 	}
-	body, sigPart := token[:dot], token[dot+1:]
-	sig, err := decodeExact(sigPart)
-	if err != nil || len(sig) != ed25519.SignatureSize {
-		return c, errors.New("ticket is malformed")
-	}
-	signed := false
-	for _, k := range keys {
-		if len(k) == ed25519.PublicKeySize && ed25519.Verify(k, []byte(body), sig) {
-			signed = true
-			break
-		}
-	}
-	if !signed {
+	if !signedByAny(keys, body, sig) {
 		return c, errors.New("ticket signature is not valid")
 	}
 	payload, err := decodeExact(body[len(prefix):])
@@ -109,17 +97,47 @@ func Verify(keys []ed25519.PublicKey, token string, now time.Time, maxTTL time.D
 	if err := dec.Decode(&c); err != nil {
 		return c, errors.New("ticket claims are malformed")
 	}
+	return c, checkClaims(c, now, maxTTL)
+}
+
+// splitSigned splits a ticket into the signed body and the decoded signature.
+func splitSigned(token string) (string, []byte, error) {
+	dot := strings.LastIndexByte(token, '.')
+	if dot <= len(prefix) {
+		return "", nil, errors.New("ticket is malformed")
+	}
+	body, sigPart := token[:dot], token[dot+1:]
+	sig, err := decodeExact(sigPart)
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return "", nil, errors.New("ticket is malformed")
+	}
+	return body, sig, nil
+}
+
+// signedByAny reports whether one of the trusted keys signed the body.
+func signedByAny(keys []ed25519.PublicKey, body string, sig []byte) bool {
+	for _, k := range keys {
+		if len(k) == ed25519.PublicKeySize && ed25519.Verify(k, []byte(body), sig) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkClaims checks verified claims against the clock and the lifetime
+// cap, and that none of the required ones is missing.
+func checkClaims(c Claims, now time.Time, maxTTL time.Duration) error {
 	switch {
 	case now.Unix() >= c.Expires:
-		return c, errors.New("ticket has expired")
+		return errors.New("ticket has expired")
 	case now.Unix()+60 < c.IssuedAt:
-		return c, errors.New("ticket is not valid yet")
+		return errors.New("ticket is not valid yet")
 	case time.Duration(c.Expires-c.IssuedAt)*time.Second > maxTTL:
-		return c, fmt.Errorf("ticket lifetime exceeds the %s limit", maxTTL)
+		return fmt.Errorf("ticket lifetime exceeds the %s limit", maxTTL)
 	case c.JobID == "" || c.App == "" || c.Env == "" || len(c.Hosts) == 0 || c.MaxRequests <= 0:
-		return c, errors.New("ticket claims are incomplete")
+		return errors.New("ticket claims are incomplete")
 	}
-	return c, nil
+	return nil
 }
 
 // decodeExact decodes base64 and accepts only the one spelling Issue writes.

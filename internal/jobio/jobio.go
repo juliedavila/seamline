@@ -323,9 +323,9 @@ func Unpack(archive io.Reader, workDir string) error {
 		if h.Typeflag == tar.TypeDir {
 			continue
 		}
-		name := filepath.ToSlash(filepath.Clean(filepath.FromSlash(h.Name)))
-		if h.Typeflag != tar.TypeReg || !strings.HasPrefix(name, "out/") || strings.Contains(h.Name, "..") || filepath.IsAbs(h.Name) || strings.ContainsRune(h.Name, 0) {
-			return fmt.Errorf("output archive holds an entry that is not a plain file under out/: %q", h.Name)
+		name, err := plainOutName(h)
+		if err != nil {
+			return err
 		}
 		entries++
 		total += h.Size
@@ -333,18 +333,37 @@ func Unpack(archive io.Reader, workDir string) error {
 			return errors.New("output archive is larger than the limit")
 		}
 		dest := filepath.Join(workDir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-			return err
-		}
-		f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
-		if err != nil {
-			return err
-		}
 		// The header's size is a claim; the copy stops at the cap regardless.
-		n, err := io.Copy(f, io.LimitReader(tr, MaxOutput-total+h.Size+1))
-		f.Close()
-		if err != nil || n != h.Size {
-			return errors.New("output archive is damaged")
+		if err := writeEntry(tr, dest, h.Size, MaxOutput-total+h.Size+1); err != nil {
+			return err
 		}
 	}
+}
+
+// plainOutName returns the cleaned name of an archive entry, or an error
+// when the entry is not a regular file under out/.
+func plainOutName(h *tar.Header) (string, error) {
+	name := filepath.ToSlash(filepath.Clean(filepath.FromSlash(h.Name)))
+	if h.Typeflag != tar.TypeReg || !strings.HasPrefix(name, "out/") || strings.Contains(h.Name, "..") || filepath.IsAbs(h.Name) || strings.ContainsRune(h.Name, 0) {
+		return "", fmt.Errorf("output archive holds an entry that is not a plain file under out/: %q", h.Name)
+	}
+	return name, nil
+}
+
+// writeEntry writes one archive entry to dest. It reads at most limit bytes
+// and fails unless exactly size bytes arrive.
+func writeEntry(tr io.Reader, dest string, size, limit int64) error {
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	n, err := io.Copy(f, io.LimitReader(tr, limit))
+	f.Close()
+	if err != nil || n != size {
+		return errors.New("output archive is damaged")
+	}
+	return nil
 }

@@ -36,21 +36,10 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, j *job, hostport
 		return
 	}
 
-	persona := r.Header.Get(PersonaHeader)
-	if persona == "" {
-		persona = j.policy.DefaultPersona
-	}
-	var sess session
-	if persona != "" {
-		var ok bool
-		if sess, ok = j.sessions[persona]; !ok {
-			p.block(w, r, j, http.StatusForbidden, ReasonPersonaUnknown)
-			return
-		}
-		if len(sess.hosts) > 0 && !sess.hosts[hostport] {
-			p.block(w, r, j, http.StatusForbidden, ReasonPersonaWrongHost)
-			return
-		}
+	persona, sess, reason := j.personaFor(r, hostport)
+	if reason != "" {
+		p.block(w, r, j, http.StatusForbidden, reason)
+		return
 	}
 	sessionValue := sess.value
 	if sess.broker {
@@ -68,22 +57,7 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, j *job, hostport
 		return
 	}
 
-	out := r.Clone(r.Context())
-	out.RequestURI = ""
-	stripHopHeaders(out.Header)
-	stripReserved(out.Header)
-	// A plugin holds no credentials, so one it sends is one it should not
-	// have: a token baked into its image, or one it read from a response.
-	// They are dropped unless the scope lets that header through.
-	for _, h := range credentialHeaders {
-		if !j.passHeaders[h] {
-			out.Header.Del(h)
-		}
-	}
-	// And never for a header the harness manages, whatever the scope says.
-	for h := range j.sessionHeaders {
-		out.Header.Del(h)
-	}
+	out := j.outbound(r)
 	if persona != "" {
 		out.Header.Set(sess.header, sessionValue)
 	}
@@ -113,6 +87,57 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, j *job, hostport
 				"reason", "the response echoed the persona's session", "headers", dropped)
 		}
 	}
+	relay(w, resp)
+	p.log.Info("request", "decision", "allow", "job", j.policy.JobID, "method", r.Method,
+		"scheme", r.URL.Scheme, "host", hostport, "path", r.URL.Path, "persona", persona, "status", resp.StatusCode)
+}
+
+// personaFor picks the persona a request runs as: the one it names, or the
+// job's default. It returns the persona's session, or the reason the
+// request is blocked. An empty persona means the request goes out bare.
+func (j *job) personaFor(r *http.Request, hostport string) (string, session, string) {
+	persona := r.Header.Get(PersonaHeader)
+	if persona == "" {
+		persona = j.policy.DefaultPersona
+	}
+	var sess session
+	if persona != "" {
+		var ok bool
+		if sess, ok = j.sessions[persona]; !ok {
+			return persona, sess, ReasonPersonaUnknown
+		}
+		if len(sess.hosts) > 0 && !sess.hosts[hostport] {
+			return persona, sess, ReasonPersonaWrongHost
+		}
+	}
+	return persona, sess, ""
+}
+
+// outbound copies a plugin's request for sending to the target, without
+// the headers that must not travel: hop-by-hop headers, the harness's own,
+// and credentials.
+func (j *job) outbound(r *http.Request) *http.Request {
+	out := r.Clone(r.Context())
+	out.RequestURI = ""
+	stripHopHeaders(out.Header)
+	stripReserved(out.Header)
+	// A plugin holds no credentials, so one it sends is one it should not
+	// have: a token baked into its image, or one it read from a response.
+	// They are dropped unless the scope lets that header through.
+	for _, h := range credentialHeaders {
+		if !j.passHeaders[h] {
+			out.Header.Del(h)
+		}
+	}
+	// And never for a header the harness manages, whatever the scope says.
+	for h := range j.sessionHeaders {
+		out.Header.Del(h)
+	}
+	return out
+}
+
+// relay writes a response's headers, status and body to the client.
+func relay(w http.ResponseWriter, resp *http.Response) {
 	for k, vv := range resp.Header {
 		for _, v := range vv {
 			w.Header().Add(k, v)
@@ -120,8 +145,6 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, j *job, hostport
 	}
 	w.WriteHeader(resp.StatusCode)
 	_, _ = io.Copy(w, resp.Body)
-	p.log.Info("request", "decision", "allow", "job", j.policy.JobID, "method", r.Method,
-		"scheme", r.URL.Scheme, "host", hostport, "path", r.URL.Path, "persona", persona, "status", resp.StatusCode)
 }
 
 func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request, j *job) {
