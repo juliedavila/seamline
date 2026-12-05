@@ -16,6 +16,20 @@ When you use the release-scan Action in your own workflow, pin it to a commit of
 
 Pushing a version tag runs `.github/workflows/release.yml`, which builds each image, pushes it to this repository's container registry, and signs it. It publishes the proxy, the broker, the harness, the `seamline-io` helper and the five plugins. It does not publish the demo API, which is vulnerable on purpose.
 
+**Release 1.1.0** was built from the tag `v1.1.0`. The workflow pushed, signed and attested these nine images. Each was verified from outside the workflow: the signature against the release workflow at that exact tag, the build attestation, and the `1.1.0` image tag resolving to the digest below.
+
+| Image | Digest |
+| --- | --- |
+| `seamline-proxy` | `sha256:91341882f1a0a09764168bf752de95d5bcd838138e380a4dd39897d013e81707` |
+| `seamline-broker` | `sha256:44bb29146b4c89088b38da697b2e4a2c33605be3d53d9e12996a5e1112f0925d` |
+| `seamline-io` | `sha256:9f65f65bfef65803103823b3ecbd6be58187fce9adc3cae04a50d8cc818744f8` |
+| `seamline-harness` | `sha256:45c646dc0d233019eda39d35e3901954cd741712984886f7ad8df3a417b693cc` |
+| `seamline-plugin-canary` | `sha256:1c08de343a64043e165ae4c6e9d5a2a81492a9e1bcff4388f6bcfe4c7b51dc07` |
+| `seamline-plugin-persona-swap` | `sha256:b50868e9ddd992d60c2587ffbabe5ea81fdd30d8257595807a29cf0e44b87bb3` |
+| `seamline-plugin-agent` | `sha256:58e77cc95a1d109228a39bcb16643e74937aebaa847e9b1b5385f8eebeea3510` |
+| `seamline-plugin-schemathesis` | `sha256:67f81078d6c8e447d0f320dd2c11ea712216fb66dd37fb1cdbc67bde4e24219b` |
+| `seamline-plugin-nuclei` | `sha256:39cac519b34de5f60841a47231571d70b446949f6cc311685a72168f320e24a7` |
+
 **Release 1.0.0** was built from the tag `v1.0.0`. The workflow pushed, signed and attested these nine images. Each was verified from outside the workflow: the signature against the release workflow at that exact tag, the build attestation, and the `1.0.0` image tag resolving to the digest below.
 
 | Image | Digest |
