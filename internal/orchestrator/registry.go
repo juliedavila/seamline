@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -147,18 +148,8 @@ func LoadRegistry(file string) (Registry, error) {
 
 // Validate reports the first problem in the registry.
 func (r Registry) Validate() error {
-	u, err := url.Parse(r.ProxyURL)
-	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
-		return errors.New("registry: proxy_url must be an http(s) URL without credentials")
-	}
-	if r.Runner.Kind != "docker" && r.Runner.Kind != "exec" && r.Runner.Kind != "ecs" {
-		return errors.New(`registry: runner.kind must be "docker", "ecs" or "exec"`)
-	}
-	if c := r.Runner; c.Kind == "ecs" && (c.Region == "" || c.Cluster == "" || c.Bucket == "" || len(c.Subnets) == 0 || len(c.SecurityGroups) == 0) {
-		return errors.New("registry: the ecs runner needs region, cluster, bucket, subnets and security_groups")
-	}
-	if r.Runner.Kind == "docker" && r.Runner.Network == "" {
-		return errors.New("registry: the docker runner needs the sandbox network's name")
+	if err := r.validateRunner(); err != nil {
+		return err
 	}
 	if len(r.Apps) == 0 {
 		return errors.New("registry: at least one app is required")
@@ -173,8 +164,48 @@ func (r Registry) Validate() error {
 			return fmt.Errorf("registry: %w", err)
 		}
 	}
-	// A plugin the runner cannot start is a mistake to find now, not when
-	// the first release arrives.
+	if err := r.validateStartable(); err != nil {
+		return err
+	}
+	for name, p := range r.Plugins {
+		if len(p.Services) > 0 && p.ServiceRequests <= 0 {
+			return fmt.Errorf("registry: plugin %q uses services, so it needs service_requests", name)
+		}
+		for key := range p.Env {
+			if strings.HasPrefix(key, "SEAMLINE_PROXY") || strings.HasPrefix(key, "SEAMLINE_IO_") || key == "SEAMLINE_JOB" || key == "SEAMLINE_WORK" {
+				return fmt.Errorf("registry: plugin %q may not set %s", name, key)
+			}
+		}
+	}
+	for name, app := range r.Apps {
+		if err := r.validateApp(name, app); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r Registry) validateRunner() error {
+	u, err := url.Parse(r.ProxyURL)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
+		return errors.New("registry: proxy_url must be an http(s) URL without credentials")
+	}
+	if r.Runner.Kind != "docker" && r.Runner.Kind != "exec" && r.Runner.Kind != "ecs" {
+		return errors.New(`registry: runner.kind must be "docker", "ecs" or "exec"`)
+	}
+	if c := r.Runner; c.Kind == "ecs" && (c.Region == "" || c.Cluster == "" || c.Bucket == "" || len(c.Subnets) == 0 || len(c.SecurityGroups) == 0) {
+		return errors.New("registry: the ecs runner needs region, cluster, bucket, subnets and security_groups")
+	}
+	if r.Runner.Kind == "docker" && r.Runner.Network == "" {
+		return errors.New("registry: the docker runner needs the sandbox network's name")
+	}
+	return nil
+}
+
+// validateStartable checks that the runner can start every plugin an app
+// uses. A plugin the runner cannot start is a mistake to find now, not when
+// the first release arrives.
+func (r Registry) validateStartable() error {
 	startable := func(what string, p Plugin) error {
 		switch {
 		case r.Runner.Kind == "docker" && p.Image == "":
@@ -194,110 +225,103 @@ func (r Registry) Validate() error {
 		}
 		for pname, profile := range app.Profiles {
 			for _, pl := range profile.Plugins {
-				if p, ok := r.Plugins[pl]; ok {
-					if err := startable(fmt.Sprintf("plugin %q, in app %q profile %q,", pl, name, pname), p); err != nil {
-						return err
-					}
-				}
-			}
-		}
-	}
-	for name, p := range r.Plugins {
-		if len(p.Services) > 0 && p.ServiceRequests <= 0 {
-			return fmt.Errorf("registry: plugin %q uses services, so it needs service_requests", name)
-		}
-		for key := range p.Env {
-			if strings.HasPrefix(key, "SEAMLINE_PROXY") || strings.HasPrefix(key, "SEAMLINE_IO_") || key == "SEAMLINE_JOB" || key == "SEAMLINE_WORK" {
-				return fmt.Errorf("registry: plugin %q may not set %s", name, key)
-			}
-		}
-	}
-	for name, app := range r.Apps {
-		if len(app.Environments) == 0 || len(app.Profiles) == 0 {
-			return fmt.Errorf("registry: app %q needs environments and profiles", name)
-		}
-		for envName, env := range app.Environments {
-			if envname.Production(envName) {
-				return fmt.Errorf("registry: app %q lists a production environment; Seamline scans pre-production only", name)
-			}
-			if !strings.HasPrefix(env.BaseURL, "http://") && !strings.HasPrefix(env.BaseURL, "https://") {
-				return fmt.Errorf("registry: app %q environment %q needs a base_url", name, envName)
-			}
-			if len(env.Hosts) == 0 {
-				return fmt.Errorf("registry: app %q environment %q needs hosts", name, envName)
-			}
-		}
-		if app.Pipeline != nil {
-			if err := app.Pipeline.validate(); err != nil {
-				return fmt.Errorf("registry: app %q: %w", name, err)
-			}
-			for _, profile := range app.Pipeline.Profiles {
-				if _, ok := app.Profiles[profile]; !ok {
-					return fmt.Errorf("registry: app %q: pipeline may request profile %q, which the app does not have", name, profile)
-				}
-			}
-			if app.Pipeline.CommitFrom == CommitFromReleaseSource && r.ReleaseSource == nil {
-				return fmt.Errorf("registry: app %q takes its commit from the release source, but the registry has no release_source", name)
-			}
-		}
-		if app.Gate != nil {
-			if err := app.Gate.Validate(); err != nil {
-				return fmt.Errorf("registry: app %q: %w", name, err)
-			}
-		}
-		identities := map[string]string{}
-		for persona, identity := range app.PersonaIdentities {
-			known := false
-			for _, p := range app.Personas {
-				known = known || p == persona
-			}
-			if !known || identity == "" {
-				return fmt.Errorf("registry: app %q: persona_identities needs a non-empty identity for a persona the app lists, got %q", name, persona)
-			}
-			if other, taken := identities[identity]; taken {
-				return fmt.Errorf("registry: app %q: personas %q and %q have the same identity", name, other, persona)
-			}
-			identities[identity] = persona
-		}
-		if len(app.Personas) > 0 && !strings.HasPrefix(app.CanaryPath, "/") {
-			return fmt.Errorf("registry: app %q has personas, so it needs a canary_path", name)
-		}
-		for pname, p := range app.Profiles {
-			if len(p.Plugins) == 0 || p.MaxRequests <= 0 || p.MaxMinutes <= 0 {
-				return fmt.Errorf("registry: app %q profile %q needs plugins, max_requests and max_minutes", name, pname)
-			}
-			if p.Parallel > 1 {
-				// A plugin that changes data while another compares answers
-				// before and after would spoil the other's evidence.
-				for _, pl := range p.Plugins {
-					if r.Plugins[pl].Env[PersonaSwapWritesEnv] == "1" {
-						return fmt.Errorf("registry: app %q profile %q: plugin %q sends writes, so the profile's plugins must run one at a time (parallel 0 or 1)", name, pname, pl)
-					}
-				}
-			}
-			if p.Parallel < 0 || p.Parallel > MaxParallel {
-				return fmt.Errorf("registry: app %q profile %q: parallel must be between 0 and %d", name, pname, MaxParallel)
-			}
-			listed := map[string]bool{}
-			for _, plugin := range p.Plugins {
-				// Each plugin has one directory in a run, named after it.
-				if listed[plugin] {
-					return fmt.Errorf("registry: app %q profile %q lists plugin %q twice", name, pname, plugin)
-				}
-				listed[plugin] = true
-				def, ok := r.Plugins[plugin]
+				p, ok := r.Plugins[pl]
 				if !ok {
-					return fmt.Errorf("registry: app %q profile %q names unknown plugin %q", name, pname, plugin)
+					continue // an unknown plugin is reported with the profile
 				}
-				for _, svc := range def.Services {
-					allowed := false
-					for _, a := range app.AllowServices {
-						allowed = allowed || a == svc
-					}
-					if !allowed {
-						return fmt.Errorf("registry: app %q profile %q runs plugin %q, which needs the %q service the app does not allow", name, pname, plugin, svc)
-					}
+				if err := startable(fmt.Sprintf("plugin %q, in app %q profile %q,", pl, name, pname), p); err != nil {
+					return err
 				}
+			}
+		}
+	}
+	return nil
+}
+
+func (r Registry) validateApp(name string, app App) error {
+	if len(app.Environments) == 0 || len(app.Profiles) == 0 {
+		return fmt.Errorf("registry: app %q needs environments and profiles", name)
+	}
+	for envName, env := range app.Environments {
+		if envname.Production(envName) {
+			return fmt.Errorf("registry: app %q lists a production environment; Seamline scans pre-production only", name)
+		}
+		if !strings.HasPrefix(env.BaseURL, "http://") && !strings.HasPrefix(env.BaseURL, "https://") {
+			return fmt.Errorf("registry: app %q environment %q needs a base_url", name, envName)
+		}
+		if len(env.Hosts) == 0 {
+			return fmt.Errorf("registry: app %q environment %q needs hosts", name, envName)
+		}
+	}
+	if app.Pipeline != nil {
+		if err := app.Pipeline.validate(); err != nil {
+			return fmt.Errorf("registry: app %q: %w", name, err)
+		}
+		for _, profile := range app.Pipeline.Profiles {
+			if _, ok := app.Profiles[profile]; !ok {
+				return fmt.Errorf("registry: app %q: pipeline may request profile %q, which the app does not have", name, profile)
+			}
+		}
+		if app.Pipeline.CommitFrom == CommitFromReleaseSource && r.ReleaseSource == nil {
+			return fmt.Errorf("registry: app %q takes its commit from the release source, but the registry has no release_source", name)
+		}
+	}
+	if app.Gate != nil {
+		if err := app.Gate.Validate(); err != nil {
+			return fmt.Errorf("registry: app %q: %w", name, err)
+		}
+	}
+	identities := map[string]string{}
+	for persona, identity := range app.PersonaIdentities {
+		if !slices.Contains(app.Personas, persona) || identity == "" {
+			return fmt.Errorf("registry: app %q: persona_identities needs a non-empty identity for a persona the app lists, got %q", name, persona)
+		}
+		if other, taken := identities[identity]; taken {
+			return fmt.Errorf("registry: app %q: personas %q and %q have the same identity", name, other, persona)
+		}
+		identities[identity] = persona
+	}
+	if len(app.Personas) > 0 && !strings.HasPrefix(app.CanaryPath, "/") {
+		return fmt.Errorf("registry: app %q has personas, so it needs a canary_path", name)
+	}
+	for pname, p := range app.Profiles {
+		if err := r.validateProfile(name, app, pname, p); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r Registry) validateProfile(name string, app App, pname string, p Profile) error {
+	if len(p.Plugins) == 0 || p.MaxRequests <= 0 || p.MaxMinutes <= 0 {
+		return fmt.Errorf("registry: app %q profile %q needs plugins, max_requests and max_minutes", name, pname)
+	}
+	if p.Parallel > 1 {
+		// A plugin that changes data while another compares answers
+		// before and after would spoil the other's evidence.
+		for _, pl := range p.Plugins {
+			if r.Plugins[pl].Env[PersonaSwapWritesEnv] == "1" {
+				return fmt.Errorf("registry: app %q profile %q: plugin %q sends writes, so the profile's plugins must run one at a time (parallel 0 or 1)", name, pname, pl)
+			}
+		}
+	}
+	if p.Parallel < 0 || p.Parallel > MaxParallel {
+		return fmt.Errorf("registry: app %q profile %q: parallel must be between 0 and %d", name, pname, MaxParallel)
+	}
+	listed := map[string]bool{}
+	for _, plugin := range p.Plugins {
+		// Each plugin has one directory in a run, named after it.
+		if listed[plugin] {
+			return fmt.Errorf("registry: app %q profile %q lists plugin %q twice", name, pname, plugin)
+		}
+		listed[plugin] = true
+		def, ok := r.Plugins[plugin]
+		if !ok {
+			return fmt.Errorf("registry: app %q profile %q names unknown plugin %q", name, pname, plugin)
+		}
+		for _, svc := range def.Services {
+			if !slices.Contains(app.AllowServices, svc) {
+				return fmt.Errorf("registry: app %q profile %q runs plugin %q, which needs the %q service the app does not allow", name, pname, plugin, svc)
 			}
 		}
 	}

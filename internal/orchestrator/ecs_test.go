@@ -48,6 +48,11 @@ func fakeS3(t *testing.T, dir string) *httptest.Server {
 			}
 			_, _ = w.Write(b)
 		case http.MethodPut:
+			// A test can make storage refuse uploads part-way through a task.
+			if _, err := os.Stat(filepath.Join(filepath.Dir(dir), "refuse-uploads")); err == nil {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 			b, _ := io.ReadAll(r.Body)
 			_ = os.MkdirAll(filepath.Dir(file), 0o755)
 			_ = os.WriteFile(file, b, 0o644)
@@ -222,6 +227,12 @@ func TestECSRunnerOutcomes(t *testing.T) {
 			// Storage is down by the time the task starts.
 			r.s3.Close()
 		}, orchestrator.StatusError, "could not fetch its job file"},
+		"output cannot be sent back": {writeSummary, func(r *ecsRig) {
+			// The plugin ran and exited 0, but its output never arrived:
+			// that is an error, not a clean run with nothing found.
+			_ = os.MkdirAll(r.state, 0o755)
+			_ = os.WriteFile(filepath.Join(r.state, "refuse-uploads"), nil, 0o644)
+		}, orchestrator.StatusError, "could not send back the plugin's output"},
 	}
 	for name, c := range cases {
 		r := newECSRig(t, c.plugin)

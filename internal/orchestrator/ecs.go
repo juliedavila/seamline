@@ -120,34 +120,84 @@ func (r ECSRunner) Run(ctx context.Context, s Spec) (int, error) {
 	}
 	base := prefix + "jobs/" + s.JobID + "/"
 	bucket := "s3://" + r.Config.Bucket + "/"
-	if _, err := r.aws(control, "s3", "cp", s.JobFile, bucket+base+"in/job.json", "--only-show-errors"); err != nil {
-		return -1, err
-	}
-	if s.OpenAPI != "" {
-		if _, err := r.aws(control, "s3", "cp", s.OpenAPI, bucket+base+"in/openapi.json", "--only-show-errors"); err != nil {
-			return -1, err
-		}
-	}
-
-	// The proxy address carries the ticket. It travels as a file beside
-	// the job, not as a task override: overrides are recorded in CloudTrail
-	// and shown by DescribeTasks to anyone with read access.
 	tmp, err := os.MkdirTemp("", "seamline-ecs-")
 	if err != nil {
 		return -1, err
 	}
 	defer os.RemoveAll(tmp)
-	proxyFile := filepath.Join(tmp, "proxy")
-	if err := os.WriteFile(proxyFile, []byte(s.ProxyURL+"\n"), 0o600); err != nil {
+
+	if err := r.upload(control, s, bucket+base, tmp); err != nil {
 		return -1, err
 	}
-	if _, err := r.aws(control, "s3", "cp", proxyFile, bucket+base+"in/"+jobio.ProxyFile, "--only-show-errors"); err != nil {
+	overrides, err := r.overrides(control, s, base)
+	if err != nil {
+		return -1, err
+	}
+	// The overrides carry the signed URLs. They go to the CLI in a private
+	// file, not on its command line, and the file is removed.
+	overridesFile := filepath.Join(tmp, "overrides.json")
+	if err := os.WriteFile(overridesFile, overrides, 0o600); err != nil {
+		return -1, err
+	}
+	task, err := r.start(control, s, overridesFile)
+	if err != nil {
+		return -1, err
+	}
+	note("task %s", task)
+	fmt.Fprintf(stdout, "The plugin ran as ECS task %s; its output is in the task's log group.\n", task)
+
+	final, err := r.wait(ctx, control, task, note)
+	if err != nil {
+		return -1, err
+	}
+	note("task stopped: %s", final.StoppedReason)
+	code, err := final.exit(s, note)
+	if err != nil {
 		return -1, err
 	}
 
-	creds, err := r.credentials(control)
+	archive := filepath.Join(tmp, "out.tgz")
+	if _, err := r.aws(control, "s3", "cp", bucket+base+"out.tgz", archive, "--only-show-errors"); err != nil {
+		return -1, err
+	}
+	f, err := os.Open(archive)
 	if err != nil {
 		return -1, err
+	}
+	defer f.Close()
+	if err := jobio.Unpack(f, s.WorkDir); err != nil {
+		return -1, err
+	}
+	return code, nil
+}
+
+// upload puts the job's input files where the task will fetch them from.
+func (r ECSRunner) upload(ctx context.Context, s Spec, dest, tmp string) error {
+	if _, err := r.aws(ctx, "s3", "cp", s.JobFile, dest+"in/job.json", "--only-show-errors"); err != nil {
+		return err
+	}
+	if s.OpenAPI != "" {
+		if _, err := r.aws(ctx, "s3", "cp", s.OpenAPI, dest+"in/openapi.json", "--only-show-errors"); err != nil {
+			return err
+		}
+	}
+	// The proxy address carries the ticket. It travels as a file beside
+	// the job, not as a task override: overrides are recorded in CloudTrail
+	// and shown by DescribeTasks to anyone with read access.
+	proxyFile := filepath.Join(tmp, "proxy")
+	if err := os.WriteFile(proxyFile, []byte(s.ProxyURL+"\n"), 0o600); err != nil {
+		return err
+	}
+	_, err := r.aws(ctx, "s3", "cp", proxyFile, dest+"in/"+jobio.ProxyFile, "--only-show-errors")
+	return err
+}
+
+// overrides builds what each of the task's three containers is told: signed
+// URLs for the two helpers, and the plugin's own settings.
+func (r ECSRunner) overrides(ctx context.Context, s Spec, base string) ([]byte, error) {
+	creds, err := r.credentials(ctx)
+	if err != nil {
+		return nil, err
 	}
 	store := sigv4.S3{Region: r.Config.Region, Bucket: r.Config.Bucket, Endpoint: r.S3Endpoint}
 	// The URLs outlive the plugin's time limit by a few minutes and no more.
@@ -168,7 +218,7 @@ func (r ECSRunner) Run(ctx context.Context, s Spec) (int, error) {
 	collectEnv := []kv{{"SEAMLINE_IO_DIR", ecsDir}, {"SEAMLINE_IO_OUT_URL", sign("PUT", "out.tgz")},
 		{"SEAMLINE_IO_WAIT_SECONDS", fmt.Sprintf("%d", int(s.Timeout.Seconds()))}}
 	if err != nil {
-		return -1, err
+		return nil, err
 	}
 	var pluginVars []kv
 	for _, e := range pluginEnv(s, r.Paths(s)) {
@@ -179,24 +229,22 @@ func (r ECSRunner) Run(ctx context.Context, s Spec) (int, error) {
 		}
 		pluginVars = append(pluginVars, kv{name, value})
 	}
-	overrides, _ := json.Marshal(map[string]any{"containerOverrides": []map[string]any{
+	return json.Marshal(map[string]any{"containerOverrides": []map[string]any{
 		{"name": ecsFetch, "environment": fetchEnv},
 		{"name": ecsPlugin, "environment": pluginVars},
 		{"name": ecsCollect, "environment": collectEnv},
 	}})
-	// The overrides carry the signed URLs. They go to the CLI in a private
-	// file, not on its command line, and the file is removed.
-	overridesFile := filepath.Join(tmp, "overrides.json")
-	if err := os.WriteFile(overridesFile, overrides, 0o600); err != nil {
-		return -1, err
-	}
+}
+
+// start runs the plugin's task and returns its ARN.
+func (r ECSRunner) start(ctx context.Context, s Spec, overridesFile string) (string, error) {
 	network := fmt.Sprintf("awsvpcConfiguration={subnets=[%s],securityGroups=[%s],assignPublicIp=DISABLED}",
 		strings.Join(r.Config.Subnets, ","), strings.Join(r.Config.SecurityGroups, ","))
-	out, err := r.aws(control, "ecs", "run-task", "--cluster", r.Config.Cluster, "--launch-type", "FARGATE",
+	out, err := r.aws(ctx, "ecs", "run-task", "--cluster", r.Config.Cluster, "--launch-type", "FARGATE",
 		"--task-definition", s.Plugin.TaskDefinition, "--network-configuration", network,
 		"--overrides", "file://"+overridesFile, "--started-by", "seamline", "--count", "1", "--output", "json")
 	if err != nil {
-		return -1, err
+		return "", err
 	}
 	var started struct {
 		Tasks    []struct{ TaskArn string }        `json:"tasks"`
@@ -207,36 +255,31 @@ func (r ECSRunner) Run(ctx context.Context, s Spec) (int, error) {
 		if len(started.Failures) > 0 {
 			reason = started.Failures[0].Reason + " " + started.Failures[0].Detail
 		}
-		return -1, fmt.Errorf("ecs run-task: %s", strings.TrimSpace(reason))
+		return "", fmt.Errorf("ecs run-task: %s", strings.TrimSpace(reason))
 	}
-	task := started.Tasks[0].TaskArn
-	note("task %s", task)
-	fmt.Fprintf(stdout, "The plugin ran as ECS task %s; its output is in the task's log group.\n", task)
+	return started.Tasks[0].TaskArn, nil
+}
 
-	poll := r.Poll
-	if poll == 0 {
-		poll = 5 * time.Second
-	}
-	type container struct {
+// ecsTask is what describe-tasks says about a task.
+type ecsTask struct {
+	LastStatus    string `json:"lastStatus"`
+	StoppedReason string `json:"stoppedReason"`
+	Containers    []struct {
 		Name        string `json:"name"`
 		ExitCode    *int   `json:"exitCode"`
 		Reason      string `json:"reason"`
 		ImageDigest string `json:"imageDigest"`
+	} `json:"containers"`
+}
+
+// wait polls the task until it stops. If ctx ends first, or AWS stops
+// answering, it stops the task rather than leave the plugin running.
+func (r ECSRunner) wait(ctx, control context.Context, task string, note func(string, ...any)) (ecsTask, error) {
+	poll := r.Poll
+	if poll == 0 {
+		poll = 5 * time.Second
 	}
-	var final struct {
-		LastStatus    string      `json:"lastStatus"`
-		StoppedReason string      `json:"stoppedReason"`
-		Containers    []container `json:"containers"`
-	}
-	// abandon stops the task before giving up on it. Without this, a run
-	// that ends here as an error would leave its plugin attacking the app.
-	abandon := func(why error) (int, error) {
-		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
-		_, stopErr := r.aws(stopCtx, "ecs", "stop-task", "--cluster", r.Config.Cluster, "--task", task, "--reason", "Seamline lost track of the task", "--output", "json")
-		note("gave up on the task and stopped it (stop error: %v)", stopErr)
-		return -1, why
-	}
+	var final ecsTask
 	failures := 0
 	for {
 		// One poll gets one minute: an AWS call that never answers must
@@ -254,7 +297,14 @@ func (r ECSRunner) Run(ctx context.Context, s Spec) (int, error) {
 			// One failed poll is not the end of the task: throttling and
 			// brief network faults are ordinary. Several in a row is.
 			if failures++; failures >= maxPollFailures {
-				return abandon(err)
+				// Stop the task before giving up on it. Without this, a run
+				// that ends here as an error would leave its plugin
+				// attacking the app.
+				stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+				_, stopErr := r.aws(stopCtx, "ecs", "stop-task", "--cluster", r.Config.Cluster, "--task", task, "--reason", "Seamline lost track of the task", "--output", "json")
+				cancel()
+				note("gave up on the task and stopped it (stop error: %v)", stopErr)
+				return final, err
 			}
 			note("status poll failed (%d of %d): %v", failures, maxPollFailures, err)
 			final.LastStatus = ""
@@ -262,20 +312,24 @@ func (r ECSRunner) Run(ctx context.Context, s Spec) (int, error) {
 			failures = 0
 		}
 		if final.LastStatus == "STOPPED" {
-			break
+			return final, nil
 		}
 		select {
 		case <-ctx.Done():
 			// Out of time: stop the task rather than leave it running.
 			_, stopErr := r.aws(control, "ecs", "stop-task", "--cluster", r.Config.Cluster, "--task", task, "--reason", "Seamline time limit", "--output", "json")
 			note("stopped at the time limit (stop error: %v)", stopErr)
-			return -1, fmt.Errorf("stopped: %w", ctx.Err())
+			return final, fmt.Errorf("stopped: %w", ctx.Err())
 		case <-time.After(poll):
 		}
 	}
-	note("task stopped: %s", final.StoppedReason)
+}
+
+// exit reads the plugin's exit code from a stopped task. A task whose
+// helpers failed has no result to trust, whatever the plugin exited with.
+func (t ecsTask) exit(s Spec, note func(string, ...any)) (int, error) {
 	exit := map[string]*int{}
-	for _, c := range final.Containers {
+	for _, c := range t.Containers {
 		exit[c.Name] = c.ExitCode
 		if c.Name == ecsPlugin && s.ImageDigest != nil {
 			*s.ImageDigest = c.ImageDigest
@@ -285,26 +339,13 @@ func (r ECSRunner) Run(ctx context.Context, s Spec) (int, error) {
 		}
 	}
 	if code := exit[ecsFetch]; code == nil || *code != 0 {
-		return -1, fmt.Errorf("the task could not fetch its job file (%s)", final.StoppedReason)
+		return -1, fmt.Errorf("the task could not fetch its job file (%s)", t.StoppedReason)
 	}
 	if exit[ecsPlugin] == nil {
-		return -1, fmt.Errorf("the plugin container did not run to an exit (%s)", final.StoppedReason)
+		return -1, fmt.Errorf("the plugin container did not run to an exit (%s)", t.StoppedReason)
 	}
 	if code := exit[ecsCollect]; code == nil || *code != 0 {
-		return -1, fmt.Errorf("the task could not send back the plugin's output (%s)", final.StoppedReason)
-	}
-
-	archive := filepath.Join(tmp, "out.tgz")
-	if _, err := r.aws(control, "s3", "cp", bucket+base+"out.tgz", archive, "--only-show-errors"); err != nil {
-		return -1, err
-	}
-	f, err := os.Open(archive)
-	if err != nil {
-		return -1, err
-	}
-	defer f.Close()
-	if err := jobio.Unpack(f, s.WorkDir); err != nil {
-		return -1, err
+		return -1, fmt.Errorf("the task could not send back the plugin's output (%s)", t.StoppedReason)
 	}
 	return *exit[ecsPlugin], nil
 }

@@ -190,40 +190,10 @@ var safeName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
 // StatusError.
 func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 	rec := Record{SpecVersion: SpecVersion, Release: rel, Plugins: []PluginResult{}}
-	app, ok := o.Registry.Apps[rel.App]
-	if !ok {
-		return rec, fmt.Errorf("app %q is not in the registry", rel.App)
-	}
-	if envname.Production(rel.Env) {
-		return rec, errors.New("seamline does not scan production")
-	}
-	env, ok := app.Environments[rel.Env]
-	if !ok {
-		return rec, fmt.Errorf("app %q has no environment %q in the registry", rel.App, rel.Env)
-	}
-	if rel.Profile == "" {
-		rel.Profile = DefaultProfile
-		rec.Release.Profile = rel.Profile
-	}
-	profile, ok := app.Profiles[rel.Profile]
-	if !ok {
-		return rec, fmt.Errorf("app %q has no profile %q in the registry", rel.App, rel.Profile)
-	}
-	if rel.Version == "" || len(rel.Commit) < 7 {
-		return rec, errors.New("a release needs a version and a commit of at least 7 characters")
-	}
-	if rel.OpenAPIFile != "" {
-		abs, err := filepath.Abs(rel.OpenAPIFile)
-		if err != nil {
-			return rec, err
-		}
-		if st, err := os.Stat(abs); err != nil || st.IsDir() {
-			return rec, fmt.Errorf("OpenAPI document %s is not a readable file", rel.OpenAPIFile)
-		}
-		rel.OpenAPIFile = abs
-	}
-	if len(o.Key) != ed25519.PrivateKeySize {
-		return rec, errors.New("no ticket signing key")
+	rel, app, env, profile, err := o.admit(rel)
+	rec.Release.Profile = rel.Profile
+	if err != nil {
+		return rec, err
 	}
 
 	rec.Started = time.Now().UTC()
@@ -301,21 +271,7 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 	if err != nil {
 		return abandon(err)
 	}
-	rec.Status = StatusComplete
-	for i, res := range results {
-		name := profile.Plugins[i]
-		rec.Plugins = append(rec.Plugins, res)
-		rec.Findings += res.Findings
-		switch {
-		case res.Status == StatusError:
-			rec.Status = StatusError
-			if rec.Problem == "" {
-				rec.Problem = fmt.Sprintf("plugin %s: %s", name, res.Problem)
-			}
-		case res.Status == StatusPartial && rec.Status == StatusComplete:
-			rec.Status = StatusPartial
-		}
-	}
+	rec.add(profile.Plugins, results)
 	// Sign-in check again. A session that expired, was revoked or was
 	// logged out part-way leaves the later requests unauthenticated, and a
 	// plugin that then finds nothing has not shown there is nothing to find.
@@ -329,6 +285,70 @@ func (o *Orchestrator) Run(ctx context.Context, rel Release) (Record, error) {
 	}
 	markStopped(ctx, &rec)
 	return o.finish(rec, runDir, app)
+}
+
+// admit checks a release against the registry before anything is written
+// for it, and fills in what the release left to the registry. Nothing here
+// touches the disk except to look for the OpenAPI document.
+func (o *Orchestrator) admit(rel Release) (Release, App, Environment, Profile, error) {
+	refuse := func(err error) (Release, App, Environment, Profile, error) {
+		return rel, App{}, Environment{}, Profile{}, err
+	}
+	app, ok := o.Registry.Apps[rel.App]
+	if !ok {
+		return refuse(fmt.Errorf("app %q is not in the registry", rel.App))
+	}
+	if envname.Production(rel.Env) {
+		return refuse(errors.New("seamline does not scan production"))
+	}
+	env, ok := app.Environments[rel.Env]
+	if !ok {
+		return refuse(fmt.Errorf("app %q has no environment %q in the registry", rel.App, rel.Env))
+	}
+	if rel.Profile == "" {
+		rel.Profile = DefaultProfile
+	}
+	profile, ok := app.Profiles[rel.Profile]
+	if !ok {
+		return refuse(fmt.Errorf("app %q has no profile %q in the registry", rel.App, rel.Profile))
+	}
+	if rel.Version == "" || len(rel.Commit) < 7 {
+		return refuse(errors.New("a release needs a version and a commit of at least 7 characters"))
+	}
+	if rel.OpenAPIFile != "" {
+		abs, err := filepath.Abs(rel.OpenAPIFile)
+		if err != nil {
+			return refuse(err)
+		}
+		if st, err := os.Stat(abs); err != nil || st.IsDir() {
+			return refuse(fmt.Errorf("OpenAPI document %s is not a readable file", rel.OpenAPIFile))
+		}
+		rel.OpenAPIFile = abs
+	}
+	if len(o.Key) != ed25519.PrivateKeySize {
+		return refuse(errors.New("no ticket signing key"))
+	}
+	return rel, app, env, profile, nil
+}
+
+// add records the plugins' results, in the profile's order. The run is as
+// good as its worst plugin: one error makes it an error, and otherwise one
+// partial result makes it partial.
+func (rec *Record) add(names []string, results []PluginResult) {
+	rec.Status = StatusComplete
+	for i, res := range results {
+		rec.Plugins = append(rec.Plugins, res)
+		rec.Findings += res.Findings
+		switch {
+		case res.Status == StatusError:
+			rec.Status = StatusError
+			if rec.Problem == "" {
+				rec.Problem = fmt.Sprintf("plugin %s: %s", names[i], res.Problem)
+			}
+		case res.Status == StatusPartial && rec.Status == StatusComplete:
+			rec.Status = StatusPartial
+		}
+	}
 }
 
 // runPlugins runs the profile's plugins, up to profile.Parallel at a time,
