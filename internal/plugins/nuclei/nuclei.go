@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -235,7 +236,7 @@ func scan(ctx context.Context, k *pluginkit.Kit, o Options, persona string) ([]R
 		fmt.Fprintf(os.Stderr, "--- nuclei (%s pass) exit=%v\n%s\n", name, runErr, tail(output.String(), 4000))
 	}
 	if runErr != nil {
-		return nil, fmt.Errorf("nuclei failed (%v): %s", runErr, tail(output.String(), 800))
+		return nil, fmt.Errorf("nuclei failed (%w): %s", runErr, tail(output.String(), 800))
 	}
 	f, err := os.Open(out)
 	if errors.Is(err, os.ErrNotExist) {
@@ -269,7 +270,7 @@ func version(ctx context.Context, k *pluginkit.Kit, o Options) string {
 // confirm replays a GET match once. It is confirmed when the target answers
 // with the same status again. Other methods are left unconfirmed.
 func confirm(ctx context.Context, k *pluginkit.Kit, persona string, res Result) (bool, *pluginkit.Response) {
-	if res.Method != "GET" {
+	if res.Method != http.MethodGet {
 		return false, nil
 	}
 	u, err := url.Parse(res.MatchedAt)

@@ -1,6 +1,7 @@
 package oidc_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -79,10 +80,10 @@ func TestUnverifiedReadsClaimsOnly(t *testing.T) {
 
 func TestDiscoverChecksTheIssuerName(t *testing.T) {
 	idp := realm(t, "test")
-	if _, err := oidc.Discover(idp.Client(), idp.Issuer()); err != nil {
+	if _, err := oidc.Discover(context.Background(), idp.Client(), idp.Issuer()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := oidc.Discover(idp.Client(), idp.URL+"/realms/missing"); err == nil {
+	if _, err := oidc.Discover(context.Background(), idp.Client(), idp.URL+"/realms/missing"); err == nil {
 		t.Fatal("expected an error for an unknown realm")
 	}
 }

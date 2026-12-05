@@ -63,8 +63,8 @@ func main() {
 		}}
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(k.Job.Budget.MaxMinutes)*time.Minute)
-	defer cancel()
 	summary, runErr := agent.Run(ctx, k, client.Next, api, model, limits)
+	cancel()
 	if err := k.Finish(summary); err != nil {
 		fmt.Fprintln(os.Stderr, "agent:", err)
 		os.Exit(pluginkit.ExitFailed)

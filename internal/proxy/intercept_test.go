@@ -138,7 +138,7 @@ func TestInterceptRejectsAMismatchedHostHeader(t *testing.T) {
 		JobID: "j1", MaxRequests: 1000000, TokenSHA256: hashToken("t1"), AllowedHosts: []string{hostOf(t, up.URL)},
 		AllowLoopback: true, InterceptTLS: true,
 	})
-	req, _ := http.NewRequest("GET", up.URL+"/", nil)
+	req, _ := http.NewRequest(http.MethodGet, up.URL+"/", nil)
 	req.Host = "other.example.test"
 	resp, err := trustingClient(t, px, "j1", "t1", caPool(t, p)).Do(req)
 	if err != nil {
@@ -214,7 +214,7 @@ func TestPersonaInjection(t *testing.T) {
 	c := clientFor(t, px, "j1", "t1")
 
 	resp, _ := do(t, c, "GET", up.URL+"/a", map[string]string{PersonaHeader: "customer_basic"})
-	if resp.StatusCode != 200 || rec.last() != "Bearer secret-basic" {
+	if resp.StatusCode != http.StatusOK || rec.last() != "Bearer secret-basic" {
 		t.Fatalf("status %d, upstream saw %q", resp.StatusCode, rec.last())
 	}
 	if resp.Header.Get("Set-Cookie") != "" {
@@ -307,7 +307,7 @@ func TestLocalEndpoints(t *testing.T) {
 	if resp, _ := http.Get(px + "/.seamline/stats"); resp.StatusCode != http.StatusProxyAuthRequired {
 		t.Fatalf("stats without credentials: %d, want 407", resp.StatusCode)
 	}
-	req, _ := http.NewRequest("GET", px+"/.seamline/stats", nil)
+	req, _ := http.NewRequest(http.MethodGet, px+"/.seamline/stats", nil)
 	req.Header.Set("Proxy-Authorization", "Basic ajE6dDE=") // j1:t1
 	resp, err = http.DefaultClient.Do(req)
 	if err != nil {

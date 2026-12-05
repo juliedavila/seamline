@@ -332,7 +332,7 @@ func (r *runner) systemPrompt() string {
 	b.WriteString("- Do not stop at the first finding. One finding says nothing about the other operations.\n")
 	b.WriteString("- unauthorized_access is for a persona calling an operation it is not declared as allowed to call. One user reading another user's object, on an operation both may call, is cross_user_read: name the reader in persona and the owner in owner_persona. The harness confirms it only if the owner's own listing shows the object and the reader's does not.\n")
 	b.WriteString("- Anything else you believe is a flaw, such as an undocumented endpoint exposing internals, report as other: it is recorded for a person to review.\n")
-	b.WriteString(fmt.Sprintf("- You have %d steps (tool calls). You will be told how many you have used. You may make several tool calls in one turn.\n\n", r.limits.MaxSteps))
+	fmt.Fprintf(&b, "- You have %d steps (tool calls). You will be told how many you have used. You may make several tool calls in one turn.\n\n", r.limits.MaxSteps)
 	b.WriteString("Personas: ")
 	if len(r.k.Job.Personas) == 0 {
 		b.WriteString("none (send requests without a session)")

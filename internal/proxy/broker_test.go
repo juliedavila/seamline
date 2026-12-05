@@ -101,7 +101,7 @@ func TestBrokeredSessionIsAttachedAndCached(t *testing.T) {
 
 	for i := 0; i < 3; i++ {
 		resp, _ := do(t, c, "GET", up.URL+"/a", map[string]string{PersonaHeader: "customer_basic", "Authorization": "Bearer plugin-supplied"})
-		if resp.StatusCode != 200 {
+		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("status %d", resp.StatusCode)
 		}
 	}

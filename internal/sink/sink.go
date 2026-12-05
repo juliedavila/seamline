@@ -214,7 +214,7 @@ func aws(ctx context.Context, opts Options, region string, args ...string) error
 		if len(msg) > 300 {
 			msg = msg[:300]
 		}
-		return fmt.Errorf("aws %s %s: %v: %s", args[0], args[1], err, msg)
+		return fmt.Errorf("aws %s %s: %w: %s", args[0], args[1], err, msg)
 	}
 	return nil
 }
@@ -307,7 +307,7 @@ func postWebhook(ctx context.Context, c Config, event []byte, opts Options) erro
 		switch {
 		case resp.StatusCode >= 200 && resp.StatusCode < 300:
 			return nil
-		case resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != 429:
+		case resp.StatusCode >= 400 && resp.StatusCode < 500 && resp.StatusCode != http.StatusTooManyRequests:
 			// The receiver refused it; sending it again will not help.
 			return fmt.Errorf("the webhook answered status %d", resp.StatusCode)
 		}

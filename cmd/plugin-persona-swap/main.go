@@ -21,9 +21,9 @@ func main() {
 	}
 	minutes := k.Job.Budget.MaxMinutes
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(minutes)*time.Minute)
-	defer cancel()
 
 	summary, runErr := personaswap.Run(ctx, k)
+	cancel()
 	if err := k.Finish(summary); err != nil {
 		fmt.Fprintln(os.Stderr, "persona-swap:", err)
 		os.Exit(pluginkit.ExitFailed)

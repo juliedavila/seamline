@@ -344,7 +344,7 @@ var (
 // grant, which production users never touch.
 func (b *Broker) login(ctx context.Context, app App, username, password string) (Session, error) {
 	client := b.loginClient()
-	disc, err := discoverEndpoints(client, app)
+	disc, err := discoverEndpoints(ctx, client, app)
 	if err != nil {
 		return Session{}, err
 	}
@@ -375,8 +375,8 @@ func (b *Broker) loginClient() *http.Client {
 
 // discoverEndpoints reads the issuer's metadata and checks its endpoints
 // are on the issuer's own origin.
-func discoverEndpoints(client *http.Client, app App) (oidc.Discovery, error) {
-	disc, err := oidc.Discover(client, app.Issuer)
+func discoverEndpoints(ctx context.Context, client *http.Client, app App) (oidc.Discovery, error) {
+	disc, err := oidc.Discover(ctx, client, app.Issuer)
 	if err != nil {
 		return oidc.Discovery{}, fmt.Errorf("discovery: %w", err)
 	}

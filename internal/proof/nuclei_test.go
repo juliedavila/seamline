@@ -51,7 +51,7 @@ case "$body" in
 esac
 `
 
-//lint:ignore ST1008 the error is one of the things under test, read beside the summary
+//nolint:staticcheck // ST1008: the error is one of the things under test, read beside the summary
 func runNuclei(t *testing.T, app http.Handler) (nuclei.Summary, error, []map[string]any) {
 	t.Helper()
 	testneed.Tools(t, "curl")

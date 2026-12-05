@@ -18,7 +18,7 @@ import (
 // forwardService sends a request to a service the job is allowed to call,
 // with the service's credential attached. Only the listed methods and path
 // prefixes pass, and the calls have their own budget.
-func (p *Proxy) forwardService(w http.ResponseWriter, r *http.Request, j *job, svc *service, hostport string) {
+func (p *Proxy) forwardService(w http.ResponseWriter, r *http.Request, j *job, svc *service) {
 	clean := path.Clean("/" + r.URL.Path)
 	allowed := svc.allowsPath(clean)
 	switch {

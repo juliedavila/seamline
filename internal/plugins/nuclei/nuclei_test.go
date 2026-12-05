@@ -1,6 +1,7 @@
 package nuclei
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -25,13 +26,13 @@ func TestParseResults(t *testing.T) {
 		t.Fatalf("got %d results, want 3: %+v", len(got), got)
 	}
 	a, b, c := got[0], got[1], got[2]
-	if a.TemplateID != "exposed-debug-config" || a.CWE != "CWE-200" || a.Method != "GET" || a.Status != 200 || pathOf(a.MatchedAt) != "/debug/config" {
+	if a.TemplateID != "exposed-debug-config" || a.CWE != "CWE-200" || a.Method != http.MethodGet || a.Status != 200 || pathOf(a.MatchedAt) != "/debug/config" {
 		t.Errorf("first result: %+v", a)
 	}
-	if b.CWE != "CWE-287" || b.Method != "POST" || b.Status != 302 || pathOf(b.MatchedAt) != "/login" || severityID(b.Severity) != 5 {
+	if b.CWE != "CWE-287" || b.Method != http.MethodPost || b.Status != 302 || pathOf(b.MatchedAt) != "/login" || severityID(b.Severity) != 5 {
 		t.Errorf("second result: %+v", b)
 	}
-	if c.CWE != "" || c.Name != "tech-detect" || c.Method != "GET" || pathOf(c.MatchedAt) != "/" || severityID(c.Severity) != 1 {
+	if c.CWE != "" || c.Name != "tech-detect" || c.Method != http.MethodGet || pathOf(c.MatchedAt) != "/" || severityID(c.Severity) != 1 {
 		t.Errorf("third result: %+v", c)
 	}
 }

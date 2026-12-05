@@ -28,8 +28,8 @@ func TestAFindingWithAFieldFromALaterVersionIsAccepted(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "out", "findings.jsonl"), []byte(line+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	job := line[strings.Index(line, `"job_id": "`)+len(`"job_id": "`):]
-	job = job[:strings.Index(job, `"`)]
+	_, job, _ := strings.Cut(line, `"job_id": "`)
+	job, _, _ = strings.Cut(job, `"`)
 	if n, err := collectFindings(dir, job, nil); err != nil || n != 1 {
 		t.Fatalf("accepted %d finding(s): %v", n, err)
 	}

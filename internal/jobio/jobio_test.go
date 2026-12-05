@@ -129,7 +129,7 @@ func archive(t *testing.T, entries ...tar.Header) []byte {
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
 	for _, h := range entries {
-		h := h
+
 		body := []byte("x")
 		if h.Typeflag == tar.TypeReg {
 			h.Size = int64(len(body))

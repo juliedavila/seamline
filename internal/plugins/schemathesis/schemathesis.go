@@ -124,7 +124,7 @@ func Run(ctx context.Context, k *pluginkit.Kit, o Options) (Summary, error) {
 		// The job's time budget ran out. Keep what was found so far.
 		sum.StopReason, sum.Partial = "time budget exhausted", true
 	case rep.StopReason == "":
-		return sum, fmt.Errorf("schemathesis did not finish (%v): %s", runErr, tail(output.String(), 600))
+		return sum, fmt.Errorf("schemathesis did not finish (%w): %s", runErr, tail(output.String(), 600))
 	default:
 		sum.Partial = rep.StopReason != "completed"
 	}
@@ -177,7 +177,7 @@ func latestReport(reportDir string, runErr error, output *bytes.Buffer) (Report,
 	// the exit code, says whether the run happened.
 	files, _ := filepath.Glob(filepath.Join(reportDir, "*.ndjson"))
 	if len(files) == 0 {
-		return Report{}, fmt.Errorf("schemathesis produced no report (%v): %s", runErr, tail(output.String(), 600))
+		return Report{}, fmt.Errorf("schemathesis produced no report (%w): %s", runErr, tail(output.String(), 600))
 	}
 	sort.Strings(files)
 	f, err := os.Open(files[len(files)-1])

@@ -15,6 +15,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -151,7 +152,7 @@ func Run(workDir string, argv []string) int {
 	if len(argv) == 0 {
 		fmt.Fprintln(os.Stderr, "seamline-io: no command to run")
 	} else {
-		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd := exec.CommandContext(context.Background(), argv[0], argv[1:]...)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 		env, err := pluginEnv()
 		if err == nil {
@@ -200,7 +201,11 @@ func download(raw, file string, allowHTTP bool) error {
 	if err := checkURL(raw, allowHTTP); err != nil {
 		return err
 	}
-	resp, err := client.Get(raw)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, raw, nil)
+	if err != nil {
+		return errors.New("download failed") // the error text would include the signed URL
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return errors.New("download failed") // the error text would include the signed URL
 	}
@@ -284,7 +289,7 @@ func Collect(workDir, outURL string, allowHTTP bool) error {
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequest(http.MethodPut, outURL, bytes.NewReader(archive))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPut, outURL, bytes.NewReader(archive))
 	if err != nil {
 		return errors.New("upload URL is malformed")
 	}
@@ -314,7 +319,7 @@ func Unpack(archive io.Reader, workDir string) error {
 	entries := 0
 	for {
 		h, err := tr.Next()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			return nil
 		}
 		if err != nil {
@@ -361,7 +366,10 @@ func writeEntry(tr io.Reader, dest string, size, limit int64) error {
 		return err
 	}
 	n, err := io.Copy(f, io.LimitReader(tr, limit))
-	f.Close()
+	// A close that fails means the file was not all written.
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
 	if err != nil || n != size {
 		return errors.New("output archive is damaged")
 	}

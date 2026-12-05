@@ -103,7 +103,7 @@ func TestAllowedRequestPasses(t *testing.T) {
 	px := startProxy(t, Policy{JobID: "j1", MaxRequests: 1000000, TokenSHA256: hashToken("t1"),
 		AllowedHosts: []string{hostOf(t, up.URL)}, AllowLoopback: true})
 	resp, body := do(t, clientFor(t, px, "j1", "t1"), "GET", up.URL+"/orders", nil)
-	if resp.StatusCode != 200 || body != "GET /orders" {
+	if resp.StatusCode != http.StatusOK || body != "GET /orders" {
 		t.Fatalf("got %d %q", resp.StatusCode, body)
 	}
 }
@@ -140,7 +140,7 @@ func TestJobsAreIsolated(t *testing.T) {
 		Policy{JobID: "b", MaxRequests: 1000000, TokenSHA256: hashToken("tb"), AllowedHosts: []string{hostOf(t, b.URL)}, AllowLoopback: true})
 	resp, _ := do(t, clientFor(t, px, "a", "ta"), "GET", b.URL+"/", nil)
 	wantBlocked(t, resp, 403, ReasonHostNotInScope)
-	if resp, _ := do(t, clientFor(t, px, "b", "tb"), "GET", b.URL+"/", nil); resp.StatusCode != 200 {
+	if resp, _ := do(t, clientFor(t, px, "b", "tb"), "GET", b.URL+"/", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("job b on its own host: status %d", resp.StatusCode)
 	}
 }
@@ -159,7 +159,7 @@ func TestMethodAndPathRules(t *testing.T) {
 		resp, _ := do(t, c, "GET", up.URL+p, nil)
 		wantBlocked(t, resp, 403, ReasonPathDenied)
 	}
-	if resp, _ := do(t, c, "GET", up.URL+"/logout2", nil); resp.StatusCode != 200 {
+	if resp, _ := do(t, c, "GET", up.URL+"/logout2", nil); resp.StatusCode != http.StatusOK {
 		t.Fatalf("/logout2 should not match /logout: status %d", resp.StatusCode)
 	}
 }
@@ -170,7 +170,7 @@ func TestBudget(t *testing.T) {
 		AllowedHosts: []string{hostOf(t, up.URL)}, AllowLoopback: true, MaxRequests: 2})
 	c := clientFor(t, px, "j1", "t1")
 	for i := 0; i < 2; i++ {
-		if resp, _ := do(t, c, "GET", up.URL+"/", nil); resp.StatusCode != 200 {
+		if resp, _ := do(t, c, "GET", up.URL+"/", nil); resp.StatusCode != http.StatusOK {
 			t.Fatalf("request %d: status %d", i, resp.StatusCode)
 		}
 	}
@@ -251,7 +251,7 @@ func TestTunnel(t *testing.T) {
 	allowed := startProxy(t, Policy{JobID: "j1", MaxRequests: 1000000, TokenSHA256: hashToken("t1"),
 		AllowedHosts: []string{host}, AllowLoopback: true, AllowTunnel: true})
 	resp, body := do(t, clientFor(t, allowed, "j1", "t1"), "GET", up.URL+"/x", nil)
-	if resp.StatusCode != 200 || body != "secure /x" {
+	if resp.StatusCode != http.StatusOK || body != "secure /x" {
 		t.Fatalf("got %d %q", resp.StatusCode, body)
 	}
 

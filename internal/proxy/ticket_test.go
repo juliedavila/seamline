@@ -152,7 +152,7 @@ func TestTicketPersonasComeFromTheBroker(t *testing.T) {
 	c := r.claims()
 	c.Personas = []string{"admin"}
 	tok := r.sign(c)
-	if resp := r.get("run1-swap", tok, "/a", map[string]string{PersonaHeader: "admin"}); resp.StatusCode != 200 {
+	if resp := r.get("run1-swap", tok, "/a", map[string]string{PersonaHeader: "admin"}); resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
 	if !strings.HasPrefix(r.rec.last(), "Bearer ey") {

@@ -48,7 +48,7 @@ func TestTheImportGraphKeepsTheTrustBoundaries(t *testing.T) {
 	}
 	for pkg, deps := range imports {
 		for _, rule := range rules {
-			if !under(pkg, rule.from) && !(strings.HasSuffix(rule.from, "-") && strings.HasPrefix(pkg, rule.from)) {
+			if !under(pkg, rule.from) && (!strings.HasSuffix(rule.from, "-") || !strings.HasPrefix(pkg, rule.from)) {
 				continue
 			}
 			for _, dep := range deps {

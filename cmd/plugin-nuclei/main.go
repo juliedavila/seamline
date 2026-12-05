@@ -23,7 +23,6 @@ func main() {
 		templates = "/opt/seamline/templates"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), nuclei.Timeout(k))
-	defer cancel()
 
 	summary, runErr := nuclei.Run(ctx, k, nuclei.Options{
 		Binary:    os.Getenv("SEAMLINE_NUCLEI_BIN"),
@@ -31,6 +30,7 @@ func main() {
 		Persona:   os.Getenv("SEAMLINE_PERSONA"),
 		Debug:     os.Getenv("SEAMLINE_DEBUG") != "",
 	})
+	cancel()
 	if err := k.Finish(summary); err != nil {
 		fmt.Fprintln(os.Stderr, "nuclei:", err)
 		os.Exit(pluginkit.ExitFailed)

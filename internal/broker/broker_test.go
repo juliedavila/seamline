@@ -203,7 +203,7 @@ func TestPolicyEngineDecides(t *testing.T) {
 func TestPolicyEngineFailsClosed(t *testing.T) {
 	idp := realm(t, "nonprod")
 	cases := map[string]http.HandlerFunc{
-		"error status":     func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) },
+		"error status":     func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) },
 		"undefined result": func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{}`)) },
 		"not JSON":         func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`yes`)) },
 	}

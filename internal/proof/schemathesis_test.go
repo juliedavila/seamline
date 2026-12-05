@@ -29,7 +29,7 @@ import (
 // the real proxy, against app. It skips when the CLI is not installed; CI
 // runs the same thing inside the plugin's container image.
 //
-//lint:ignore ST1008 the error is one of the things under test, read beside the summary
+//nolint:staticcheck // ST1008: the error is one of the things under test, read beside the summary
 func runSchemathesis(t *testing.T, app http.Handler) (schemathesis.Summary, error, []map[string]any, string) {
 	t.Helper()
 	if _, err := exec.LookPath("st"); err != nil {

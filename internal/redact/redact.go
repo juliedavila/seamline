@@ -50,7 +50,7 @@ var marker = regexp.MustCompile(`^\[redacted:[a-z-]+\]$`)
 // marker such as [redacted:email].
 func Text(s string) string {
 	for _, r := range rules {
-		r := r
+
 		s = r.re.ReplaceAllStringFunc(s, func(m string) string {
 			if r.keep != nil && !r.keep(m) {
 				return m

@@ -109,7 +109,7 @@ func newStack(t *testing.T, o options) *stack {
 // byte of the response as the plugin would receive it.
 func (s *stack) as(t *testing.T, persona, target string) (int, string, string) {
 	t.Helper()
-	req, _ := http.NewRequest("GET", target, nil)
+	req, _ := http.NewRequest(http.MethodGet, target, nil)
 	if persona != "" {
 		req.Header.Set(proxy.PersonaHeader, persona)
 	}
@@ -145,7 +145,7 @@ func TestOutOfScopeRequestIsBlocked(t *testing.T) {
 	}))
 	t.Cleanup(other.Close)
 
-	req, _ := http.NewRequest("GET", other.URL+"/", nil)
+	req, _ := http.NewRequest(http.MethodGet, other.URL+"/", nil)
 	resp, err := s.client.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -199,7 +199,7 @@ func TestPluginNeverSeesASessionToken(t *testing.T) {
 // and a credential the plugin supplies itself is not forwarded.
 func TestHarnessCredentialsNeverReachTheApp(t *testing.T) {
 	s := newStack(t, options{})
-	req, _ := http.NewRequest("GET", s.app.URL+"/whoami", nil)
+	req, _ := http.NewRequest(http.MethodGet, s.app.URL+"/whoami", nil)
 	req.Header.Set(proxy.PersonaHeader, "customer_basic")
 	req.Header.Set("Authorization", "Bearer demo-admin") // an attempt to pick its own identity
 	resp, err := s.client.Do(req)
