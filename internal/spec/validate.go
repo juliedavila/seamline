@@ -28,32 +28,40 @@ var Supported = map[string]bool{
 // CheckSchema reports any keyword in schema that Validate does not support.
 func CheckSchema(schema any) []string {
 	var out []string
-	var walk func(node any, at string)
-	walk = func(node any, at string) {
-		m, ok := node.(map[string]any)
-		if !ok {
-			return
-		}
-		for k, v := range m {
-			if !Supported[k] {
-				out = append(out, fmt.Sprintf("%s: unsupported keyword %q", at, k))
-				continue
-			}
-			switch k {
-			case "properties":
-				if props, ok := v.(map[string]any); ok {
-					for name, sub := range props {
-						walk(sub, at+"/properties/"+name)
-					}
-				}
-			case "items", "not", "additionalProperties":
-				walk(v, at+"/"+k)
-			}
-		}
-	}
-	walk(schema, "#")
+	checkKeywords(schema, "#", &out)
 	sort.Strings(out)
 	return out
+}
+
+// checkKeywords adds a message to out for each unsupported keyword in node
+// and in the schemas nested in it.
+func checkKeywords(node any, at string, out *[]string) {
+	m, ok := node.(map[string]any)
+	if !ok {
+		return
+	}
+	for k, v := range m {
+		if !Supported[k] {
+			*out = append(*out, fmt.Sprintf("%s: unsupported keyword %q", at, k))
+			continue
+		}
+		switch k {
+		case "properties":
+			checkPropertyKeywords(v, at, out)
+		case "items", "not", "additionalProperties":
+			checkKeywords(v, at+"/"+k, out)
+		}
+	}
+}
+
+// checkPropertyKeywords checks the schema of each property listed under a
+// "properties" keyword.
+func checkPropertyKeywords(v any, at string, out *[]string) {
+	if props, ok := v.(map[string]any); ok {
+		for name, sub := range props {
+			checkKeywords(sub, at+"/properties/"+name, out)
+		}
+	}
 }
 
 // Validate returns one message per violation; an empty result means valid.
@@ -63,21 +71,43 @@ func Validate(schema, doc any) []string {
 	return errs
 }
 
+// fail records one violation at the given place in the document.
+func fail(errs *[]string, at, format string, args ...any) {
+	*errs = append(*errs, at+": "+fmt.Sprintf(format, args...))
+}
+
 func validate(schema, doc any, at string, errs *[]string) {
 	s, ok := schema.(map[string]any)
 	if !ok {
 		return
 	}
-	fail := func(format string, args ...any) {
-		*errs = append(*errs, at+": "+fmt.Sprintf(format, args...))
-	}
 
 	if t, ok := s["type"].(string); ok && !hasType(doc, t) {
-		fail("expected %s", t)
+		fail(errs, at, "expected %s", t)
 		return
 	}
+	validateValue(s, doc, at, errs)
+
+	switch v := doc.(type) {
+	case string:
+		validateString(s, v, at, errs)
+	case float64:
+		if n, ok := s["minimum"].(float64); ok && v < n {
+			fail(errs, at, "less than %v", n)
+		}
+	case []any:
+		validateArray(s, v, at, errs)
+	case map[string]any:
+		validateRequired(s, v, at, errs)
+		validateFields(s, v, at, errs)
+	}
+}
+
+// validateValue checks the keywords that apply to a value of any type:
+// const, enum and not.
+func validateValue(s map[string]any, doc any, at string, errs *[]string) {
 	if c, ok := s["const"]; ok && !reflect.DeepEqual(c, doc) {
-		fail("must equal %v", c)
+		fail(errs, at, "must equal %v", c)
 	}
 	if enum, ok := s["enum"].([]any); ok {
 		found := false
@@ -88,69 +118,75 @@ func validate(schema, doc any, at string, errs *[]string) {
 			}
 		}
 		if !found {
-			fail("must be one of %v", enum)
+			fail(errs, at, "must be one of %v", enum)
 		}
 	}
 	if not, ok := s["not"]; ok {
 		var inner []string
 		validate(not, doc, at, &inner)
 		if len(inner) == 0 {
-			fail("value is not allowed here")
+			fail(errs, at, "value is not allowed here")
 		}
 	}
+}
 
-	switch v := doc.(type) {
-	case string:
-		if n, ok := s["minLength"].(float64); ok && float64(len([]rune(v))) < n {
-			fail("shorter than %v characters", n)
+// validateString checks a string's length and pattern.
+func validateString(s map[string]any, v string, at string, errs *[]string) {
+	if n, ok := s["minLength"].(float64); ok && float64(len([]rune(v))) < n {
+		fail(errs, at, "shorter than %v characters", n)
+	}
+	if n, ok := s["maxLength"].(float64); ok && float64(len([]rune(v))) > n {
+		fail(errs, at, "longer than %v characters", n)
+	}
+	if p, ok := s["pattern"].(string); ok {
+		if re, err := regexp.Compile(p); err != nil {
+			fail(errs, at, "schema pattern %q does not compile", p)
+		} else if !re.MatchString(v) {
+			fail(errs, at, "does not match %s", p)
 		}
-		if n, ok := s["maxLength"].(float64); ok && float64(len([]rune(v))) > n {
-			fail("longer than %v characters", n)
+	}
+}
+
+// validateArray checks an array's length and each of its items.
+func validateArray(s map[string]any, v []any, at string, errs *[]string) {
+	if n, ok := s["minItems"].(float64); ok && float64(len(v)) < n {
+		fail(errs, at, "fewer than %v items", n)
+	}
+	if items, ok := s["items"]; ok {
+		for i, item := range v {
+			validate(items, item, fmt.Sprintf("%s[%d]", at, i), errs)
 		}
-		if p, ok := s["pattern"].(string); ok {
-			if re, err := regexp.Compile(p); err != nil {
-				fail("schema pattern %q does not compile", p)
-			} else if !re.MatchString(v) {
-				fail("does not match %s", p)
+	}
+}
+
+// validateRequired checks an object has every field the schema requires.
+func validateRequired(s, v map[string]any, at string, errs *[]string) {
+	req, _ := s["required"].([]any)
+	for _, r := range req {
+		if name, _ := r.(string); name != "" {
+			if _, present := v[name]; !present {
+				fail(errs, at, "missing required field %q", name)
 			}
 		}
-	case float64:
-		if n, ok := s["minimum"].(float64); ok && v < n {
-			fail("less than %v", n)
+	}
+}
+
+// validateFields checks each field of an object against its property's
+// schema, or against additionalProperties when the schema does not name it.
+func validateFields(s, v map[string]any, at string, errs *[]string) {
+	props, _ := s["properties"].(map[string]any)
+	for name, value := range v {
+		if sub, ok := props[name]; ok {
+			validate(sub, value, at+"."+name, errs)
+			continue
 		}
-	case []any:
-		if n, ok := s["minItems"].(float64); ok && float64(len(v)) < n {
-			fail("fewer than %v items", n)
-		}
-		if items, ok := s["items"]; ok {
-			for i, item := range v {
-				validate(items, item, fmt.Sprintf("%s[%d]", at, i), errs)
+		switch ap := s["additionalProperties"].(type) {
+		case bool:
+			if !ap {
+				fail(errs, at, "unknown field %q", name)
 			}
-		}
-	case map[string]any:
-		if req, ok := s["required"].([]any); ok {
-			for _, r := range req {
-				if name, _ := r.(string); name != "" {
-					if _, present := v[name]; !present {
-						fail("missing required field %q", name)
-					}
-				}
-			}
-		}
-		props, _ := s["properties"].(map[string]any)
-		for name, value := range v {
-			if sub, ok := props[name]; ok {
-				validate(sub, value, at+"."+name, errs)
-				continue
-			}
-			switch ap := s["additionalProperties"].(type) {
-			case bool:
-				if !ap {
-					fail("unknown field %q", name)
-				}
-			case map[string]any:
-				validate(ap, value, at+"."+name, errs)
-			}
+		case map[string]any:
+			validate(ap, value, at+"."+name, errs)
 		}
 	}
 }

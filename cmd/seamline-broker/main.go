@@ -36,29 +36,8 @@ func main() {
 	}
 
 	if *negative {
-		deadline := time.Now().Add(*wait)
-		for {
-			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			results, err := b.RunNegativeTests(ctx)
-			cancel()
-			// A test that could not be made is retried while waiting; a test
-			// session that was ACCEPTED is final and never retried.
-			accepted := false
-			for _, r := range results {
-				if r.Error == "" && !r.Refused {
-					accepted = true
-				}
-			}
-			if err == nil || accepted || time.Now().After(deadline) {
-				_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"negative_tests": results, "passed": err == nil})
-				if err != nil {
-					log.Error("negative-test", "err", err.Error())
-					os.Exit(1)
-				}
-				return
-			}
-			time.Sleep(3 * time.Second)
-		}
+		runNegativeTests(b, log, *wait)
+		return
 	}
 
 	listen := cfg.Listen
@@ -81,4 +60,37 @@ func main() {
 		log.Error("shutdown", "err", err.Error())
 		os.Exit(1)
 	}
+}
+
+// runNegativeTests runs the negative tests, retrying for up to wait, and
+// prints the result. It exits the process with status 1 if they did not pass.
+func runNegativeTests(b *broker.Broker, log *slog.Logger, wait time.Duration) {
+	deadline := time.Now().Add(wait)
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		results, err := b.RunNegativeTests(ctx)
+		cancel()
+		// A test that could not be made is retried while waiting; a test
+		// session that was ACCEPTED is final and never retried.
+		if err == nil || anyAccepted(results) || time.Now().After(deadline) {
+			_ = json.NewEncoder(os.Stdout).Encode(map[string]any{"negative_tests": results, "passed": err == nil})
+			if err != nil {
+				log.Error("negative-test", "err", err.Error())
+				os.Exit(1)
+			}
+			return
+		}
+		time.Sleep(3 * time.Second)
+	}
+}
+
+// anyAccepted reports whether any endpoint accepted a test session.
+func anyAccepted(results []broker.NegativeResult) bool {
+	accepted := false
+	for _, r := range results {
+		if r.Error == "" && !r.Refused {
+			accepted = true
+		}
+	}
+	return accepted
 }
