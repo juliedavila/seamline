@@ -40,23 +40,9 @@ func (p *Proxy) newJob(pol Policy) (*job, error) {
 		j.methods[strings.ToUpper(m)] = true
 	}
 	for name, per := range pol.Personas {
-		s := session{header: http.CanonicalHeaderKey(per.Header), prefix: per.Prefix, broker: per.Broker, hosts: map[string]bool{}}
-		if !per.Broker {
-			value, ok := p.lookup(per.ValueEnv)
-			if !ok || value == "" {
-				return nil, fmt.Errorf("job %q: persona %q: environment variable %s is not set", pol.JobID, name, per.ValueEnv)
-			}
-			s.value = per.Prefix + value
-		}
-		for _, h := range per.Hosts {
-			n, err := normalizeHostPort(h, "")
-			if err != nil {
-				return nil, err
-			}
-			if !j.hosts[n] {
-				return nil, fmt.Errorf("job %q: persona %q: host %s is outside the job's scope", pol.JobID, name, n)
-			}
-			s.hosts[n] = true
+		s, err := p.newSession(pol.JobID, name, per, j.hosts)
+		if err != nil {
+			return nil, err
 		}
 		j.sessions[name] = s
 		j.sessionHeaders[s.header] = true
@@ -68,26 +54,9 @@ func (p *Proxy) newJob(pol Policy) (*job, error) {
 	}
 	j.services = map[string]*service{}
 	for _, name := range pol.Services {
-		cfg, ok := p.services[name]
-		if !ok {
-			return nil, fmt.Errorf("job %q: service %q is not configured", pol.JobID, name)
-		}
-		value, _ := p.lookup(cfg.ValueEnv)
-		host, err := normalizeHostPort(cfg.Host, "")
+		host, svc, err := p.newService(pol.JobID, name, j.hosts)
 		if err != nil {
 			return nil, err
-		}
-		if j.hosts[host] {
-			return nil, fmt.Errorf("job %q: service %q is also one of the job's targets", pol.JobID, name)
-		}
-		svc := &service{name: name, header: http.CanonicalHeaderKey(cfg.Header), value: cfg.Prefix + value,
-			methods: map[string]bool{}, prefixes: cfg.PathPrefixes, loopback: cfg.AllowLoopback, redact: !cfg.NoRedaction}
-		methods := cfg.Methods
-		if len(methods) == 0 {
-			methods = []string{http.MethodPost}
-		}
-		for _, m := range methods {
-			svc.methods[strings.ToUpper(m)] = true
 		}
 		j.services[host] = svc
 	}
@@ -100,6 +69,58 @@ func (p *Proxy) newJob(pol Policy) (*job, error) {
 		ResponseHeaderTimeout: 60 * time.Second,
 	}
 	return j, nil
+}
+
+// newSession builds one persona's session for a job. A static session's
+// value is read from the environment, and the persona's hosts must be
+// among jobHosts, the job's own.
+func (p *Proxy) newSession(jobID, name string, per Persona, jobHosts map[string]bool) (session, error) {
+	s := session{header: http.CanonicalHeaderKey(per.Header), prefix: per.Prefix, broker: per.Broker, hosts: map[string]bool{}}
+	if !per.Broker {
+		value, ok := p.lookup(per.ValueEnv)
+		if !ok || value == "" {
+			return s, fmt.Errorf("job %q: persona %q: environment variable %s is not set", jobID, name, per.ValueEnv)
+		}
+		s.value = per.Prefix + value
+	}
+	for _, h := range per.Hosts {
+		n, err := normalizeHostPort(h, "")
+		if err != nil {
+			return s, err
+		}
+		if !jobHosts[n] {
+			return s, fmt.Errorf("job %q: persona %q: host %s is outside the job's scope", jobID, name, n)
+		}
+		s.hosts[n] = true
+	}
+	return s, nil
+}
+
+// newService builds a configured service as one job may use it, and returns
+// it with its host:port. A service cannot be one of the job's own targets.
+func (p *Proxy) newService(jobID, name string, jobHosts map[string]bool) (string, *service, error) {
+	cfg, ok := p.services[name]
+	if !ok {
+		return "", nil, fmt.Errorf("job %q: service %q is not configured", jobID, name)
+	}
+	value, _ := p.lookup(cfg.ValueEnv)
+	host, err := normalizeHostPort(cfg.Host, "")
+	if err != nil {
+		return "", nil, err
+	}
+	if jobHosts[host] {
+		return "", nil, fmt.Errorf("job %q: service %q is also one of the job's targets", jobID, name)
+	}
+	svc := &service{name: name, header: http.CanonicalHeaderKey(cfg.Header), value: cfg.Prefix + value,
+		methods: map[string]bool{}, prefixes: cfg.PathPrefixes, loopback: cfg.AllowLoopback, redact: !cfg.NoRedaction}
+	methods := cfg.Methods
+	if len(methods) == 0 {
+		methods = []string{http.MethodPost}
+	}
+	for _, m := range methods {
+		svc.methods[strings.ToUpper(m)] = true
+	}
+	return host, svc, nil
 }
 
 // jobFromTicket verifies a ticket and turns it into a job, or says why not.
@@ -121,6 +142,43 @@ func (p *Proxy) jobFromTicket(user, token string) (*job, error) {
 	if c.MaxRequests > p.tickets.MaxRequests {
 		return nil, errors.New("ticket budget exceeds the proxy's limit")
 	}
+	if err := checkTicketHosts(c, sc); err != nil {
+		return nil, err
+	}
+	if err := checkTicketMethods(c, sc); err != nil {
+		return nil, err
+	}
+	for _, d := range c.DenyPaths {
+		if !strings.HasPrefix(d, "/") {
+			return nil, errors.New("ticket deny path must start with /")
+		}
+	}
+	if err := p.checkTicketServices(c, sc); err != nil {
+		return nil, err
+	}
+	pol := Policy{
+		Services: c.Services, ServiceRequests: c.ServiceRequests,
+		JobID: c.JobID, AllowedHosts: c.Hosts, Methods: c.Methods,
+		DenyPaths:   append(append([]string{}, sc.DenyPaths...), c.DenyPaths...),
+		MaxRequests: c.MaxRequests, InterceptTLS: sc.InterceptTLS, AllowLoopback: sc.AllowLoopback,
+		App: c.App, Env: c.Env, PassHeaders: sc.PassHeaders,
+	}
+	if len(c.Personas) > 0 {
+		pol.Personas, err = p.ticketPersonas(c.Personas)
+		if err != nil {
+			return nil, err
+		}
+	}
+	j, err := p.newJob(pol)
+	if err != nil {
+		return nil, err
+	}
+	j.expires = time.Unix(c.Expires, 0)
+	return j, nil
+}
+
+// checkTicketHosts checks that every host a ticket names is in its scope.
+func checkTicketHosts(c ticket.Claims, sc TicketScope) error {
 	allowedHost := map[string]bool{}
 	for _, h := range sc.Hosts {
 		allowedHost[h] = true
@@ -128,9 +186,15 @@ func (p *Proxy) jobFromTicket(user, token string) (*job, error) {
 	for _, h := range c.Hosts {
 		n, err := normalizeHostPort(h, "")
 		if err != nil || !allowedHost[n] {
-			return nil, fmt.Errorf("ticket names host %q, outside the scope for %s/%s", h, c.App, c.Env)
+			return fmt.Errorf("ticket names host %q, outside the scope for %s/%s", h, c.App, c.Env)
 		}
 	}
+	return nil
+}
+
+// checkTicketMethods checks that every method a ticket allows is one its
+// scope allows. A scope that lists none allows GET, HEAD and OPTIONS.
+func checkTicketMethods(c ticket.Claims, sc TicketScope) error {
 	ceiling := sc.Methods
 	if len(ceiling) == 0 {
 		ceiling = []string{http.MethodGet, http.MethodHead, http.MethodOptions}
@@ -141,57 +205,49 @@ func (p *Proxy) jobFromTicket(user, token string) (*job, error) {
 	}
 	for _, m := range c.Methods {
 		if !allowedMethod[strings.ToUpper(m)] {
-			return nil, fmt.Errorf("ticket allows method %q, outside the scope for %s/%s", m, c.App, c.Env)
+			return fmt.Errorf("ticket allows method %q, outside the scope for %s/%s", m, c.App, c.Env)
 		}
 	}
-	for _, d := range c.DenyPaths {
-		if !strings.HasPrefix(d, "/") {
-			return nil, errors.New("ticket deny path must start with /")
-		}
-	}
+	return nil
+}
+
+// checkTicketServices checks that every service a ticket asks for is one
+// its scope allows, and that its service budget is within the proxy's limit.
+func (p *Proxy) checkTicketServices(c ticket.Claims, sc TicketScope) error {
 	allowedService := map[string]bool{}
 	for _, name := range sc.Services {
 		allowedService[name] = true
 	}
 	for _, name := range c.Services {
 		if !allowedService[name] {
-			return nil, fmt.Errorf("ticket asks for service %q, which the scope for %s/%s does not allow", name, c.App, c.Env)
+			return fmt.Errorf("ticket asks for service %q, which the scope for %s/%s does not allow", name, c.App, c.Env)
 		}
 	}
 	if len(c.Services) > 0 && (c.ServiceRequests <= 0 || c.ServiceRequests > p.tickets.MaxServiceRequests) {
-		return nil, errors.New("ticket's service budget is missing or exceeds the proxy's limit")
+		return errors.New("ticket's service budget is missing or exceeds the proxy's limit")
 	}
-	pol := Policy{
-		Services: c.Services, ServiceRequests: c.ServiceRequests,
-		JobID: c.JobID, AllowedHosts: c.Hosts, Methods: c.Methods,
-		DenyPaths:   append(append([]string{}, sc.DenyPaths...), c.DenyPaths...),
-		MaxRequests: c.MaxRequests, InterceptTLS: sc.InterceptTLS, AllowLoopback: sc.AllowLoopback,
-		App: c.App, Env: c.Env, PassHeaders: sc.PassHeaders,
+	return nil
+}
+
+// ticketPersonas turns the persona handles a ticket names into personas.
+// Ticket personas always come from the identity broker, which makes
+// its own decision about each one.
+func (p *Proxy) ticketPersonas(names []string) (map[string]Persona, error) {
+	if p.brokerHTTP == nil || len(p.issuers) == 0 {
+		return nil, errors.New("ticket names personas, but no identity broker is configured")
 	}
-	if len(c.Personas) > 0 {
-		// Ticket personas always come from the identity broker, which makes
-		// its own decision about each one.
-		if p.brokerHTTP == nil || len(p.issuers) == 0 {
-			return nil, errors.New("ticket names personas, but no identity broker is configured")
+	header, prefix := p.tickets.PersonaHeader, p.tickets.PersonaPrefix
+	if header == "" {
+		header, prefix = "Authorization", "Bearer "
+	}
+	personas := map[string]Persona{}
+	for _, name := range names {
+		if !personaName.MatchString(name) {
+			return nil, fmt.Errorf("ticket persona %q is not a valid handle", name)
 		}
-		header, prefix := p.tickets.PersonaHeader, p.tickets.PersonaPrefix
-		if header == "" {
-			header, prefix = "Authorization", "Bearer "
-		}
-		pol.Personas = map[string]Persona{}
-		for _, name := range c.Personas {
-			if !personaName.MatchString(name) {
-				return nil, fmt.Errorf("ticket persona %q is not a valid handle", name)
-			}
-			pol.Personas[name] = Persona{Header: header, Prefix: prefix, Broker: true}
-		}
+		personas[name] = Persona{Header: header, Prefix: prefix, Broker: true}
 	}
-	j, err := p.newJob(pol)
-	if err != nil {
-		return nil, err
-	}
-	j.expires = time.Unix(c.Expires, 0)
-	return j, nil
+	return personas, nil
 }
 
 // authenticate maps the Proxy-Authorization header to a job. The username is

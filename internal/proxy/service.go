@@ -20,13 +20,7 @@ import (
 // prefixes pass, and the calls have their own budget.
 func (p *Proxy) forwardService(w http.ResponseWriter, r *http.Request, j *job, svc *service, hostport string) {
 	clean := path.Clean("/" + r.URL.Path)
-	allowed := false
-	for _, pre := range svc.prefixes {
-		pre = strings.TrimRight(pre, "/")
-		if clean == pre || strings.HasPrefix(clean, pre+"/") {
-			allowed = true
-		}
-	}
+	allowed := svc.allowsPath(clean)
 	switch {
 	case !svc.methods[r.Method]:
 		p.block(w, r, j, http.StatusForbidden, ReasonMethodNotAllowed)
@@ -51,19 +45,7 @@ func (p *Proxy) forwardService(w http.ResponseWriter, r *http.Request, j *job, s
 		body, removed = redact.JSON(body)
 		j.redactions.Add(int64(removed))
 	}
-	out := r.Clone(r.Context())
-	out.RequestURI = ""
-	out.Body = io.NopCloser(bytes.NewReader(body))
-	out.ContentLength = int64(len(body))
-	out.Header.Del("Content-Length")
-	out.TransferEncoding = nil
-	stripHopHeaders(out.Header)
-	stripReserved(out.Header)
-	// The plugin supplies no credential of its own, in any of the usual places.
-	for _, h := range []string{"Authorization", "X-Api-Key", "Api-Key", "Cookie", svc.header} {
-		out.Header.Del(h)
-	}
-	out.Header.Set(svc.header, svc.value)
+	out := svc.outbound(r, body)
 
 	resp, err := j.transport.RoundTrip(out)
 	if err != nil {
@@ -88,13 +70,39 @@ func (p *Proxy) forwardService(w http.ResponseWriter, r *http.Request, j *job, s
 		p.log.Warn("service", "decision", "strip", "job", j.policy.JobID, "service", svc.name,
 			"reason", "the response echoed the service credential", "headers", dropped)
 	}
-	for k, vv := range resp.Header {
-		for _, v := range vv {
-			w.Header().Add(k, v)
-		}
-	}
-	w.WriteHeader(resp.StatusCode)
-	_, _ = io.Copy(w, resp.Body)
+	relay(w, resp)
 	p.log.Info("service", "decision", "allow", "job", j.policy.JobID, "service", svc.name, "method", r.Method,
 		"path", r.URL.Path, "status", resp.StatusCode, "redactions", removed)
+}
+
+// allowsPath reports whether a cleaned path falls under one of the
+// service's path prefixes.
+func (svc *service) allowsPath(clean string) bool {
+	allowed := false
+	for _, pre := range svc.prefixes {
+		pre = strings.TrimRight(pre, "/")
+		if clean == pre || strings.HasPrefix(clean, pre+"/") {
+			allowed = true
+		}
+	}
+	return allowed
+}
+
+// outbound copies a plugin's request for sending to the service, with the
+// given body and the service's credential in place of any the plugin sent.
+func (svc *service) outbound(r *http.Request, body []byte) *http.Request {
+	out := r.Clone(r.Context())
+	out.RequestURI = ""
+	out.Body = io.NopCloser(bytes.NewReader(body))
+	out.ContentLength = int64(len(body))
+	out.Header.Del("Content-Length")
+	out.TransferEncoding = nil
+	stripHopHeaders(out.Header)
+	stripReserved(out.Header)
+	// The plugin supplies no credential of its own, in any of the usual places.
+	for _, h := range []string{"Authorization", "X-Api-Key", "Api-Key", "Cookie", svc.header} {
+		out.Header.Del(h)
+	}
+	out.Header.Set(svc.header, svc.value)
+	return out
 }

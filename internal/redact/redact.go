@@ -186,41 +186,66 @@ func marshal(v any) ([]byte, error) {
 // maxDepth bounds how far JSON-inside-a-string is followed.
 const maxDepth = 8
 
+// walk redacts a decoded JSON value in place and returns it.
 func walk(v any, depth int) any {
 	switch t := v.(type) {
 	case map[string]any:
-		for key, value := range t {
-			if s, isString := value.(string); isString && sensitiveKey.MatchString(key) && len(s) >= 3 && !marker.MatchString(s) {
-				t[key] = "[redacted:secret]"
-				continue
-			}
-			t[key] = walk(value, depth)
-		}
-		return t
+		return walkObject(t, depth)
 	case []any:
 		for i, value := range t {
 			t[i] = walk(value, depth)
 		}
 		return t
 	case string:
-		trimmed := strings.TrimSpace(t)
-		if depth < maxDepth && len(trimmed) > 1 && (trimmed[0] == '{' || trimmed[0] == '[') {
-			dec := json.NewDecoder(strings.NewReader(trimmed))
-			dec.UseNumber()
-			var inner any
-			if dec.Decode(&inner) == nil && !dec.More() {
-				// Rewritten only if something inside was redacted, so a
-				// clean nested document keeps its own spacing.
-				unredacted, err := marshal(inner)
-				if out, err2 := marshal(walk(inner, depth+1)); err == nil && err2 == nil {
-					if bytes.Equal(out, unredacted) {
-						return t
-					}
-					return string(out)
-				}
-			}
-		}
-		return Text(t)
+		return walkString(t, depth)
 	}
 	return v
+}
+
+// walkObject redacts the fields of an object: a string under a sensitive
+// name is replaced whole, and every other value is walked.
+func walkObject(t map[string]any, depth int) map[string]any {
+	for key, value := range t {
+		if s, isString := value.(string); isString && sensitiveKey.MatchString(key) && len(s) >= 3 && !marker.MatchString(s) {
+			t[key] = "[redacted:secret]"
+			continue
+		}
+		t[key] = walk(value, depth)
+	}
+	return t
+}
+
+// walkString redacts a string: as a nested document when it holds one, and
+// as text otherwise.
+func walkString(t string, depth int) string {
+	trimmed := strings.TrimSpace(t)
+	if depth < maxDepth && len(trimmed) > 1 && (trimmed[0] == '{' || trimmed[0] == '[') {
+		if out, ok := walkNested(t, trimmed, depth); ok {
+			return out
+		}
+	}
+	return Text(t)
+}
+
+// walkNested opens a string that holds a JSON document, redacts the
+// document and closes it again. It reports false when the string does not
+// hold exactly one document.
+func walkNested(t, trimmed string, depth int) (string, bool) {
+	dec := json.NewDecoder(strings.NewReader(trimmed))
+	dec.UseNumber()
+	var inner any
+	if dec.Decode(&inner) != nil || dec.More() {
+		return "", false
+	}
+	// Rewritten only if something inside was redacted, so a
+	// clean nested document keeps its own spacing.
+	unredacted, err := marshal(inner)
+	out, err2 := marshal(walk(inner, depth+1))
+	if err != nil || err2 != nil {
+		return "", false
+	}
+	if bytes.Equal(out, unredacted) {
+		return t, true
+	}
+	return string(out), true
 }

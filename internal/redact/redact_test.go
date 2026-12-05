@@ -192,3 +192,26 @@ func TestMarkerTextDoesNotSwitchRedactionOff(t *testing.T) {
 		t.Errorf("clean document rewritten: %d, %s", n, out)
 	}
 }
+
+// Claim: a string that holds a JSON document followed by more text is
+// treated as text, not as a nested document. Read as a document, the text
+// after it would be skipped, and a secret there would go out untouched.
+func TestTextAfterANestedDocumentIsStillRedacted(t *testing.T) {
+	out, n := JSON([]byte(`{"result":"{\"status\":\"ok\"} Authorization: Bearer abcDEF123456ghiJKL"}`))
+	if strings.Contains(string(out), "abcDEF123456ghiJKL") || n < 1 {
+		t.Errorf("a secret after a nested document survived: %d redaction(s), output %s", n, out)
+	}
+	// The document in front of the text is kept, not dropped with it.
+	if !strings.Contains(string(out), `{\"status\":\"ok\"}`) {
+		t.Errorf("the nested document was lost: %s", out)
+	}
+	// The other way round: a secret inside the document, plain text after
+	// it. The text after the document is not thrown away.
+	out, n = JSON([]byte(`{"result":"{\"password\":\"hunter2-correct\"} and then the rest"}`))
+	if strings.Contains(string(out), "hunter2-correct") || n < 1 {
+		t.Errorf("a secret in a document with text after it survived: %d redaction(s), output %s", n, out)
+	}
+	if !strings.Contains(string(out), "and then the rest") {
+		t.Errorf("the text after the nested document was lost: %s", out)
+	}
+}

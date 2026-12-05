@@ -143,3 +143,32 @@ func TestATicketHasOneSpelling(t *testing.T) {
 		}
 	}
 }
+
+// Claim: a ticket whose signature has the wrong length is refused as
+// malformed, before any key is tried against it.
+func TestASignatureOfTheWrongLengthIsMalformed(t *testing.T) {
+	pub, priv, _ := GenerateKey()
+	now := time.Now()
+	tok, err := Sign(priv, claims(now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dot := strings.LastIndexByte(tok, '.')
+	sig, err := base64.RawURLEncoding.DecodeString(tok[dot+1:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, wrong := range map[string][]byte{
+		"one byte short": sig[:len(sig)-1],
+		"one byte long":  append(append([]byte{}, sig...), 0),
+		"empty":          {},
+	} {
+		alias := tok[:dot+1] + base64.RawURLEncoding.EncodeToString(wrong)
+		_, err := Verify([]ed25519.PublicKey{pub}, alias, now, time.Hour)
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+		} else if err.Error() != "ticket is malformed" {
+			t.Errorf("%s: error %q, want %q", name, err, "ticket is malformed")
+		}
+	}
+}
