@@ -110,3 +110,82 @@ func TestAudienceAndRawClaims(t *testing.T) {
 		}
 	}
 }
+
+// inOneSecond runs try with the current Unix second and repeats it until the
+// clock did not move on meanwhile, so a claim set to that second is checked
+// in that second. It never waits.
+func inOneSecond(t *testing.T, try func(now int64) error) error {
+	t.Helper()
+	for range 10 {
+		now := time.Now().Unix()
+		err := try(now)
+		if time.Now().Unix() == now {
+			return err
+		}
+	}
+	t.Fatal("the clock moved on during every attempt")
+	return nil
+}
+
+func TestVerifyRefusesATokenFromTheSecondItExpires(t *testing.T) {
+	idp := realm(t, "test")
+	v := &oidc.Verifier{Issuer: idp.Issuer()}
+	err := inOneSecond(t, func(now int64) error {
+		_, err := v.Verify(idp.MintClaims(map[string]any{"exp": now}, 0))
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Fatalf("a token expiring this second: err %v, want expired", err)
+	}
+	err = inOneSecond(t, func(now int64) error {
+		_, err := v.Verify(idp.MintClaims(map[string]any{"exp": now + 1}, 0))
+		return err
+	})
+	if err != nil {
+		t.Fatalf("a token with one second left: %v", err)
+	}
+}
+
+func TestVerifyAllowsThirtySecondsOfClockDifferenceBeforeNotBefore(t *testing.T) {
+	idp := realm(t, "test")
+	v := &oidc.Verifier{Issuer: idp.Issuer()}
+	mint := func(nbf int64) string {
+		return idp.MintClaims(map[string]any{"nbf": nbf}, time.Hour)
+	}
+	if _, err := v.Verify(mint(time.Now().Unix() - 60)); err != nil {
+		t.Fatalf("a token valid since a minute ago: %v", err)
+	}
+	err := inOneSecond(t, func(now int64) error {
+		_, err := v.Verify(mint(now + 30))
+		return err
+	})
+	if err != nil {
+		t.Fatalf("a token valid from 30 seconds ahead: %v", err)
+	}
+	err = inOneSecond(t, func(now int64) error {
+		_, err := v.Verify(mint(now + 31))
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "not valid yet") {
+		t.Fatalf("a token valid from 31 seconds ahead: err %v, want not valid yet", err)
+	}
+	if _, err := v.Verify(mint(time.Now().Unix() + 3600)); err == nil || !strings.Contains(err.Error(), "not valid yet") {
+		t.Fatalf("a token valid from an hour ahead: err %v, want not valid yet", err)
+	}
+}
+
+func TestAnAudienceListWithoutOursIsRefused(t *testing.T) {
+	idp := realm(t, "ci")
+	v := &oidc.Verifier{Issuer: idp.Issuer(), Audience: "https://seamline.example.test"}
+	for name, aud := range map[string]any{
+		"a list of other audiences": []string{"https://elsewhere.example.test", "https://another.example.test"},
+		"a list with a number":      []any{7, "https://elsewhere.example.test"},
+		"an empty list":             []string{},
+		"a number":                  7,
+	} {
+		_, err := v.Verify(idp.MintClaims(map[string]any{"aud": aud}, time.Minute))
+		if err == nil || !strings.Contains(err.Error(), "another audience") {
+			t.Errorf("%s: err %v, want another audience", name, err)
+		}
+	}
+}

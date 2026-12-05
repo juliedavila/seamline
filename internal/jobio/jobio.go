@@ -35,6 +35,14 @@ const (
 	MaxEntries = 10000     // files in the plugin's output
 )
 
+// The limits as the code reads them. They are variables so that a test can
+// lower a limit.
+var (
+	maxInput   int64 = MaxInput
+	maxOutput  int64 = MaxOutput
+	maxEntries       = MaxEntries
+)
+
 var client = &http.Client{Timeout: 5 * time.Minute}
 
 func checkURL(raw string, allowHTTP bool) error {
@@ -213,11 +221,11 @@ func download(raw, file string, allowHTTP bool) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("download answered status %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxInput+1))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxInput+1))
 	if err != nil {
 		return errors.New("download was cut short")
 	}
-	if len(body) > MaxInput {
+	if int64(len(body)) > maxInput {
 		return errors.New("file is larger than the limit")
 	}
 	return os.WriteFile(file, body, 0o644)
@@ -253,7 +261,7 @@ func Pack(workDir string) ([]byte, error) {
 		}
 		entries++
 		total += info.Size()
-		if entries > MaxEntries || total > MaxOutput {
+		if entries > maxEntries || total > maxOutput {
 			return errors.New("the plugin's output is larger than the limit")
 		}
 		if err := tw.WriteHeader(&tar.Header{Name: filepath.ToSlash(rel), Mode: 0o644, Size: info.Size(), Typeflag: tar.TypeReg}); err != nil {
@@ -334,12 +342,12 @@ func Unpack(archive io.Reader, workDir string) error {
 		}
 		entries++
 		total += h.Size
-		if entries > MaxEntries || h.Size < 0 || total > MaxOutput {
+		if entries > maxEntries || h.Size < 0 || total > maxOutput {
 			return errors.New("output archive is larger than the limit")
 		}
 		dest := filepath.Join(workDir, filepath.FromSlash(name))
 		// The header's size is a claim; the copy stops at the cap regardless.
-		if err := writeEntry(tr, dest, h.Size, MaxOutput-total+h.Size+1); err != nil {
+		if err := writeEntry(tr, dest, h.Size, maxOutput-total+h.Size+1); err != nil {
 			return err
 		}
 	}
