@@ -4,6 +4,12 @@ Notable changes to Seamline. Versions follow [semantic versioning](https://semve
 
 ## Unreleased
 
+## 1.1.0
+
+Security fixes at the places where an application's text or a credential crosses a boundary, new features, and stricter checks on the code itself. Nothing in the 1.0 interfaces changed.
+
+**Two things to do when you upgrade.** A service reached over plain HTTP, such as a stand-in model on a local network, needs `"plain_http": true` on that service; without it the proxy now refuses the call. Building from source needs Go 1.27.
+
 - **A service call without TLS is refused.** The proxy attaches a service's credential, such as a model API key. A plugin that asked for the service over plain HTTP had the credential sent in the clear. The proxy now answers `service_needs_tls` and sends nothing. **If you run a stand-in service over plain HTTP, add `"plain_http": true` to that service**; the local deployment's configuration has it.
 - **A short token after `Bearer` is redacted.** In a line such as `Authorization: Bearer abc123`, a token shorter than twelve characters was left in place and the word `Bearer` was replaced instead. The token is now the part replaced.
 - **A sign-in token with no expiry is refused for that reason.** It was refused before, with a message saying it had expired.
