@@ -16,6 +16,8 @@ scripts/check-pins.sh       # nothing unpinned was added
 
 CI runs all three, the tests with the race detector on (`go test -race ./...`), and a lint job: `gofmt`, `go mod tidy -diff`, `golangci-lint` (the linters in `.golangci.yml`, with `go vet` and `staticcheck` among them), `deadcode`, `actionlint`, `zizmor`, `shellcheck` and `govulncheck`. To run the Go linters before you push: `go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run ./...`. In `check.sh` output, a failing `guard` line means a security property broke.
 
+A pull request that changes Go code also gets a mutation report in the `mutation` workflow's summary. The tool changes each line you touched, one small step at a time, and runs the tests; a change no test noticed is listed. The report is advice and does not fail the pull request. To run it yourself: `go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.7.0 unleash . -D origin/main -S l`.
+
 ### Tests CI does not run
 
 These skip unless you set them up. A maintainer runs them before a release, and after a change to the code they cover.
