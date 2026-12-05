@@ -7,6 +7,7 @@ Notable changes to Seamline. Versions follow [semantic versioning](https://semve
 ### Changed
 
 - Pull requests from forks are welcome, and [CONTRIBUTING.md](CONTRIBUTING.md#a-pull-request-from-a-fork) says how one is handled. A proof test now fails if any workflow uses a trigger that would give an outside person's event this repository's secrets, and a code owners file flags changes to the workflows, scripts, AWS deployment and Dockerfiles.
+- **A run can be followed in the service's log.** `seamline serve` now logs a line as each stage of a run starts or ends: every plugin and both sign-in checks, the gate's decision, each sink's delivery, and a run that is taken back. Each line names the run, the app and the environment, and a plugin's line carries its job ID under `job`, as the scope proxy's log does, so the two can be joined. Until now the log said `accepted` and then nothing until `finished`. A line carries statuses and counts and never a ticket or anything a plugin wrote. The orchestrator's three warnings, which went to the process's default log as plain text, are now JSON lines in the same log. `seamline run` prints what it printed before. [docs/deploying.md](docs/deploying.md#what-to-watch) lists the lines ([#135](https://github.com/juliedavila/seamline/issues/135)).
 
 ## 1.1.0
 

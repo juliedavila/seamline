@@ -83,6 +83,9 @@ var readOnlyMethods = []string{"GET", "HEAD", "OPTIONS"}
 func (o *Orchestrator) runJob(ctx context.Context, j jobParams, pj pluginJob) PluginResult {
 	res := PluginResult{Plugin: pj.name, JobID: j.runID + "-" + pj.name, Status: StatusError, ExitCode: -1,
 		Image: pj.plugin.Image, TaskDefinition: pj.plugin.TaskDefinition}
+	log := o.runLog(j.runID, j.rel)
+	log.Info("run", "event", "plugin_started", "plugin", res.Plugin, "job", res.JobID)
+	defer logPluginFinished(log, &res)
 	fail := func(format string, args ...any) PluginResult {
 		res.Problem = fmt.Sprintf(format, args...)
 		return res

@@ -173,6 +173,9 @@ type Orchestrator struct {
 	// StateDir holds what the harness remembers between runs: the last
 	// accepted OpenAPI document per app and environment.
 	StateDir string
+	// Log is where the orchestrator says what stage a run has reached. Nil
+	// means nowhere.
+	Log *slog.Logger
 	// SinkOptions replaces the outside world for sinks, in tests.
 	SinkOptions sink.Options
 }
@@ -456,6 +459,7 @@ func (r *Record) MarkError(problem string) {
 func (o *Orchestrator) finish(rec Record, runDir string, app App) (Record, error) {
 	rec.Finished = time.Now().UTC()
 	d, doc, err := o.judge(rec, runDir, app)
+	logGate(o.runLog(rec.RunID, rec.Release), d, err)
 	if err != nil {
 		// A gate that cannot decide is an error, not a pass.
 		rec.Status = StatusError
@@ -497,6 +501,8 @@ func (o *Orchestrator) finish(rec Record, runDir string, app App) (Record, error
 // retract rewrites the record as an error and tells every sink again.
 func (o *Orchestrator) retract(ctx context.Context, rec Record, runDir, problem string) (Record, error) {
 	rec.MarkError(problem)
+	log := o.runLog(rec.RunID, rec.Release)
+	log.Warn("run", "event", "retracted")
 	if err := writeRecord(rec, runDir); err != nil {
 		return rec, err
 	}
@@ -505,7 +511,7 @@ func (o *Orchestrator) retract(ctx context.Context, rec Record, runDir, problem 
 		// corrected one, and stored files are overwritten.
 		rec.Corrections = o.Publish(ctx, rec, runDir, EventRunFinished)
 		if err := writeRecord(rec, runDir); err != nil {
-			slog.Warn("run", "event", "record not rewritten after corrections", "run", rec.RunID, "error", err.Error())
+			log.Warn("run", "event", "record not rewritten after corrections", "error", err.Error())
 		}
 	}
 	return rec, nil
@@ -517,7 +523,7 @@ func (o *Orchestrator) retract(ctx context.Context, rec Record, runDir, problem 
 func (o *Orchestrator) rememberFirstSightings(rec Record, d *gate.Decision) {
 	if d != nil && rec.Status != StatusError {
 		if err := (gate.Store{Dir: o.StateDir}).Remember(rec.Release.App, rec.Release.Env, *d); err != nil {
-			slog.Warn("first sightings could not be saved", "run_id", rec.RunID, "err", err.Error())
+			o.runLog(rec.RunID, rec.Release).Warn("first sightings could not be saved", "run_id", rec.RunID, "err", err.Error())
 		}
 	}
 }
@@ -627,7 +633,7 @@ func (o *Orchestrator) RecoverInterrupted(ctx context.Context) ([]string, error)
 		if len(o.Registry.Sinks) > 0 {
 			rec.Deliveries = o.Publish(ctx, rec, runDir, EventRunFinished)
 			if err := writeRecord(rec, runDir); err != nil {
-				slog.Warn("run", "event", "record not rewritten after delivery", "run", rec.RunID, "error", err.Error())
+				o.runLog(rec.RunID, rec.Release).Warn("run", "event", "record not rewritten after delivery", "error", err.Error())
 			}
 		}
 		closed = append(closed, rec.RunID)

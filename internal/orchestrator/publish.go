@@ -188,5 +188,7 @@ func (o *Orchestrator) Publish(ctx context.Context, rec Record, runDir, eventTyp
 	for _, p := range rec.Plugins {
 		run.Evidence[p.Plugin] = filepath.Join(p.Dir, "work", "out", "evidence")
 	}
-	return sink.Deliver(ctx, o.Registry.Sinks, run, o.SinkOptions)
+	deliveries := sink.Deliver(ctx, o.Registry.Sinks, run, o.SinkOptions)
+	logDeliveries(o.runLog(rec.RunID, rec.Release), eventType, deliveries)
+	return deliveries
 }
