@@ -47,6 +47,35 @@ func TestAServiceCallOverHTTPSIsInterceptedAndGetsTheCredential(t *testing.T) {
 	}
 }
 
+// Claim: a service call made without TLS is refused before anything is sent,
+// so the credential never crosses the network in the clear, and the refusal
+// does not use up the service budget.
+func TestAServiceCallWithoutTLSIsRefused(t *testing.T) {
+	stub := &modelStub{}
+	model := httptest.NewServer(stub)
+	t.Cleanup(model.Close)
+	cfg := Config{
+		Services: map[string]Service{"model": {Host: hostOf(t, model.URL), Header: "x-api-key", ValueEnv: "MODEL_KEY",
+			PathPrefixes: []string{"/v1/messages"}, AllowLoopback: true}},
+		Jobs: []Policy{{JobID: "j1", MaxRequests: 10, TokenSHA256: hashToken("t1"), AllowedHosts: []string{"app.example.test:443"},
+			Services: []string{"model"}, ServiceRequests: 1}},
+	}
+	p, err := NewWithOptions(cfg, nil, Options{LookupEnv: env(map[string]string{"MODEL_KEY": "sk-model-secret"})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(p)
+	t.Cleanup(srv.Close)
+	c := clientFor(t, srv.URL, "j1", "t1")
+	for i := 0; i < 3; i++ {
+		resp, _ := do(t, c, "POST", model.URL+"/v1/messages", nil)
+		wantBlocked(t, resp, http.StatusForbidden, ReasonServiceNeedsTLS)
+	}
+	if len(stub.seen) != 0 {
+		t.Fatalf("a call without TLS reached the service: %v", stub.path)
+	}
+}
+
 // Claim: a service whose host has a port and no name stops the proxy from
 // starting.
 func TestAServiceWithNoHostNameStopsStartup(t *testing.T) {

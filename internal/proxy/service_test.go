@@ -53,7 +53,7 @@ func newServiceRig(t *testing.T) *serviceRig {
 	t.Cleanup(app.Close)
 	cfg := Config{
 		Services: map[string]Service{"model": {Host: hostOf(t, model.URL), Header: "x-api-key", ValueEnv: "MODEL_KEY",
-			PathPrefixes: []string{"/v1/messages"}, AllowLoopback: true}},
+			PathPrefixes: []string{"/v1/messages"}, AllowLoopback: true, PlainHTTP: true}},
 		Tickets: &TicketConfig{MaxRequests: 50, MaxServiceRequests: 3, Scopes: []TicketScope{
 			{App: "orders-api", Env: "staging", Hosts: []string{hostOf(t, app.URL)}, AllowLoopback: true, Services: []string{"model"}},
 			{App: "payments-api", Env: "staging", Hosts: []string{hostOf(t, app.URL)}, AllowLoopback: true},
@@ -223,7 +223,7 @@ func redactionRig(t *testing.T, noRedaction bool) (*bodyStub, *Proxy, *http.Clie
 	t.Cleanup(model.Close)
 	cfg := Config{
 		Services: map[string]Service{"model": {Host: hostOf(t, model.URL), Header: "x-api-key", ValueEnv: "MODEL_KEY",
-			PathPrefixes: []string{"/v1/messages"}, AllowLoopback: true, NoRedaction: noRedaction}},
+			PathPrefixes: []string{"/v1/messages"}, AllowLoopback: true, PlainHTTP: true, NoRedaction: noRedaction}},
 		Jobs: []Policy{{JobID: "j1", MaxRequests: 1000000, TokenSHA256: hashToken("t1"), AllowedHosts: []string{"app.example.test:443"},
 			Services: []string{"model"}, ServiceRequests: 20}},
 	}

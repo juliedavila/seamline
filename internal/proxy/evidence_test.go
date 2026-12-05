@@ -150,7 +150,7 @@ func TestTheLogRecordsAnEchoedServiceCredentialOnlyWhenOneWasEchoed(t *testing.T
 	logged := &logBuffer{}
 	cfg := Config{
 		Services: map[string]Service{"model": {Host: hostOf(t, model.URL), Header: "x-api-key", ValueEnv: "MODEL_KEY",
-			PathPrefixes: []string{"/v1/messages"}, AllowLoopback: true}},
+			PathPrefixes: []string{"/v1/messages"}, AllowLoopback: true, PlainHTTP: true}},
 		Jobs: []Policy{{JobID: "j1", MaxRequests: 10, TokenSHA256: hashToken("t1"), AllowedHosts: []string{"app.example.test:443"},
 			Services: []string{"model"}, ServiceRequests: 5}},
 	}
