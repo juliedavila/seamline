@@ -86,6 +86,7 @@ The last row is for the AI agent plugin: the proxy also carries its calls to a m
 | The broker gave no session, or one from an issuer off the allowlist | `session_unavailable`, `session_issuer_not_allowed` | 502 |
 | The job's request budget is spent | `budget_exhausted` | 429 |
 | A model service call outside its listed paths, or with too large a body | `service_path_not_allowed`, `service_body_too_large` | 403, 413 |
+| A service call made without TLS, to a service that does not set `plain_http` | `service_needs_tls` | 403 |
 
 ## Job tickets
 

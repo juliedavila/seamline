@@ -65,6 +65,7 @@ type service struct {
 	prefixes []string
 	loopback bool
 	redact   bool
+	plain    bool
 }
 
 type job struct {

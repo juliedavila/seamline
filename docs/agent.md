@@ -29,6 +29,8 @@ A run that finds nothing is not evidence of coverage, and the summary says so.
 }
 ```
 
+**TLS to the service.** The proxy refuses a call to a service that is made without TLS (`service_needs_tls`), because it attaches the service's credential and that would otherwise cross the network in the clear. A stand-in model on a local network, as in the local deployment, sets `"plain_http": true` on the service.
+
 **Redaction at the boundary.** The model service is where data leaves the harness, so the proxy redacts the body of every request to it. It walks the JSON instead of matching on its text, because the data that matters is nested: an app response inside a tool result inside a model request, each escaped inside the one above. A request with nothing to remove passes through byte for byte. The count of what the proxy removed is in the job's proxy statistics and in the agent's summary as `proxy_redactions`; it should be zero, and anything else means the plugin's own redaction missed something. Set `"no_redaction": true` on a service only if its requests must not be altered.
 
 For a gateway that speaks the chat-completions shape, use `"header": "Authorization"`, `"prefix": "Bearer "` and `"path_prefixes": ["/v1/chat/completions"]`.

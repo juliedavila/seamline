@@ -112,7 +112,7 @@ func (p *Proxy) newService(jobID, name string, jobHosts map[string]bool) (string
 		return "", nil, fmt.Errorf("job %q: service %q is also one of the job's targets", jobID, name)
 	}
 	svc := &service{name: name, header: http.CanonicalHeaderKey(cfg.Header), value: cfg.Prefix + value,
-		methods: map[string]bool{}, prefixes: cfg.PathPrefixes, loopback: cfg.AllowLoopback, redact: !cfg.NoRedaction}
+		methods: map[string]bool{}, prefixes: cfg.PathPrefixes, loopback: cfg.AllowLoopback, redact: !cfg.NoRedaction, plain: cfg.PlainHTTP}
 	methods := cfg.Methods
 	if len(methods) == 0 {
 		methods = []string{http.MethodPost}

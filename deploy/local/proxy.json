@@ -13,6 +13,7 @@
       "host": "scripted-model:9100",
       "header": "x-api-key",
       "value_env": "SEAMLINE_MODEL_KEY",
+      "plain_http": true,
       "path_prefixes": [
         "/v1/messages",
         "/v1/chat/completions"

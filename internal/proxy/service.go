@@ -22,6 +22,11 @@ func (p *Proxy) forwardService(w http.ResponseWriter, r *http.Request, j *job, s
 	clean := path.Clean("/" + r.URL.Path)
 	allowed := svc.allowsPath(clean)
 	switch {
+	case r.URL.Scheme != "https" && !svc.plain:
+		// The proxy attaches the service's credential. Sent without TLS it
+		// would cross the network in the clear.
+		p.block(w, r, j, http.StatusForbidden, ReasonServiceNeedsTLS)
+		return
 	case !svc.methods[r.Method]:
 		p.block(w, r, j, http.StatusForbidden, ReasonMethodNotAllowed)
 		return

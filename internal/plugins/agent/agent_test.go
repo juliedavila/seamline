@@ -57,7 +57,7 @@ func newRigFor(t *testing.T, target http.Handler, steps []modeltest.Step, method
 	}
 	p, err := proxy.NewWithOptions(proxy.Config{
 		Services: map[string]proxy.Service{"model": {Host: modelURL.Host, Header: "x-api-key", ValueEnv: "MODEL_KEY",
-			PathPrefixes: []string{"/v1/messages", "/v1/chat/completions"}, AllowLoopback: true}},
+			PathPrefixes: []string{"/v1/messages", "/v1/chat/completions"}, AllowLoopback: true, PlainHTTP: true}},
 		Jobs: []proxy.Policy{{JobID: "agent-job", TokenSHA256: hex.EncodeToString(sum[:]), AllowedHosts: []string{appURL.Host},
 			Methods: methods, AllowLoopback: true, MaxRequests: 200, Services: []string{"model"}, ServiceRequests: modelBudget,
 			Personas: map[string]proxy.Persona{"customer_basic": persona("S_ALICE"), "customer_other": persona("S_BOB"), "admin": persona("S_ADMIN")}}},
@@ -335,7 +335,7 @@ func TestModelOverHTTPS(t *testing.T) {
 	sum := sha256.Sum256([]byte("job-token"))
 	p, err := proxy.NewWithOptions(proxy.Config{
 		Services: map[string]proxy.Service{"model": {Host: modelURL.Host, Header: "x-api-key", ValueEnv: "MODEL_KEY",
-			PathPrefixes: []string{"/v1/messages"}, AllowLoopback: true}},
+			PathPrefixes: []string{"/v1/messages"}, AllowLoopback: true, PlainHTTP: true}},
 		Jobs: []proxy.Policy{{JobID: "agent-job", TokenSHA256: hex.EncodeToString(sum[:]), AllowedHosts: []string{appURL.Host},
 			AllowLoopback: true, MaxRequests: 200, Services: []string{"model"}, ServiceRequests: 50,
 			Personas: map[string]proxy.Persona{"customer_basic": {Header: "Authorization", Prefix: "Bearer ", ValueEnv: "S_ALICE"}}}},

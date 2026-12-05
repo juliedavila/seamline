@@ -110,7 +110,7 @@ func newRig(t *testing.T, adminPassword string) *rig {
 	p, err := proxy.NewWithOptions(proxy.Config{
 		Broker: &proxy.BrokerConfig{URL: brokerSrv.URL, TokenEnv: "CALLER"}, AllowedIssuers: []string{idp.Issuer()},
 		Services: map[string]proxy.Service{"model": {Host: modelURL.Host, Header: "x-api-key", ValueEnv: "MODEL_KEY",
-			PathPrefixes: []string{"/v1/messages"}, AllowLoopback: true}},
+			PathPrefixes: []string{"/v1/messages"}, AllowLoopback: true, PlainHTTP: true}},
 		Tickets: &proxy.TicketConfig{MaxRequests: 1000, MaxServiceRequests: 100, Scopes: []proxy.TicketScope{{
 			App: "orders-api", Env: "qa", Hosts: []string{appURL.Host}, Methods: []string{"GET", "HEAD", "OPTIONS", "POST"}, AllowLoopback: true,
 			Services: []string{"model"}}}},

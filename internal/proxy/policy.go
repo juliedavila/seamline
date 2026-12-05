@@ -43,6 +43,8 @@ const (
 	ReasonServicePath = "service_path_not_allowed"
 	// A request body to a service over the size limit.
 	ReasonServiceBody = "service_body_too_large"
+	// ReasonServiceNeedsTLS refuses a service call made without TLS.
+	ReasonServiceNeedsTLS = "service_needs_tls"
 )
 
 // PersonaHeader selects which persona's session the proxy attaches.
@@ -134,6 +136,10 @@ type Service struct {
 	PathPrefixes []string `json:"path_prefixes"`
 	// AllowLoopback permits a loopback address. For local testing only.
 	AllowLoopback bool `json:"allow_loopback,omitempty"`
+	// PlainHTTP permits a call to the service without TLS. The credential
+	// then crosses the network in the clear, so this is for a stand-in on a
+	// local network only. Without it a plain HTTP call is refused.
+	PlainHTTP bool `json:"plain_http,omitempty"`
 	// NoRedaction turns off redaction of request bodies. By default the
 	// proxy removes secrets and personal data from everything a job sends
 	// to a service, whether or not the plugin already did, because the
