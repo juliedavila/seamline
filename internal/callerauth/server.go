@@ -76,28 +76,20 @@ func (r Rules) Validate() error {
 		return errors.New("config: set at least one of caller_token_env, caller_oidc, caller_aws and caller_tls")
 	}
 	for i, o := range r.OIDC {
-		if o.Issuer == "" || o.Audience == "" {
-			return fmt.Errorf("config: caller_oidc[%d] needs issuer and audience", i)
-		}
-		if len(o.Match) == 0 {
-			return fmt.Errorf("config: caller_oidc[%d] needs match: without it any workload of that issuer is admitted", i)
-		}
-		for claim, values := range o.Match {
-			if claim == "" || len(values) == 0 {
-				return fmt.Errorf("config: caller_oidc[%d] match needs a claim name and at least one value", i)
-			}
+		if err := o.validate(i); err != nil {
+			return err
 		}
 	}
 	if a := r.AWS; a != nil {
-		if a.Region == "" || a.Audience == "" || len(a.Roles) == 0 {
-			return errors.New("config: caller_aws needs region, audience and at least one role")
-		}
-		for _, role := range a.Roles {
-			if _, ok := roleOf(role); !ok {
-				return fmt.Errorf("config: caller_aws role %q is not an IAM role ARN", role)
-			}
+		if err := a.validate(); err != nil {
+			return err
 		}
 	}
+	return r.validateTLS()
+}
+
+// validateTLS reports the first problem with the tls and caller_tls rules.
+func (r Rules) validateTLS() error {
 	if s := r.Server; s != nil && (s.CertFile == "" || s.KeyFile == "") {
 		return errors.New("config: tls needs cert_file and key_file")
 	}
@@ -107,6 +99,35 @@ func (r Rules) Validate() error {
 		}
 		if r.Server == nil || r.Server.ClientCAFile == "" {
 			return errors.New("config: caller_tls needs tls with client_ca_file, so client certificates can be checked")
+		}
+	}
+	return nil
+}
+
+// validate reports the first problem with the caller_oidc entry at index i.
+func (o OIDCCaller) validate(i int) error {
+	if o.Issuer == "" || o.Audience == "" {
+		return fmt.Errorf("config: caller_oidc[%d] needs issuer and audience", i)
+	}
+	if len(o.Match) == 0 {
+		return fmt.Errorf("config: caller_oidc[%d] needs match: without it any workload of that issuer is admitted", i)
+	}
+	for claim, values := range o.Match {
+		if claim == "" || len(values) == 0 {
+			return fmt.Errorf("config: caller_oidc[%d] match needs a claim name and at least one value", i)
+		}
+	}
+	return nil
+}
+
+// validate reports the first problem with the caller_aws rule.
+func (a *AWSCaller) validate() error {
+	if a.Region == "" || a.Audience == "" || len(a.Roles) == 0 {
+		return errors.New("config: caller_aws needs region, audience and at least one role")
+	}
+	for _, role := range a.Roles {
+		if _, ok := roleOf(role); !ok {
+			return fmt.Errorf("config: caller_aws role %q is not an IAM role ARN", role)
 		}
 	}
 	return nil
@@ -266,23 +287,47 @@ func roleOf(arn string) (string, bool) {
 // own STS address, with this broker's audience: AWS refuses it unless the
 // caller signed that same audience.
 func (v *Verifier) aws(ctx context.Context, encoded string) (string, error) {
+	u, err := v.signedRequest(encoded)
+	if err != nil {
+		return "", err
+	}
+	arn, err := v.callerARN(ctx, u)
+	if err != nil {
+		return "", err
+	}
+	role, ok := roleOf(arn)
+	if !ok || !v.roles[role] {
+		return "", fmt.Errorf("%s is not an allowed role", arn)
+	}
+	return "aws:" + role, nil
+}
+
+// signedRequest decodes the caller's signed request and checks it is a
+// caller-identity request for the Region's STS address that signs an audience.
+func (v *Verifier) signedRequest(encoded string) (*url.URL, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(encoded)
 	if err != nil {
-		return "", errors.New("the signed request is not base64")
+		return nil, errors.New("the signed request is not base64")
 	}
 	u, err := url.Parse(string(raw))
 	if err != nil {
-		return "", errors.New("the signed request is not a URL")
+		return nil, errors.New("the signed request is not a URL")
 	}
 	q := u.Query()
 	switch {
 	case u.Scheme != "https" || u.Host != sigv4.STSHost(v.rules.AWS.Region) || u.Path != "/" || u.User != nil || u.Fragment != "":
-		return "", fmt.Errorf("the signed request is not for %s", sigv4.STSHost(v.rules.AWS.Region))
+		return nil, fmt.Errorf("the signed request is not for %s", sigv4.STSHost(v.rules.AWS.Region))
 	case q.Get("Action") != "GetCallerIdentity":
-		return "", errors.New("the signed request is not a caller-identity request")
+		return nil, errors.New("the signed request is not a caller-identity request")
 	case !signs(q.Get("X-Amz-SignedHeaders"), strings.ToLower(sigv4.AudienceHeader)):
-		return "", errors.New("the signed request does not sign an audience")
+		return nil, errors.New("the signed request does not sign an audience")
 	}
+	return u, nil
+}
+
+// callerARN sends the signed request to AWS with this broker's audience
+// and returns the ARN AWS names as the caller.
+func (v *Verifier) callerARN(ctx context.Context, u *url.URL) (string, error) {
 	// The signed request is a credential until it expires. Errors from
 	// here on end up in the log, so none may carry its address.
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.stsHost+"/?"+u.RawQuery, nil)
@@ -309,11 +354,7 @@ func (v *Verifier) aws(ctx context.Context, encoded string) (string, error) {
 	if err := xml.Unmarshal(body, &out); err != nil || out.Arn == "" {
 		return "", errors.New("AWS's answer names no caller")
 	}
-	role, ok := roleOf(out.Arn)
-	if !ok || !v.roles[role] {
-		return "", fmt.Errorf("%s is not an allowed role", out.Arn)
-	}
-	return "aws:" + role, nil
+	return out.Arn, nil
 }
 
 func signs(signedHeaders, name string) bool {

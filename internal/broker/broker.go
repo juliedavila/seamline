@@ -126,24 +126,32 @@ func (c Config) Validate() error {
 		allowed[iss] = true
 	}
 	for name, app := range c.Apps {
-		if !allowed[app.Issuer] {
-			return fmt.Errorf("config: app %q uses issuer %q, which is not on the non-production allowlist", name, app.Issuer)
-		}
-		if app.ClientID == "" || app.RedirectURI == "" {
-			return fmt.Errorf("config: app %q needs client_id and redirect_uri", name)
-		}
-		if len(app.Personas) == 0 {
-			return fmt.Errorf("config: app %q has no personas", name)
-		}
-		for p, id := range app.Personas {
-			if id.Username == "" || id.PasswordEnv == "" {
-				return fmt.Errorf("config: app %q persona %q needs username and password_env", name, p)
-			}
+		if err := validateApp(name, app, allowed); err != nil {
+			return err
 		}
 	}
 	for _, nt := range c.NegativeTests {
 		if _, ok := c.Apps[nt.App].Personas[nt.Persona]; !ok || nt.URL == "" || nt.Env == "" {
 			return fmt.Errorf("config: negative test for %s/%s is incomplete", nt.App, nt.Persona)
+		}
+	}
+	return nil
+}
+
+// validateApp reports the first problem in one app's configuration.
+func validateApp(name string, app App, allowed map[string]bool) error {
+	if !allowed[app.Issuer] {
+		return fmt.Errorf("config: app %q uses issuer %q, which is not on the non-production allowlist", name, app.Issuer)
+	}
+	if app.ClientID == "" || app.RedirectURI == "" {
+		return fmt.Errorf("config: app %q needs client_id and redirect_uri", name)
+	}
+	if len(app.Personas) == 0 {
+		return fmt.Errorf("config: app %q has no personas", name)
+	}
+	for p, id := range app.Personas {
+		if id.Username == "" || id.PasswordEnv == "" {
+			return fmt.Errorf("config: app %q persona %q needs username and password_env", name, p)
 		}
 	}
 	return nil
@@ -335,25 +343,55 @@ var (
 // resulting authorization code, with PKCE. It does not use the password
 // grant, which production users never touch.
 func (b *Broker) login(ctx context.Context, app App, username, password string) (Session, error) {
+	client := b.loginClient()
+	disc, err := discoverEndpoints(client, app)
+	if err != nil {
+		return Session{}, err
+	}
+
+	state, verifier := randomString(), randomString()+randomString()
+	action, err := loginFormAction(ctx, client, disc, app, state, verifier)
+	if err != nil {
+		return Session{}, err
+	}
+	code, err := submitLoginForm(ctx, client, action, app, username, password, state)
+	if err != nil {
+		return Session{}, err
+	}
+	return b.exchangeCode(ctx, client, disc, app, code, verifier)
+}
+
+// loginClient returns an HTTP client that keeps cookies and follows no
+// redirect, as one sign-in needs.
+func (b *Broker) loginClient() *http.Client {
 	jar, _ := cookiejar.New(nil)
-	client := &http.Client{
+	return &http.Client{
 		Transport: b.http.Transport, Timeout: b.http.Timeout, Jar: jar,
 		// Every redirect is inspected, so the code is read from the final
 		// redirect without contacting the app's callback.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+}
+
+// discoverEndpoints reads the issuer's metadata and checks its endpoints
+// are on the issuer's own origin.
+func discoverEndpoints(client *http.Client, app App) (oidc.Discovery, error) {
 	disc, err := oidc.Discover(client, app.Issuer)
 	if err != nil {
-		return Session{}, fmt.Errorf("discovery: %w", err)
+		return oidc.Discovery{}, fmt.Errorf("discovery: %w", err)
 	}
 	// The endpoints must belong to the issuer that was asked for.
 	for _, endpoint := range []string{disc.AuthorizationEndpoint, disc.TokenEndpoint} {
 		if !sameOrigin(endpoint, app.Issuer) {
-			return Session{}, fmt.Errorf("issuer metadata points at another origin: %s", endpoint)
+			return oidc.Discovery{}, fmt.Errorf("issuer metadata points at another origin: %s", endpoint)
 		}
 	}
+	return disc, nil
+}
 
-	state, verifier := randomString(), randomString()+randomString()
+// loginFormAction starts the authorization request and returns the address
+// the login page's form posts to.
+func loginFormAction(ctx context.Context, client *http.Client, disc oidc.Discovery, app App, state, verifier string) (string, error) {
 	sum := sha256.Sum256([]byte(verifier))
 	q := url.Values{
 		"response_type": {"code"}, "client_id": {app.ClientID}, "redirect_uri": {app.RedirectURI},
@@ -362,45 +400,55 @@ func (b *Broker) login(ctx context.Context, app App, username, password string) 
 	}
 	page, err := get(ctx, client, disc.AuthorizationEndpoint+"?"+q.Encode())
 	if err != nil {
-		return Session{}, fmt.Errorf("authorization request: %w", err)
+		return "", fmt.Errorf("authorization request: %w", err)
 	}
 	if page.status != http.StatusOK {
-		return Session{}, fmt.Errorf("authorization request: expected the login page, got status %d", page.status)
+		return "", fmt.Errorf("authorization request: expected the login page, got status %d", page.status)
 	}
 	action := formAction(page.body)
 	if action == "" {
-		return Session{}, errors.New("login page has no form to submit")
+		return "", errors.New("login page has no form to submit")
 	}
 	if !sameOrigin(action, app.Issuer) {
-		return Session{}, fmt.Errorf("login form posts to another origin: %s", action)
+		return "", fmt.Errorf("login form posts to another origin: %s", action)
 	}
+	return action, nil
+}
 
+// submitLoginForm posts the username and password and returns the
+// authorization code from the redirect that follows.
+func submitLoginForm(ctx context.Context, client *http.Client, action string, app App, username, password, state string) (string, error) {
 	form := url.Values{"username": {username}, "password": {password}, "credentialId": {""}}
 	freq, err := http.NewRequestWithContext(ctx, http.MethodPost, action, strings.NewReader(form.Encode()))
 	if err != nil {
-		return Session{}, err
+		return "", err
 	}
 	freq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	fresp, err := client.Do(freq)
 	if err != nil {
-		return Session{}, fmt.Errorf("submit login form: %w", err)
+		return "", fmt.Errorf("submit login form: %w", err)
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(fresp.Body, 1<<20))
 	fresp.Body.Close()
 	location := fresp.Header.Get("Location")
 	if fresp.StatusCode < 300 || fresp.StatusCode > 399 || !strings.HasPrefix(location, app.RedirectURI) {
-		return Session{}, fmt.Errorf("sign-in did not complete (status %d): wrong credentials, or the identity needs an extra step such as a password change", fresp.StatusCode)
+		return "", fmt.Errorf("sign-in did not complete (status %d): wrong credentials, or the identity needs an extra step such as a password change", fresp.StatusCode)
 	}
 	back, err := url.Parse(location)
 	if err != nil {
-		return Session{}, err
+		return "", err
 	}
 	if back.Query().Get("state") != state || back.Query().Get("code") == "" {
-		return Session{}, errors.New("sign-in redirect is missing the code or carries the wrong state")
+		return "", errors.New("sign-in redirect is missing the code or carries the wrong state")
 	}
+	return back.Query().Get("code"), nil
+}
 
+// exchangeCode trades the authorization code for an access token and
+// checks the token came from the issuer that was asked for.
+func (b *Broker) exchangeCode(ctx context.Context, client *http.Client, disc oidc.Discovery, app App, code, verifier string) (Session, error) {
 	tform := url.Values{
-		"grant_type": {"authorization_code"}, "code": {back.Query().Get("code")},
+		"grant_type": {"authorization_code"}, "code": {code},
 		"redirect_uri": {app.RedirectURI}, "client_id": {app.ClientID}, "code_verifier": {verifier},
 	}
 	treq, err := http.NewRequestWithContext(ctx, http.MethodPost, disc.TokenEndpoint, strings.NewReader(tform.Encode()))
@@ -549,23 +597,7 @@ func (b *Broker) RunNegativeTests(ctx context.Context) ([]NegativeResult, error)
 	var results []NegativeResult
 	failed := 0
 	for _, nt := range b.cfg.NegativeTests {
-		res := NegativeResult{App: nt.App, Persona: nt.Persona, URL: nt.URL}
-		s, err := b.SessionFor(ctx, Request{JobID: "negative-test", App: nt.App, Env: nt.Env, Persona: nt.Persona})
-		if err == nil {
-			var req *http.Request
-			if req, err = http.NewRequestWithContext(ctx, http.MethodGet, nt.URL, nil); err == nil {
-				req.Header.Set("Authorization", "Bearer "+s.AccessToken)
-				var resp *http.Response
-				if resp, err = b.http.Do(req); err == nil {
-					resp.Body.Close()
-					res.Status = resp.StatusCode
-					res.Refused = resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden
-				}
-			}
-		}
-		if err != nil {
-			res.Error = err.Error()
-		}
+		res := b.runNegativeTest(ctx, nt)
 		if !res.Refused {
 			failed++
 		}
@@ -578,4 +610,30 @@ func (b *Broker) RunNegativeTests(ctx context.Context) ([]NegativeResult, error)
 		return results, fmt.Errorf("%d of %d negative tests did not end in a refusal", failed, len(results))
 	}
 	return results, nil
+}
+
+// runNegativeTest signs one identity in, presents its session to the
+// endpoint, and records whether the endpoint refused it.
+func (b *Broker) runNegativeTest(ctx context.Context, nt NegativeTest) NegativeResult {
+	res := NegativeResult{App: nt.App, Persona: nt.Persona, URL: nt.URL}
+	s, err := b.SessionFor(ctx, Request{JobID: "negative-test", App: nt.App, Env: nt.Env, Persona: nt.Persona})
+	if err != nil {
+		res.Error = err.Error()
+		return res
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, nt.URL, nil)
+	if err != nil {
+		res.Error = err.Error()
+		return res
+	}
+	req.Header.Set("Authorization", "Bearer "+s.AccessToken)
+	resp, err := b.http.Do(req)
+	if err != nil {
+		res.Error = err.Error()
+		return res
+	}
+	resp.Body.Close()
+	res.Status = resp.StatusCode
+	res.Refused = resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden
+	return res
 }

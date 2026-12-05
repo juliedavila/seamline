@@ -41,33 +41,67 @@ const MaxExpiry = 7 * 24 * time.Hour
 // Presign returns a URL that permits one method (GET or PUT) on one object
 // key for the given time.
 func Presign(c Credentials, s S3, method, key string, now time.Time, expires time.Duration) (string, error) {
+	if err := checkPresign(c, s, method, key, expires); err != nil {
+		return "", err
+	}
+	scheme, host, path, err := objectAddress(s, key)
+	if err != nil {
+		return "", err
+	}
+
+	now = now.UTC()
+	date, stamp := now.Format("20060102"), now.Format("20060102T150405Z")
+	scope := date + "/" + s.Region + "/s3/aws4_request"
+	query := presignQuery(c, scope, stamp, expires)
+
+	canonical := strings.Join([]string{method, path, query, "host:" + host + "\n", "host", "UNSIGNED-PAYLOAD"}, "\n")
+	hash := sha256.Sum256([]byte(canonical))
+	toSign := strings.Join([]string{"AWS4-HMAC-SHA256", stamp, scope, hex.EncodeToString(hash[:])}, "\n")
+
+	k := mac([]byte("AWS4"+c.SecretAccessKey), date)
+	k = mac(k, s.Region)
+	k = mac(k, "s3")
+	k = mac(k, "aws4_request")
+	sig := hex.EncodeToString(mac(k, toSign))
+	return scheme + "://" + host + path + "?" + query + "&X-Amz-Signature=" + sig, nil
+}
+
+// checkPresign reports the first problem with what Presign was asked to sign.
+func checkPresign(c Credentials, s S3, method, key string, expires time.Duration) error {
 	switch {
 	case c.AccessKeyID == "" || c.SecretAccessKey == "":
-		return "", errors.New("presign: no AWS credentials")
+		return errors.New("presign: no AWS credentials")
 	case s.Region == "" || s.Bucket == "":
-		return "", errors.New("presign: region and bucket are required")
+		return errors.New("presign: region and bucket are required")
 	case method != "GET" && method != "PUT":
-		return "", errors.New("presign: only GET and PUT are supported")
+		return errors.New("presign: only GET and PUT are supported")
 	case key == "" || strings.HasPrefix(key, "/"):
-		return "", errors.New("presign: object key must be non-empty and not start with /")
+		return errors.New("presign: object key must be non-empty and not start with /")
 	case expires < time.Second || expires > MaxExpiry:
-		return "", errors.New("presign: expiry must be between one second and seven days")
+		return errors.New("presign: expiry must be between one second and seven days")
 	}
-	scheme, host, path := "https", s.Bucket+".s3."+s.Region+".amazonaws.com", "/"+encodePath(key)
+	return nil
+}
+
+// objectAddress returns the scheme, host and encoded path of an object.
+func objectAddress(s S3, key string) (scheme, host, path string, err error) {
+	scheme, host, path = "https", s.Bucket+".s3."+s.Region+".amazonaws.com", "/"+encodePath(key)
 	if s.Region == "us-east-1" && s.Endpoint == "" {
 		host = s.Bucket + ".s3.amazonaws.com"
 	}
 	if s.Endpoint != "" {
 		u, err := url.Parse(s.Endpoint)
 		if err != nil || u.Host == "" {
-			return "", errors.New("presign: endpoint is not a URL")
+			return "", "", "", errors.New("presign: endpoint is not a URL")
 		}
 		scheme, host, path = u.Scheme, u.Host, "/"+encodePath(s.Bucket)+"/"+encodePath(key)
 	}
+	return scheme, host, path, nil
+}
 
-	now = now.UTC()
-	date, stamp := now.Format("20060102"), now.Format("20060102T150405Z")
-	scope := date + "/" + s.Region + "/s3/aws4_request"
+// presignQuery returns the signing parameters as a canonical query string:
+// sorted by name and percent-encoded.
+func presignQuery(c Credentials, scope, stamp string, expires time.Duration) string {
 	q := map[string]string{
 		"X-Amz-Algorithm":     "AWS4-HMAC-SHA256",
 		"X-Amz-Credential":    c.AccessKeyID + "/" + scope,
@@ -87,18 +121,7 @@ func Presign(c Credentials, s S3, method, key string, now time.Time, expires tim
 	for _, k := range names {
 		parts = append(parts, encode(k)+"="+encode(q[k]))
 	}
-	query := strings.Join(parts, "&")
-
-	canonical := strings.Join([]string{method, path, query, "host:" + host + "\n", "host", "UNSIGNED-PAYLOAD"}, "\n")
-	hash := sha256.Sum256([]byte(canonical))
-	toSign := strings.Join([]string{"AWS4-HMAC-SHA256", stamp, scope, hex.EncodeToString(hash[:])}, "\n")
-
-	k := mac([]byte("AWS4"+c.SecretAccessKey), date)
-	k = mac(k, s.Region)
-	k = mac(k, "s3")
-	k = mac(k, "aws4_request")
-	sig := hex.EncodeToString(mac(k, toSign))
-	return scheme + "://" + host + path + "?" + query + "&X-Amz-Signature=" + sig, nil
+	return strings.Join(parts, "&")
 }
 
 func mac(key []byte, data string) []byte {
