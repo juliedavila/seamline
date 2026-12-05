@@ -17,8 +17,9 @@ func Field(body []byte, param, id, field string) string {
 	if json.Unmarshal(body, &v) != nil {
 		return ""
 	}
-	items, ok := v.([]any)
+	items, _ := v.([]any)
 	if obj, isObj := v.(map[string]any); isObj {
+		var ok bool
 		if items, ok = listing(obj); !ok {
 			return idString(obj[field])
 		}
