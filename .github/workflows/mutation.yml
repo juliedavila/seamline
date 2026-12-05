@@ -1,0 +1,70 @@
+name: mutation
+
+# Mutation testing changes the code one small step at a time (a condition
+# flipped, a boundary moved) and runs the tests. A change no test notices
+# is a place the tests do not really check.
+#
+# On a pull request it tries only the lines the pull request changes and
+# reports what it finds in the job summary. It is advice: it does not fail
+# the pull request, because some changes cannot be noticed by any test.
+# Once a week it tries the whole codebase and keeps the result.
+on:
+  pull_request:
+    paths: ["**.go", "go.mod", "go.sum", ".github/workflows/mutation.yml", "scripts/mutation-summary.sh"]
+  schedule:
+    - cron: "41 7 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changed-lines:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the tool compares with the base branch
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Change each changed line and run the tests
+        env:
+          GOTOOLCHAIN: auto
+          BASE: origin/${{ github.base_ref }}
+        run: go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.7.0 unleash . -D "$BASE" -S l -o mutation.json
+      - name: Report
+        if: always()
+        run: scripts/mutation-summary.sh mutation.json >> "$GITHUB_STEP_SUMMARY"
+
+  whole-codebase:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Change every line and run the tests
+        env:
+          GOTOOLCHAIN: auto
+        run: go run github.com/go-gremlins/gremlins/cmd/gremlins@v0.7.0 unleash . -S l -o mutation.json
+      - name: Report
+        if: always()
+        run: scripts/mutation-summary.sh mutation.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: mutation-result
+          path: mutation.json
+          retention-days: 90
