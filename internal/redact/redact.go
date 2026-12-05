@@ -40,8 +40,9 @@ var rules = []rule{
 	{kind: "secret", group: 1, re: regexp.MustCompile(sensitiveName + `'([^'\n]{3,})'`)},
 	// A sensitive field name followed by its value, in JSON, a query
 	// string or a header. Without quotes the value ends at the first space.
+	// A scheme word such as Bearer is not the value: the value follows it.
 	{kind: "secret", group: 1, re: regexp.MustCompile(
-		sensitiveName + `["']?([^"'\s,;&}{\]\[]{3,})`)},
+		sensitiveName + `["']?(?:(?:bearer|basic)\s+)?([^"'\s,;&}{\]\[]{3,})`)},
 	// The password in a URL such as postgres://user:password@host/db.
 	{kind: "url-password", group: 1, re: regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^/\s:@"']+:([^@\s/"']+)@`)},
 	{kind: "email", re: regexp.MustCompile(`\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b`)},

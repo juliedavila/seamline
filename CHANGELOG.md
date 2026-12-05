@@ -4,6 +4,9 @@ Notable changes to Seamline. Versions follow [semantic versioning](https://semve
 
 ## Unreleased
 
+- **A short token after `Bearer` is redacted.** In a line such as `Authorization: Bearer abc123`, a token shorter than twelve characters was left in place and the word `Bearer` was replaced instead. The token is now the part replaced.
+- **A sign-in token with no expiry is refused for that reason.** It was refused before, with a message saying it had expired.
+- **A key set that answers with an error status is reported as such.** The status was not checked, so an error page that happened to parse gave an empty key set and a later "unknown key" message.
 - **A finding's title and description are redacted for every plugin.** The plugin kit already replaced anything that looks like a secret or personal data in evidence files. A title and a description were stored as the plugin wrote them, so the protection rested on each plugin. The kit now treats them the same way.
 - **The agent plugin redacts and caps an application's content type.** The response body was redacted and capped before the model saw it, and the `Content-Type` header was passed as the application sent it, so a long or sensitive header reached the model and the transcript. It is now treated like the body. The parameter name a model gives for a finding is redacted and capped as well.
 - **The agent plugin judges a request against the same operation on every run.** When a request fitted two templates with the same number of literal parts, such as `/orders/{id}` and `/{tenant}/export`, the choice followed map order and could change from run to run. The tie is now settled by name.

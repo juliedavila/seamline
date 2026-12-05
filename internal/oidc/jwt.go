@@ -110,7 +110,10 @@ func (v *Verifier) Verify(token string) (Claims, error) {
 		return c, errors.New("token signature is not valid")
 	}
 	now := time.Now().Unix()
-	if c.Expires == 0 || now >= c.Expires {
+	if c.Expires == 0 {
+		return c, errors.New("token has no expiry")
+	}
+	if now >= c.Expires {
 		return c, errors.New("token has expired")
 	}
 	if c.NotBefore != 0 && now+30 < c.NotBefore {
@@ -265,6 +268,9 @@ func FetchKeys(ctx context.Context, c *http.Client, issuer string) (map[string]*
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("key set returned status %d", resp.StatusCode)
+	}
 	var set struct {
 		Keys []struct {
 			Kty string `json:"kty"`
