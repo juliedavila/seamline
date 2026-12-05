@@ -232,10 +232,18 @@ type Response struct {
 	BlockReason string // set when the scope proxy refused the request
 }
 
+// The time limits on the kit's own calls are variables so a test can see
+// that each call gives up: a plugin that waits forever holds its whole run.
+var (
+	caFetchLimit = 5 * time.Second
+	serviceLimit = 3 * time.Minute
+	statsLimit   = 10 * time.Second
+)
+
 // proxyCA fetches the proxy's interception CA certificate, or returns nil
 // if the proxy has none or cannot be asked.
 func proxyCA(proxy *url.URL) []byte {
-	direct := &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: 5 * time.Second}
+	direct := &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: caFetchLimit}
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+proxy.Host+"/.seamline/ca.pem", nil)
 	if err != nil {
 		return nil
@@ -269,7 +277,7 @@ func (k *Kit) Service(ctx context.Context, method, target string, headers map[st
 	}
 	// A model can take much longer to answer than a target should.
 	slow := *k.client
-	slow.Timeout = 3 * time.Minute
+	slow.Timeout = serviceLimit
 	resp, err := slow.Do(req)
 	if err != nil {
 		return nil, err
@@ -333,7 +341,7 @@ func (k *Kit) ProxyStats(ctx context.Context) (ProxyStats, error) {
 	pass, _ := k.proxy.User.Password()
 	req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(k.proxy.User.Username()+":"+pass)))
 	// This request is addressed to the proxy itself, so it is sent directly.
-	direct := &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: 10 * time.Second}
+	direct := &http.Client{Transport: &http.Transport{Proxy: nil}, Timeout: statsLimit}
 	resp, err := direct.Do(req)
 	if err != nil {
 		return st, err
