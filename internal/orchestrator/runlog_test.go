@@ -114,8 +114,28 @@ func TestARunCanBeFollowedInTheLog(t *testing.T) {
 	if done["job"] != plugin.JobID || done["findings"] != float64(plugin.Findings) || done["exit_code"] != float64(plugin.ExitCode) || done["level"] != "INFO" {
 		t.Errorf("the plugin's line %v does not match its result %+v", done, plugin)
 	}
-	if gateLine := got[6]; gateLine["mode"] != gate.Enforce || gateLine["blocks_release"] != true || gateLine["level"] != "WARN" {
+	// A release the gate fails is the gate doing its work, not a warning.
+	if gateLine := got[6]; gateLine["mode"] != gate.Enforce || gateLine["blocks_release"] != true || gateLine["level"] != "INFO" {
 		t.Errorf("the gate's line: %v", gateLine)
+	}
+}
+
+// A scan that cannot be trusted is a warning in the log: it is what
+// someone has to look at.
+func TestAnUntrustedScanIsAWarningInTheLog(t *testing.T) {
+	r := newRig(t, "the-wrong-password")
+	r.withGate(t, gate.Policy{Mode: gate.Enforce})
+	log := r.logged()
+	if _, err := r.orch.Run(context.Background(), r.rel); err != nil {
+		t.Fatal(err)
+	}
+	got := lines(t, log)
+	want := []string{"plugin_started canary", "plugin_finished canary error", "gate_decided error"}
+	if strings.Join(stages(got), "\n") != strings.Join(want, "\n") {
+		t.Fatalf("stages logged: %v, want %v", stages(got), want)
+	}
+	if got[1]["level"] != "WARN" || got[2]["level"] != "WARN" {
+		t.Errorf("the failed sign-in check and the gate's error should be warnings: %v", got)
 	}
 }
 

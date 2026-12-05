@@ -47,13 +47,14 @@ func logPluginFinished(log *slog.Logger, res *PluginResult) {
 }
 
 // logGate says what the gate decided, or that it could not decide. Why is
-// in the run record.
+// in the run record. A release that fails or needs review is the gate doing
+// its work, so only a scan that cannot be trusted is a warning.
 func logGate(log *slog.Logger, d *gate.Decision, err error) {
 	switch {
 	case err != nil:
 		log.Warn("run", "event", "gate_not_evaluated")
 	case d != nil:
-		log.Log(context.Background(), level(d.Decision == gate.Pass), "run", "event", "gate_decided", "decision", d.Decision, "mode", d.Mode,
+		log.Log(context.Background(), level(d.Decision != gate.Error), "run", "event", "gate_decided", "decision", d.Decision, "mode", d.Mode,
 			"blocks_release", d.BlocksRelease)
 	}
 }
