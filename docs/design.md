@@ -101,7 +101,7 @@ With both, a write is sent by a persona the owner field does not name. The field
 
 Read `operations_tested` before reading "no findings" as "no flaws". The gate reads it too: a plugin that finishes with `operations_tested` empty or zero holds the release for review ([gate](gate.md)). A plugin of your own can report the same field in its summary to be judged the same way.
 
-**Evidence is redacted when it is filed.** The plugin kit replaces whatever looks like a credential, a key, a password in a URL, an email address, a card or a social security number with a marker such as `[redacted:credential]` before an evidence file is written. A response that leaked a secret is the finding; the secret is not kept. A plugin that does not use the kit has to do this itself.
+**Evidence is redacted when it is filed.** The plugin kit replaces whatever looks like a credential, a key, a password in a URL, an email address, a card or a social security number with a marker such as `[redacted:credential]` before an evidence file is written, and does the same to a finding's title and description. A response that leaked a secret is the finding; the secret is not kept. A plugin that does not use the kit has to do this itself.
 
 ## Findings
 
