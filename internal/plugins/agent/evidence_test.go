@@ -233,6 +233,26 @@ func TestTheModelSeesNoMoreOfAResponseThanTheBodyCap(t *testing.T) {
 	}
 }
 
+// Claim: the application's content type is redacted and capped like its body before the model sees it.
+func TestTheModelSeesTheContentTypeRedactedAndCapped(t *testing.T) {
+	app := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; owner=jane.roe@example.test; "+strings.Repeat("pad ", 2000))
+		_, _ = w.Write([]byte("ok"))
+	})
+	p := plays(call("http_request", map[string]any{"method": "GET", "path": "/echo"}), done, done)
+	r := newRigFor(t, app, nil, readOnly, 50)
+	if sum, err := r.runPlayed(p, agent.Limits{}); err != nil || sum.Steps != 1 {
+		t.Fatalf("summary %+v err %v", sum, err)
+	}
+	told := p.told()
+	if strings.Contains(told, "jane.roe@example.test") {
+		t.Error("the model was shown an address from the content type")
+	}
+	if n := strings.Count(told, "pad "); n == 0 || n > 50 {
+		t.Errorf("the model was shown %d words of the content type", n)
+	}
+}
+
 // Claim: a finding whose replay the harness itself blocked is not recorded, and the model is told why.
 func TestAFindingWhoseReplayIsBlockedIsNotRecorded(t *testing.T) {
 	p := plays(call("report_finding", map[string]any{"claim": "server_error", "title": "Deleting an order fails",
