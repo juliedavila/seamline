@@ -148,6 +148,7 @@ The fakes are `oidc/oidctest` (an identity provider), `modeltest` (a scripted mo
 - **Validate configuration when it loads.** A bad registry, proxy policy or broker configuration stops the process at startup with a sentence that says what to fix.
 - **Write errors and comments as plain sentences** that say what happened and why the rule exists. A reader should not need the surrounding code to understand a refusal.
 - **Keep files to one responsibility.** If a file needs a section comment to separate two jobs, it is two files.
+- **Keep functions small enough to read at once.** A function in production code has a complexity of 15 or less (decision points plus one), nests no deeper than 3, and is 80 lines or fewer. One over a limit is doing more than one job: split it into steps that are each named for what they do. `TestEveryFunctionIsSmallEnoughToReadAtOnce` in `internal/proof` fails on a function over a limit and names it. Tests are exempt.
 
 ## Adding a plugin
 
