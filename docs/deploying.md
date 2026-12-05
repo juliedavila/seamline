@@ -15,7 +15,7 @@ This page is for the security or platform engineer who will run Seamline. It des
 | Where results go | A local directory | A local directory | S3, a signed webhook or SQS | S3, a signed webhook or SQS |
 | Sinks tested | A signed webhook, by `check.sh` | Not used | The webhook, in CI. S3 and SQS in CI, against a stand-in and against AWS itself | S3 and SQS, from inside the VPC on a test run |
 | Who holds the signing key | You | The host | The harness service only | The harness service only |
-| Tested in this repository | Yes, in CI on every change | The command is, in CI; your app's wiring is yours to test | Yes, in CI, with real GitHub workload tokens | The Terraform passes validation in CI and is not applied there. Applied by hand three times to a test account |
+| Tested in this repository | Yes, in CI on every change | The command is, in CI; your app's wiring is yours to test | Yes, in CI, with real GitHub workload tokens | The Terraform passes validation in CI and is not applied there. Applied by hand four times to a test account |
 
 **Words this page uses.** The [README](../README.md#words-used-here) defines harness, scope proxy, identity broker, registry, plugin, persona, sink and gate. Four more:
 
@@ -143,7 +143,7 @@ With the demo profile (three plugins at 5 minutes each) those allowances add up 
 
 **Use this when** scan volume or isolation requirements exceed one host.
 
-> **Status: applied three times to an AWS test account.** In CI the Terraform passes `terraform validate`, the images build, and the three-container task layout runs under Docker. The stack has also been applied three times to a test account, the third time scanning from a real GitHub pipeline through a public endpoint: see [what the test runs covered](../deploy/aws/README.md#what-the-test-runs-covered), which also says what they did not reach. Work through the [first deployment checks](../deploy/aws/README.md#first-deployment-checks) before trusting a result from your own.
+> **Status: applied four times to an AWS test account.** In CI the Terraform passes `terraform validate`, the images build, and the three-container task layout runs under Docker. The stack has also been applied four times to a test account, the third time scanning from a real GitHub pipeline through a public endpoint and the fourth running the agent plugin: see [what the test runs covered](../deploy/aws/README.md#what-the-test-runs-covered), which also says what they did not reach. Work through the [first deployment checks](../deploy/aws/README.md#first-deployment-checks) before trusting a result from your own.
 
 **What changes.** The harness service and the proxy run as Fargate services in a VPC that by default has no internet gateway and no NAT gateway. Setting `harness_egress_domains` adds both, with a route for the harness alone, so it can reach your CI system's keys; the proxy and the plugins still have no route out. Each plugin runs as its own Fargate task with no IAM role, and gets its job file and returns its output through presigned S3 URLs. Run records go to EFS and to your sinks. The pipeline side is the same as level 3.
 

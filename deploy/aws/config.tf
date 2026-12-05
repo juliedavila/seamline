@@ -4,6 +4,9 @@
 # are kept where only the harness can read them.
 
 locals {
+  # The environment variable the proxy reads each service's key from.
+  service_env = { for name, _ in var.services : name => "SEAMLINE_SERVICE_${upper(replace(name, "-", "_"))}" }
+
   proxy_url = "http://proxy.${aws_service_discovery_private_dns_namespace.this.name}:8080"
 
   registry = {
@@ -21,10 +24,15 @@ locals {
       read_only       = true
     }
     plugins = {
-      for name, p in var.plugins : name => {
-        task_definition = aws_ecs_task_definition.plugin[name].family
-        read_only       = p.read_only
-      } if name != var.canary_plugin
+      for name, p in var.plugins : name => merge(
+        {
+          task_definition = aws_ecs_task_definition.plugin[name].family
+          read_only       = p.read_only
+        },
+        { for k, v in { services = p.services } : k => v if length(p.services) > 0 },
+        { for k, v in { service_requests = p.service_requests } : k => v if length(p.services) > 0 },
+        { for k, v in { env = p.env } : k => v if length(p.env) > 0 },
+      ) if name != var.canary_plugin
     }
     apps  = var.apps
     sinks = var.sinks
@@ -33,10 +41,22 @@ locals {
   proxy_config = merge(
     {
       listen = ":8080"
-      tickets = {
-        public_key_files = ["env:SEAMLINE_TICKET_PUBLIC_KEY"]
-        max_requests     = var.ticket_max_requests
-        scopes           = var.ticket_scopes
+      tickets = merge(
+        {
+          public_key_files = ["env:SEAMLINE_TICKET_PUBLIC_KEY"]
+          max_requests     = var.ticket_max_requests
+          scopes           = var.ticket_scopes
+        },
+        { for k, v in { max_service_requests = var.ticket_max_service_requests } : k => v if var.ticket_max_service_requests > 0 },
+      )
+    },
+    # Only present when a plugin may call a service.
+    length(var.services) == 0 ? {} : {
+      services = {
+        for name, s in var.services : name => merge(
+          { host = s.host, header = s.header, value_env = local.service_env[name], path_prefixes = s.path_prefixes, methods = s.methods },
+          { for k, v in { prefix = s.prefix } : k => v if s.prefix != "" },
+        )
       }
     },
     # Only present when the targets are signed by a private CA.

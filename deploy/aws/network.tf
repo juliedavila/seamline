@@ -181,6 +181,23 @@ resource "aws_vpc_security_group_egress_rule" "proxy_to_targets" {
   to_port           = each.value[1]
 }
 
+locals {
+  service_rules = merge([for name, s in var.services : {
+    for cidr in s.cidr_blocks : "${name}:${cidr}" => { cidr = cidr, port = tonumber(element(split(":", s.host), length(split(":", s.host)) - 1)) }
+  }]...)
+}
+
+resource "aws_vpc_security_group_egress_rule" "proxy_to_services" {
+  for_each = local.service_rules
+
+  security_group_id = aws_security_group.proxy.id
+  description       = "A service plugins may call: ${split(":", each.key)[0]}"
+  cidr_ipv4         = each.value.cidr
+  ip_protocol       = "tcp"
+  from_port         = each.value.port
+  to_port           = each.value.port
+}
+
 resource "aws_vpc_security_group_egress_rule" "proxy_to_broker" {
   for_each = toset(var.broker_cidr_blocks)
 

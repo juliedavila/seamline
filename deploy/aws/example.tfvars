@@ -40,6 +40,35 @@ plugins = {
   }
 }
 
+# For the agent plugin, add it to plugins, give the proxy the model service,
+# and allow the service in the app's ticket scope (services = ["model"]) and
+# in its apps entry (allow_services = ["model"]):
+#
+# plugins = {
+#   agent = {
+#     image            = "...seamline-plugin-agent@sha256:..."
+#     command          = ["/app"]
+#     read_only        = true
+#     services         = ["model"]
+#     service_requests = 60
+#     env = {
+#       SEAMLINE_MODEL_API = "anthropic"
+#       SEAMLINE_MODEL_URL = "https://models.staging.example.test"
+#       SEAMLINE_MODEL     = "<model name>"
+#     }
+#   }
+# }
+# services = {
+#   model = {
+#     host          = "models.staging.example.test:443"
+#     header        = "x-api-key"
+#     path_prefixes = ["/v1/messages"]
+#     secret_arn    = "arn:aws:secretsmanager:eu-west-1:123456789012:secret:seamline-model-key-AbCdEf"
+#     cidr_blocks   = ["10.50.0.0/24"]
+#   }
+# }
+# ticket_max_service_requests = 200
+
 ticket_public_key             = "seamline-ticket-public AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 ticket_private_key_secret_arn = "arn:aws:secretsmanager:eu-west-1:123456789012:secret:seamline-ticket-key-AbCdEf"
 
