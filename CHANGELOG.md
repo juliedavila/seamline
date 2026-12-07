@@ -4,6 +4,10 @@ Notable changes to Seamline. Versions follow [semantic versioning](https://semve
 
 ## Unreleased
 
+### Changed
+
+- Pull requests from forks are welcome, and [CONTRIBUTING.md](CONTRIBUTING.md#a-pull-request-from-a-fork) says how one is handled. A proof test now fails if any workflow uses a trigger that would give an outside person's event this repository's secrets, and a code owners file flags changes to the workflows, scripts, AWS deployment and Dockerfiles.
+
 ## 1.1.0
 
 Security fixes at the places where an application's text or a credential crosses a boundary, new features, and stricter checks on the code itself. Nothing in the 1.0 interfaces changed.

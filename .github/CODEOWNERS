@@ -1,0 +1,9 @@
+# A change to any of these is flagged for the maintainer on the pull
+# request. They decide what CI runs, what a release contains and what an
+# image is built from.
+/.github/                  @juliedavila
+/scripts/                  @juliedavila
+/deploy/aws/               @juliedavila
+**/Dockerfile*             @juliedavila
+/go.mod                    @juliedavila
+/SECURITY.md               @juliedavila

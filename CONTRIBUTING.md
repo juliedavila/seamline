@@ -32,6 +32,15 @@ These skip unless you set them up. A maintainer runs them before a release, and 
 
 In CI a test that needs a tool fails when the tool is missing; it does not skip. The Schemathesis and GitHub tests above are the exceptions: CI does not install `st`. The three AWS tests run in CI's `aws-live` job on main and on this repository's own pull requests, against a test account; a pull request from a fork has no AWS sign-in and skips them.
 
+## A pull request from a fork
+
+Anyone may open one. This is what happens to it.
+
+- **CI waits for the maintainer.** A fork's workflows run after the maintainer approves them, each time.
+- **It gets no secrets.** Every workflow uses the plain `pull_request` trigger, so a fork's run has a read-only token, no AWS sign-in and no model key. The tests against AWS and the real-model run skip with a notice; they run on main after the merge. `go test ./internal/proof` fails if a workflow gains a trigger that would change this.
+- **A person reads it.** The maintainer reads the whole change and merges it. Nothing merges on green checks alone. Changes under `.github/`, `scripts/`, `deploy/aws/` and any Dockerfile are flagged by [.github/CODEOWNERS](.github/CODEOWNERS) and get the closest read.
+- **Small is faster.** One change per pull request, with its tests. For anything larger than a fix, an issue first saves you work.
+
 ## What a change needs
 
 - **Tests.** A new behaviour has a test. A new security property has a `guard` line in `deploy/local/check.sh` or a proof test in `internal/proof`.
