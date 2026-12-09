@@ -237,7 +237,7 @@ func serve(args []string) {
 	// SIGTERM and SIGINT cancel the runs in flight, which stops their
 	// plugins, and each run is then recorded as an error before exit.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	orch := &orchestrator.Orchestrator{Registry: reg, Key: key, Runner: runner, OutDir: *out, StateDir: *state}
+	orch := &orchestrator.Orchestrator{Registry: reg, Key: key, Runner: runner, OutDir: *out, StateDir: *state, Log: log}
 	// Runs cut off by the last stop are closed as errors before any new one.
 	closed, err := orch.RecoverInterrupted(ctx)
 	if err != nil {
