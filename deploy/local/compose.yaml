@@ -88,7 +88,7 @@ services:
   # The identity provider, with two realms: seamline-demo holds the test
   # identities; seamline-prodlike stands in for production and holds none.
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+    image: quay.io/keycloak/keycloak:26.8@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17
     command: ["start-dev", "--import-realm"]
     volumes:
       - ./keycloak:/opt/keycloak/data/import:ro
@@ -98,7 +98,7 @@ services:
 
   # The policy engine: which job may have which persona.
   opa:
-    image: openpolicyagent/opa:1.23.0@sha256:e9feba5a5a7c563f8f2f99a14561f0eb828a49b952ef1f4be1a7a8260c7341c0
+    image: openpolicyagent/opa:1.23.2@sha256:f57f4160734681b7214bc24d9f39492de30aef329159fda6fed053b5b0ad8363
     command: ["run", "--server", "--addr=:8181", "/policy"]
     volumes:
       - ./opa:/policy:ro
@@ -153,7 +153,7 @@ services:
   # Stands in for a plugin: it sits in the sandbox and can only use the proxy.
   smoke:
     profiles: [smoke]
-    image: curlimages/curl:8.23.0@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93
+    image: curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
     depends_on: [proxy, demo-api, broker]
     networks: [sandbox]
     volumes:
